@@ -34,86 +34,81 @@ ael.Component("client") { title = "Fixture", statement = "Client." }
 ael.Component("tooling") { title = "Fixture", statement = "Tooling." }
 ael.Component("jsx") { title = "Fixture", statement = "JSX." }
 ael.Component("jsx_runtime") {
-parent = ref.component("jsx")
+parent = ref.Component("jsx")
 title = "Fixture", statement = "JSX runtime."
 }
-ael.Component("audit") { title = "Fixture", statement = "Audit hooks." }
-impl.Bind(ref.component("audit")) { code = [impl.glob("src/middleware/bearer-auth/**")] }
+ael.Component("audit") {
+    title = "Fixture"
+    statement = "Audit hooks."
+    binds = [impl.Bind {code = [impl.Glob("src/middleware/bearer-auth/**")]}]
+}
 ael.Component("crypto") { title = "Fixture", statement = "Crypto." }
 ael.Component("middleware") {
 title = "Fixture", statement = "Middleware."
-preserves = [ref.invariant("all_middleware")]
-uses = [ref.component("jsx")]
+preserves = [ref.Invariant("all_middleware")]
+uses = [ref.Component("jsx")]
 forbids = [
-    ael.Forbid(ref.component("adapter")) { reason = "Middleware does not load adapters." }
-    ref.component("client")
-    ref.component("tooling")
+    ref.Component("adapter", reason = "Middleware does not load adapters.")
+    ref.Component("client")
+    ref.Component("tooling")
 ]
+binds = [impl.Bind {code = [impl.Glob("src/middleware/**")]}]
 }
-impl.Bind(ref.component("middleware")) { code = [impl.glob("src/middleware/**")] }
 ael.Component("auth_middleware") {
-parent = ref.component("middleware")
+parent = ref.Component("middleware")
 title = "Fixture", statement = "Authentication middleware."
-uses = [ref.component("crypto")]
-forbids = [ref.component("jsx"), ref.component("client")]
+uses = [ref.Component("crypto")]
+forbids = [ref.Component("jsx"), ref.Component("client")]
+binds = [impl.Bind {code = [impl.Glob("src/middleware/bearer-auth/**"), impl.Symbol("authorize")]}]
 }
-impl.Bind(ref.component("auth_middleware")) {
-code = [impl.glob("src/middleware/bearer-auth/**"), impl.symbol("authorize")]
-}
-ael.Operation(ref.component("auth_middleware"), "authorize") {
+ael.Operation("authorize") {
+owner = ref.Component("auth_middleware")
 title = "Fixture", statement = "Validate the token."
 pre = ["A token was supplied."]
 post = ["Only valid tokens are accepted."]
 errors = { invalid = "Invalid token." }
-preserves = [ref.invariant("valid_token")]
-}
-impl.Bind(ref.component("auth_middleware").operation("authorize")) {
-code = [impl.symbol("authorize")]
-verifiers = [impl.file("src/middleware/bearer-auth/index.test.ts")]
+preserves = [ref.Invariant("valid_token")]
+binds = [
+    impl.Bind {
+        code = [impl.Symbol("authorize")]
+        verifiers = [impl.File("src/middleware/bearer-auth/index.test.ts")]
+    }
+]
 }
 ael.Invariant("valid_token") {
 title = "Fixture", statement = "Reject invalid tokens."
-scope = [ref.component("auth_middleware").operation("authorize")]
-}
-impl.Bind(ref.invariant("valid_token")) {
-verifiers = [impl.file("src/middleware/bearer-auth/invariant.test.ts")]
+scope = [ref.Operation("authorize")]
+binds = [impl.Bind {verifiers = [impl.File("src/middleware/bearer-auth/invariant.test.ts")]}]
 }
 ael.Invariant("jwt_algorithm_pinned_by_caller") {
 title = "Fixture", statement = "The JWT caller pins an algorithm."
-scope = [ref.component("auth_middleware")]
-}
-impl.Bind(ref.invariant("jwt_algorithm_pinned_by_caller")) {
-verifiers = [impl.file("src/middleware/jwt/jwt.test.ts")]
+scope = [ref.Component("auth_middleware")]
+binds = [impl.Bind {verifiers = [impl.File("src/middleware/jwt/jwt.test.ts")]}]
 }
 ael.Invariant("all_middleware") {
 title = "Fixture", statement = "Middleware honors ordering."
-scope = [ref.component("middleware")]
-}
-impl.Bind(ref.invariant("all_middleware")) {
-verifiers = [impl.file("src/middleware/compress/index.test.ts")]
+scope = [ref.Component("middleware")]
+binds = [impl.Bind {verifiers = [impl.File("src/middleware/compress/index.test.ts")]}]
 }
 ael.Decision("auth_tokens") {
 title = "Token validation"
 statement = "Use token validation."
 rationale = "Authentication needs an explicit validation step."
-affects = [ref.component("auth_middleware").operation("authorize")]
-motivated_by = [ref.invariant("valid_token")]
+affects = [ref.Operation("authorize")]
+motivated_by = [ref.Invariant("valid_token")]
 }
 ael.Decision("parent_only") {
 title = "Fixture", statement = "Share the parent transport."
 rationale = "Middleware shares the parent transport."
-affects = [ref.component("middleware")]
+affects = [ref.Component("middleware")]
 }
 ael.Flow("validate") {
-mode = "pipeline"
 title = "Fixture", statement = "Validate."
-steps = [ref.component("auth_middleware").operation("authorize")]
+steps = [ael.Step {run = ref.Operation("authorize")}]
 }
 ael.Flow("request") {
-mode = "pipeline"
 title = "Fixture", statement = "Handle a request."
-steps = [ref.flow("validate")]
-effects = { forbids = ["io"] }
+steps = [ael.Step {run = ref.Flow("validate")}]
 }
 "#),
         );
@@ -135,14 +130,20 @@ import ael.impl
 import ael.ref
 
 ael.Component("{id}") {{
-parent = ref.component("middleware")
+parent = ref.Component("middleware")
 title = "Fixture", statement = "Sibling middleware."
+binds = [impl.Bind {{code = [impl.Glob("src/middleware/{id}/**")]}}]
 }}
-impl.Bind(ref.component("{id}")) {{ code = [impl.glob("src/middleware/{id}/**")] }}
-ael.Operation(ref.component("{id}"), "{id}") {{ title = "Fixture", statement = "Run middleware." }}
-impl.Bind(ref.component("{id}").operation("{id}")) {{
-code = [impl.symbol("{id}")]
-verifiers = [impl.file("src/middleware/{id}/index.test.ts")]
+ael.Operation("{id}") {{
+    owner = ref.Component("{id}")
+    title = "Fixture"
+    statement = "Run middleware."
+    binds = [
+        impl.Bind {{
+            code = [impl.Symbol("{id}")]
+            verifiers = [impl.File("src/middleware/{id}/index.test.ts")]
+        }}
+    ]
 }}
 "#,
             ),
@@ -163,34 +164,30 @@ pub fn scope_repo() -> TestRepo {
         .spec(
             "system.k",
             &kcl(r#"
-ael.Component("core") { title = "Fixture", statement = "Core." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-ael.Operation(ref.component("core"), "run") {
+ael.Component("core") { title = "Fixture", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("run") {
+owner = ref.Component("core")
 title = "Fixture", statement = "Run."
-preserves = [ref.invariant("run_rule")]
-}
-impl.Bind(ref.component("core").operation("run")) {
-code = [impl.symbol("run")]
-verifiers = [impl.file("tests/run.rs")]
+satisfies = [ref.Requirement("run_limit")]
+preserves = [ref.Invariant("run_rule")]
+binds = [impl.Bind {code = [impl.Symbol("run")], verifiers = [impl.File("tests/run.rs")]}]
 }
 ael.Invariant("core_rule") {
 title = "Fixture", statement = "Core stays consistent."
-scope = [ref.component("core")]
+scope = [ref.Component("core")]
+binds = [impl.Bind {verifiers = [impl.File("tests/core_rule.rs")]}]
 }
-impl.Bind(ref.invariant("core_rule")) { verifiers = [impl.file("tests/core_rule.rs")] }
 ael.Invariant("run_rule") {
 title = "Fixture", statement = "Run is idempotent."
-scope = [ref.component("core").operation("run")]
+scope = [ref.Operation("run")]
 }
-ael.Constraint("run_limit") {
-category = "resource"
-title = "Fixture", statement = "Run stays under a second."
-scope = [ref.component("core").operation("run")]
+ael.Requirement("run_limit") {
+title = "Fixture", statement = "Users see a result within a second."
 }
 ael.Decision("run_design") {
 title = "Fixture", statement = "Run in one pass."
 rationale = "Simpler."
-affects = [ref.component("core").operation("run")]
+affects = [ref.Operation("run")]
 }
 "#),
         );

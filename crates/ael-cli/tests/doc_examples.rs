@@ -190,14 +190,28 @@ const QUICK_START_COMMIT: &str =
 const QUICK_START_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("http") { title = "HTTP", statement = "HTTP request handling.", uses = [ref.component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Write-ahead log storage.", forbids = [ref.component("http")] }
-ael.Operation(ref.component("storage"), "append") { title = "Append", statement = "Append an entry to the WAL." }
-impl.Bind(ref.component("http")) { code = [impl.glob("src/http/**")] }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage/**")] }
-impl.Bind(ref.component("storage").operation("append")) {
-    code = [impl.symbol("append", file="src/storage/wal.ts")]
-    verifiers = [impl.file("src/storage/wal.test.ts")]
+ael.Component("http") {
+    title = "HTTP"
+    statement = "HTTP request handling."
+    uses = [ref.Component("storage")]
+    binds = [impl.Bind {code = [impl.Glob("src/http/**")]}]
+}
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Write-ahead log storage."
+    forbids = [ref.Component("http")]
+    binds = [impl.Bind {code = [impl.Glob("src/storage/**")]}]
+}
+ael.Operation("append") {
+    owner = ref.Component("storage")
+    title = "Append"
+    statement = "Append an entry to the WAL."
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("append")]
+            verifiers = [impl.File("src/storage/wal.test.ts")]
+        }
+    ]
 }
 "#;
 
@@ -284,8 +298,12 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
         "src/http/routes.test.ts",
         "test(\"handles a body\", () => {});\n",
     );
-    let binding = r#"impl.Bind(ref.component("http")) { verifiers = [impl.file("src/http/routes.test.ts")] }"#;
-    repo.spec("system.k", &format!("{QUICK_START_SYSTEM_K}{binding}"));
+    let code = r#"code = [impl.Glob("src/http/**")]"#;
+    let verifiers = r#"verifiers = [impl.File("src/http/routes.test.ts")]"#;
+    repo.spec(
+        "system.k",
+        &QUICK_START_SYSTEM_K.replace(code, &format!("{code}, {verifiers}")),
+    );
     assert!(run(&repo, ALLOW_STRICT_CHECK, 1).contains("pin/needs-update"));
     run(&repo, "ael pin", 0);
     run(&repo, ALLOW_STRICT_CHECK, 0);
@@ -340,7 +358,7 @@ fn base_and_change_examples_require_compilable_specs() {
     let (mut repo, old) = repo_upgrading_past_a_renamed_field();
     let change = |base: &str| {
         format!(
-            "import ael.change\nimport ael.ref\n\nchange.Change(\"retire_append\") {{\n    title = \"Retire append\"\n    statement = \"Move callers off append.\"\n    rationale = \"A batch call replaces it.\"\n    base = \"{base}\"\n    deprecates = [ref.component(\"storage\").operation(\"append\")]\n}}\n"
+            "import ael.change\nimport ael.ref\n\nchange.Change(\"retire_append\") {{\n    title = \"Retire append\"\n    statement = \"Move callers off append.\"\n    rationale = \"A batch call replaces it.\"\n    base = \"{base}\"\n    deprecates = [ref.Operation(\"append\")]\n}}\n"
         )
     };
     let check = format!("ael check --allow-spec-edit --strict --base {old}");
@@ -383,7 +401,7 @@ fn handbook_ledger_walkthrough() {
         "ledger → accounts",
         "# System map",
         "# Edit contract",
-        "# Operation `operation.ledger::post_entry` — Post entry",
+        "# Operation `operation.post_entry` — Post entry",
         "JournalIoError",
         "assumption.fsync_persists_to_media",
     ] {

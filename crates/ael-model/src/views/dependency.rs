@@ -4,15 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::reference_ids;
 use crate::{EdgeRel, EntityKey, EntityKind, Graph};
 
-/// A part can be named in `Use.parts`, called by an operation, or both.
+/// Local operations that call one operation of a dependency.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PartOrigin {
-    /// Listed in Use.parts.
-    pub declared: bool,
     /// Local operations declaring this part in Operation.calls, independent of source observations.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub declared_callers: BTreeSet<String>,
@@ -21,14 +18,12 @@ pub struct PartOrigin {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DependencyUsage {
-    /// Only explicitly declared interfaces. A call alone cannot establish the route.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub via: Vec<String>,
+    /// Called operations by ID. Empty for an interface, which owns no operations.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<String, PartOrigin>,
 }
 
-/// A declared component edge with the origin of each referenced part.
+/// A declared `uses` edge to a component or interface, with the operations called over it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DependencyDto {
@@ -39,13 +34,14 @@ pub struct DependencyDto {
     #[serde(flatten)]
     pub usage: DependencyUsage,
     /// One-based lines of indexed source imports resolving to this component.
-    /// Absent without a source index. An import does not establish a call or interface route.
+    /// Absent without a source index and for an interface. An import does not establish a call or
+    /// the use of an interface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_import_lines: Option<BTreeSet<usize>>,
 }
 
 impl DependencyDto {
-    /// File contracts retain all explicit parts but only calls made by local operations.
+    /// File contracts retain every declared edge but only calls made by local operations.
     pub fn for_file<'a>(
         graph: &Graph,
         owners: impl IntoIterator<Item = &'a EntityKey>,
@@ -66,7 +62,7 @@ impl DependencyDto {
     }
 
     /// Attribute each direct call to the closest declared target that owns the callee.
-    /// A target can own parts through a child component. No new `uses` edge is implied.
+    /// A target can own operations through a child component. No new `uses` edge is implied.
     #[must_use]
     pub fn for_component(
         graph: &Graph,
@@ -82,20 +78,13 @@ impl DependencyDto {
         };
         let mut edges = BTreeMap::new();
         for entry in &component.uses {
-            let mut usage = DependencyUsage {
-                via: reference_ids(&entry.via),
-                ..Default::default()
-            };
-            for part in &entry.parts {
-                usage.parts.entry(part.to_string()).or_default().declared = true;
-            }
             edges.insert(
                 entry.key(),
                 Self {
                     from: owner.to_string(),
                     to: entry.target.to_string(),
                     purpose: entry.purpose.clone(),
-                    usage,
+                    usage: DependencyUsage::default(),
                     observed_import_lines: None,
                 },
             );
@@ -106,7 +95,7 @@ impl DependencyDto {
         let calls = graph
             .incoming(owner)
             .iter()
-            .filter(|edge| edge.rel == EdgeRel::Component && edge.src.kind == EntityKind::Operation)
+            .filter(|edge| edge.rel == EdgeRel::Owner && edge.src.kind == EntityKind::Operation)
             .filter(|edge| local.is_none_or(|keys| keys.contains(&edge.src)))
             .flat_map(|edge| graph.outgoing(&edge.src))
             .filter(|edge| edge.rel == EdgeRel::Calls && edge.dst.kind == EntityKind::Operation);

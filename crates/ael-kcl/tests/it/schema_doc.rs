@@ -39,7 +39,13 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         for item in &module.schemas {
             assert_eq!(item.module, module.module);
             assert!(has_doc(item.doc.as_deref()));
-            assert!(!item.fields.is_empty());
+            // `Regime` and `ael.Bind` are empty by design: a repository declares the fields of the
+            // first, and each pack those of its own `Bind`.
+            let empty = matches!(
+                (item.module.as_str(), item.name.as_str()),
+                (_, "Regime") | ("ael.base", "Bind")
+            );
+            assert_eq!(item.fields.is_empty(), empty, "{}", item.name);
             for field in &item.fields {
                 assert!(!field.ty.trim().is_empty() && field.ty != "any");
                 assert!(has_doc(field.doc.as_deref()));
@@ -48,82 +54,61 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     }
 
     for (module, name, args) in [
-        ("ael.arch", "Use", &["comp: ComponentRef"][..]),
-        ("ael.arch", "Forbid", &["comp: ComponentRef"]),
-        (
-            "ael.behavior",
-            "Step",
-            &["exec: OperationRef | FlowRef | ComponentRef"],
-        ),
-        ("ael.arch", "State", &["comp: ComponentRef", "slug: str"]),
-        ("packs.security", "Label", &["ref: ael.Ref"]),
+        ("ael.behavior", "Step", &[][..]),
+        ("ael.arch", "State", &["_id: str"]),
+        ("packs.security", "Bind", &[]),
     ] {
         let item = schema(&reference, module, name);
         assert_eq!(item.args, args, "{name}");
         assert!(!item.checks.is_empty(), "{name}");
-        if matches!(name, "Use" | "Forbid" | "Step") {
-            let example = format!("ael.{name}(");
+        if name == "Step" {
+            let example = format!("ael.{name} {{");
             assert!(item.examples.as_deref().unwrap().contains(&example));
         }
     }
-    let label = schema(&reference, "packs.security", "Label");
+    let label = schema(&reference, "packs.security", "Bind");
     assert!(has_doc(label.examples.as_deref()));
 
     let component_ref = schema(&reference, "ael.base", "ComponentRef");
-    let operation = component_ref
-        .fields
-        .iter()
-        .find(|item| item.name == "operation")
-        .unwrap();
-    assert_eq!(operation.ty, "(str) -> OperationRef");
-    assert_eq!(operation.requirement, FieldRequirement::Auto);
-    assert_eq!(
-        operation.default.as_deref(),
-        Some("lambda slug: str -> OperationRef { ... }")
-    );
     assert!(component_ref.inherited_fields.iter().any(|item| {
         item.from == "Ref"
             && item.field.name == "id"
             && item.field.requirement == FieldRequirement::Required
     }));
 
-    for (path, names, function, signature) in [
-        (
-            "ael.ref",
-            "requirement constraint invariant measure component interface flow decision tradeoff assumption",
-            "component",
-            "(slug: str) -> ael.ComponentRef",
-        ),
-        (
-            "ael.impl",
-            "glob symbol file label package",
-            "symbol",
-            r#"(name: str, file: str = "", purpose: str = "") -> Symbol"#,
-        ),
+    let functions = &module(&reference, "ael.ref").functions;
+    let names = "Requirement Invariant Component Extern Interface State Operation Flow Decision Tradeoff Assumption Phase";
+    let actual = functions.iter().map(|f| f.name.as_str());
+    assert!(actual.eq(names.split_whitespace()));
+    let decision = functions.iter().find(|f| f.name == "Decision").unwrap();
+    assert_eq!(decision.signature, "(id: str) -> ael.DecisionRef");
+    assert!(module(&reference, "ael.impl").functions.is_empty());
+    for (name, argument) in [
+        ("Symbol", "symbol: str"),
+        ("Glob", "glob: str"),
+        ("File", "file: str"),
+        ("Package", "package: str"),
     ] {
-        let functions = &module(&reference, path).functions;
-        let actual = functions.iter().map(|f| f.name.as_str());
-        assert!(actual.eq(names.split_whitespace()), "{path}");
-        let item = functions.iter().find(|f| f.name == function).unwrap();
-        assert_eq!(item.signature, signature);
+        assert_eq!(schema(&reference, "ael.impl", name).args, [argument]);
     }
 
     use FieldRequirement::{Auto, Defaulted, Optional, Required};
     let component = schema(&reference, "ael.arch", "Component");
+    let external = schema(&reference, "ael.arch", "Extern");
     let state = schema(&reference, "ael.arch", "State");
     let glob = schema(&reference, "ael.impl", "Glob");
     let change = schema(&reference, "ael.change", "Change");
     for (item, name, expected) in [
         (component, "id", Auto),
         (component, "kind", Auto),
-        (component, "external", Defaulted),
-        (component, "visibility", Defaulted),
         (component, "parent", Optional),
-        (state, "component", Auto),
-        (state, "form", Required),
-        (state, "persistence", Defaulted),
+        (external, "kind", Auto),
+        (state, "owner", Required),
+        (state, "guarantees", Required),
+        (state, "access", Defaulted),
         (glob, "kind", Auto),
-        (glob, "pattern", Required),
+        (glob, "pattern", Auto),
+        (glob, "purpose", Optional),
         (change, "id", Auto),
         (change, "base", Defaulted),
         (change, "deprecates", Optional),
@@ -131,6 +116,31 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         let field = item.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(field.requirement, expected, "{}.{name}", item.name);
     }
+    // The block type of `guarantees` is private: its fields are documented, its name is not.
+    let guarantees = state
+        .fields
+        .iter()
+        .find(|f| f.name == "guarantees")
+        .unwrap();
+    let answers = guarantees
+        .fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.requirement));
+    assert!(answers.eq([
+        ("durability", Required),
+        ("isolation", Required),
+        ("freshness", Optional),
+    ]));
+    assert!(guarantees.fields.iter().all(|f| has_doc(f.doc.as_deref())));
+    let markdown = reference.render_markdown();
+    assert!(markdown.contains("| `guarantees.isolation` | `str` | yes |"));
+    assert!(!markdown.contains("_StateGuarantees"));
+    assert!(
+        !reference
+            .render_compact_index()
+            .contains("_StateGuarantees")
+    );
+
     let inherited = component
         .inherited_fields
         .iter()
@@ -143,6 +153,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             ("Documented", "description", Optional),
             ("Documented", "rationale", Optional),
             ("Entity", "subtype", Optional),
+            ("Entity", "binds", Optional),
         ]
     );
     assert!(
@@ -151,6 +162,79 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             .iter()
             .any(|f| f.from == "Documented" && f.field.name == "rationale")
     );
+}
+
+/// Splits `(id: str, purpose: str = Undefined) -> ael.InterfaceRef` into its parameters and result.
+fn signature_parts(signature: &str) -> (Vec<&str>, &str) {
+    let (parameters, result) = signature.rsplit_once(" -> ").unwrap();
+    let parameters = parameters
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap();
+    (parameters.split(", ").collect(), result)
+}
+
+#[test]
+fn every_reference_constructor_mirrors_its_declaration() {
+    let reference = load_ontology_reference();
+    let schemas: Vec<&SchemaDoc> = reference
+        .modules
+        .iter()
+        .filter(|module| module.source_path.starts_with("schema/ael/"))
+        .filter(|module| !["ael.ref", "ael.impl", "ael.change"].contains(&module.module.as_str()))
+        .flat_map(|module| &module.schemas)
+        .collect();
+    // An entity, or anything else with a type for references to it.
+    let referable: Vec<&SchemaDoc> = schemas
+        .iter()
+        .copied()
+        .filter(|schema| {
+            schema.parent.as_deref() == Some("Entity")
+                || schemas
+                    .iter()
+                    .any(|other| other.name == format!("{}Ref", schema.name))
+        })
+        .collect();
+    let constructors = &module(&reference, "ael.ref").functions;
+
+    let mut expected: Vec<&str> = referable
+        .iter()
+        .map(|schema| schema.name.as_str())
+        .collect();
+    let mut actual: Vec<&str> = constructors.iter().map(|f| f.name.as_str()).collect();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    assert!(actual.contains(&"Extern") && actual.contains(&"Phase"));
+
+    for constructor in constructors {
+        let declaration = referable
+            .iter()
+            .find(|schema| schema.name == constructor.name)
+            .unwrap();
+        let (parameters, result) = signature_parts(&constructor.signature);
+        // A schema whose field is `id` cannot name its parameter `id`, so it takes `_id`.
+        let arguments: Vec<&str> = declaration
+            .args
+            .iter()
+            .map(|arg| arg.strip_prefix('_').unwrap_or(arg))
+            .collect();
+        assert_eq!(
+            parameters[..arguments.len()],
+            arguments,
+            "ref.{} identifies its target like ael.{}",
+            constructor.name,
+            declaration.name
+        );
+        assert!(
+            parameters[declaration.args.len()..]
+                .iter()
+                .all(|parameter| parameter.ends_with(" = Undefined")),
+            "{}",
+            constructor.signature
+        );
+        assert_eq!(result, format!("ael.{}Ref", constructor.name));
+    }
 }
 
 #[test]
@@ -169,9 +253,9 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
             "Component",
         ),
         (
-            &["security.Label", "PACKS.SECURITY.label"],
+            &["security.Bind", "PACKS.SECURITY.bind"],
             "packs.security",
-            "Label",
+            "Bind",
         ),
         (&["Change"], "ael.change", "Change"),
         (&["Ref", "ael.Ref"], "ael.base", "Ref"),
@@ -187,7 +271,7 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     for query in ["security", "packs.security"] {
         let pack = single(query);
         assert_eq!(pack.module, "packs.security");
-        assert!(pack.schemas.iter().any(|s| s.name == "Label"));
+        assert!(pack.schemas.iter().any(|s| s.name == "Bind"));
         assert!(!pack.type_aliases.is_empty());
     }
     let alias = single("Privilege");
@@ -195,21 +279,25 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     assert_eq!(alias.type_aliases.len(), 1);
     assert_eq!(alias.type_aliases[0].name, "Privilege");
     assert!(alias.schemas.is_empty() && alias.functions.is_empty());
-    assert_eq!(single("Bind").module, "ael.impl");
+    // Each pack has its own `Bind`, on top of the empty one in core.
+    let binds = reference.filter("Bind").unwrap();
+    let modules: Vec<_> = binds.modules.iter().map(|m| m.module.as_str()).collect();
+    assert_eq!(modules, ["ael.base", "ael.impl", "packs.security"]);
     let change = reference.filter("change").unwrap();
     assert!(change.modules[0].schemas.iter().any(|s| s.name == "Waiver"));
     let constructors = reference.filter("ref").unwrap();
-    assert_eq!(module(&constructors, "ael.ref").functions.len(), 10);
+    assert_eq!(module(&constructors, "ael.ref").functions.len(), 12);
     for path in ["arch", "impl"] {
         let result = reference.filter(path).unwrap();
         assert_eq!(result.modules[0].module, format!("ael.{path}"));
     }
-    for (query, name) in [("ref.component", "component"), ("impl.symbol", "symbol")] {
-        let result = reference.filter(query).unwrap();
-        let functions = &result.modules[0].functions;
-        assert_eq!(functions.len(), 1);
-        assert_eq!(functions[0].name, name);
-    }
+    let result = reference.filter("ref.Component").unwrap();
+    let functions = &result.modules[0].functions;
+    assert_eq!(functions.len(), 1);
+    assert_eq!(functions[0].name, "Component");
+    let symbol = single("impl.Symbol");
+    assert_eq!(symbol.schemas.len(), 1);
+    assert_eq!(symbol.schemas[0].name, "Symbol");
     for query in [
         "",
         "   ",
@@ -232,10 +320,7 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
     for line in first.lines().filter(|line| line.starts_with("| `")) {
         assert!(!line.ends_with("| — |"));
     }
-    let label = reference
-        .filter("security.Label")
-        .unwrap()
-        .render_markdown();
+    let label = reference.filter("security.Bind").unwrap().render_markdown();
     assert!(label.contains("## Module `packs.security`"));
     assert!(label.contains("**Examples:**"));
     assert!(!label.contains("### Type aliases"));
@@ -245,13 +330,15 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
         "**Inherited fields:**",
         "| `statement` | `Documented` | `str` | yes |",
         "| `id` | `str` | auto |",
-        "| `visibility` | `Visibility` | default |",
+        "| `parent` | `ComponentRef` | no |",
     ] {
         assert!(component.contains(expected));
     }
+    let state = reference.filter("State").unwrap().render_markdown();
+    assert!(state.contains("| `access` | `StateAccess` | default |"));
     let ref_md = reference.filter("ael.ref").unwrap().render_markdown();
     assert!(ref_md.contains("### Functions"));
-    assert!(ref_md.contains("| `component` | `(slug: str) -> ael.ComponentRef` |"));
+    assert!(ref_md.contains("| `Decision` | `(id: str) -> ael.DecisionRef` |"));
     assert!(!ref_md.contains("## Module `ael.base`"));
     assert!(!first.contains("Attributes\n----------"));
 }
@@ -261,7 +348,7 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
     let reference = load_ontology_reference();
     let index = reference.render_compact_index();
     assert_eq!(index, reference.render_compact_index());
-    assert!(index.len() < 8_192);
+    assert!(index.len() < 8_448);
     for forbidden in ["| Field | Type |", "**Inherited fields:**", "**Examples:**"] {
         assert!(!index.contains(forbidden));
     }
@@ -316,7 +403,7 @@ fn compact_templates_include_field_comments_and_writing_guidance() {
     assert!(render("Change").contains(guidance));
     assert!(!render("Documented").contains(guidance));
     let component = render("Component");
-    assert!(component.contains("purpose, via, or parts"));
-    assert!(component.contains("per or reason"));
+    assert!(component.contains(r#"`ref.Component("x", purpose = "...")`"#));
+    assert!(component.contains(r#"`ref.Component("x", per = ref.Decision("y"))`"#));
     assert!(!component.contains(".strip()"));
 }

@@ -85,7 +85,7 @@ describe('strictness', () => {
     }
   });
 
-  it('rejects a constraint as a flow step target in a graph report', () => {
+  it('rejects a flow step that runs a requirement in a graph report', () => {
     const graph = fixture('redis/graph.json', GraphReport);
     const match = graph.matches.find(({ entity }) => 'Flow' in entity.body);
     if (!match || !('Flow' in match.entity.body)) throw new Error('Expected a flow');
@@ -93,10 +93,10 @@ describe('strictness', () => {
 
     for (const [kind, accepted] of [
       ['operation', true],
-      ['constraint', false],
+      ['requirement', false],
     ] as const) {
-      const target = { kind, id: 'target' };
-      for (const step of [target, { target, action: 'recover' }]) {
+      const run = { kind, id: 'target' };
+      for (const step of [{ run }, { run, action: 'recover' }]) {
         const entity = { ...match.entity, body: { Flow: { ...flow, steps: [step] } } };
         expect(GraphReport.safeParse({ ...graph, matches: [{ ...match, entity }] }).success).toBe(
           accepted,
@@ -116,7 +116,7 @@ describe('strictness', () => {
   it('preserves own extension keys without changing the map prototype', () => {
     const entity = {
       key: { kind: 'component', id: 'test' },
-      body: { Component: { external: false, visibility: 'internal' } },
+      body: { Component: { external: false } },
       title: 'Test',
       statement: '',
     };
@@ -153,7 +153,7 @@ describe('strictness', () => {
 
     const ctx = fixture('self/context/component.ael_engine.json', ContextEnvelope);
     expect(ctx.resolved_anchors.length).toBeGreaterThan(0);
-    for (const pinned of ['signature', 'verifier', 'label'] as const) {
+    for (const pinned of ['signature', 'verifier'] as const) {
       const extendedCtx = {
         ...ctx,
         resolved_anchors: [
@@ -178,8 +178,8 @@ describe('strictness', () => {
     expect(res.code, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout) as { sections: { markdown: string }[] };
     const markdown = report.sections[0]?.markdown ?? '';
-    const liveSlugs = [...markdown.matchAll(/^\| `([a-z]+\/[a-z-]+)` \|/gm)].map((m) => m[1]);
-    expect(liveSlugs).toEqual([...Rule.options]);
+    const liveIds = [...markdown.matchAll(/^\| `([a-z]+\/[a-z-]+)` \|/gm)].map((m) => m[1]);
+    expect(liveIds).toEqual([...Rule.options]);
   });
 });
 

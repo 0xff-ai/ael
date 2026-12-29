@@ -29,7 +29,7 @@ import {
   useScope,
 } from '../atoms';
 import { RefList } from './layout';
-import { type CodeAnchor, codeAnchors, referencedBy, refText } from './references';
+import { type CodeAnchor, codeAnchors, referencedBy, refText, verifierFile } from './references';
 import { SourceSnippet } from './SourceSnippet';
 
 /** The sub-groups of an expanded group, 16 apart. */
@@ -158,8 +158,6 @@ function CodeRefTarget({ item }: { item: Exclude<CodeRef, { kind: 'symbol' }> })
       return <FileLink path={item.path} />;
     case 'glob':
       return <FileLink path={item.pattern} />;
-    case 'label':
-      return <Mono>{item.tag}</Mono>;
     case 'package':
       return <Mono>{item.name}</Mono>;
   }
@@ -167,7 +165,6 @@ function CodeRefTarget({ item }: { item: Exclude<CodeRef, { kind: 'symbol' }> })
 
 const NON_SYMBOL_GROUPS = [
   ['file', 'files'],
-  ['label', 'labels'],
   ['glob', 'globs'],
   ['package', 'packages'],
 ] as const;
@@ -183,6 +180,20 @@ export function useCodeAnchors(entity: EntityKey, code: readonly CodeRef[]): Cod
   return codeAnchors(entity, code, data);
 }
 
+/** The file of each of an entity's verifiers, in order. A symbol has none until the context
+ *  envelope arrives. */
+export function useVerifierFiles(
+  entity: EntityKey,
+  verifiers: readonly VerifierRef[],
+): (string | undefined)[] {
+  const { ws } = useScope();
+  const { data } = useQuery({
+    ...contextQuery(ws, keyOf(entity)),
+    enabled: verifiers.some((ref) => ref.kind === 'symbol'),
+  });
+  return verifiers.map((ref) => verifierFile(entity, ref, data));
+}
+
 /** Shared implementation-binding code renderer for both `GroundingStrip` and `GroundingCard`. */
 export function GroundingCode({
   entity,
@@ -195,6 +206,8 @@ export function GroundingCode({
 }) {
   const code = binding.code ?? [];
   const anchors = useCodeAnchors(entity, code);
+  const verifiers = binding.verifiers ?? [];
+  const verifierFiles = useVerifierFiles(entity, verifiers);
   const nonSymbols = code.filter(
     (ref): ref is Exclude<CodeRef, { kind: 'symbol' }> => ref.kind !== 'symbol',
   );
@@ -231,7 +244,6 @@ export function GroundingCode({
     );
   }
 
-  const verifiers = binding.verifiers ?? [];
   const gaps = binding.gaps ?? [];
   return (
     <Runs>
@@ -256,8 +268,8 @@ export function GroundingCode({
       })}
       {verifiers.length > 0 && (
         <Labelled label="verified by">
-          {verifiers.map((c) => (
-            <VerifierTarget key={`${c.kind}:${refText(c)}`} verifier={c} />
+          {verifiers.map((c, i) => (
+            <VerifierTarget key={`${c.kind}:${refText(c)}`} verifier={c} file={verifierFiles[i]} />
           ))}
         </Labelled>
       )}
@@ -274,16 +286,10 @@ export function GroundingCode({
   );
 }
 
-/** A verifier as its binding names it: a label or a bare symbol in mono, else its file linked. */
-export function VerifierTarget({ verifier: c }: { verifier: VerifierRef }) {
-  if (c.kind === 'label') return <Mono>{c.tag}</Mono>;
-  if (c.kind === 'symbol' && c.file === undefined) return <Mono>{c.name}</Mono>;
-  return (
-    <FileLink
-      path={c.kind === 'file' ? c.path : (c.file ?? '')}
-      suffix={c.kind === 'symbol' ? `#${c.name}` : undefined}
-    />
-  );
+/** A verifier: its file linked when `file` is known, else its name or tag in mono. */
+export function VerifierTarget({ verifier: c, file }: { verifier: VerifierRef; file?: string }) {
+  if (file === undefined) return <Mono>{refText(c)}</Mono>;
+  return <FileLink path={file} suffix={c.kind === 'symbol' ? `#${c.name}` : undefined} />;
 }
 
 export function GroundingTrust({

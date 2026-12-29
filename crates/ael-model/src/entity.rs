@@ -8,7 +8,7 @@ pub use anchors::*;
 pub use vocab::*;
 
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -31,21 +31,15 @@ pub enum ModelParseError {
     EmptyEntityId,
     #[error("invalid entity key '{input}': {reason}")]
     InvalidEntityKey { input: String, reason: &'static str },
-    #[error("bound limit must be finite, got `{0}`")]
-    NonFiniteFloat(String),
+    #[error("regime must set at least one field")]
+    EmptyRegime,
+    #[error("regime field `{0}` must list at least one value")]
+    EmptyRegimeField(String),
     #[error("failed to decode {entity}: {detail}")]
     DecodeSpec { entity: String, detail: String },
 }
 
-/// Wire shape for union fields accepting either a typed reference or a string.
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(crate) enum RefOrStr {
-    Ref(EntityKey),
-    Str(String),
-}
-
-/// Validated non-empty canonical entity slug (`Entity.id`).
+/// Validated non-empty canonical entity ID (`Entity.id`).
 #[derive(
     Debug,
     Clone,
@@ -81,7 +75,7 @@ impl EntityId {
         Ok(Self(SmolStr::new(id)))
     }
 
-    /// Borrow the underlying slug string slice.
+    /// Borrow the underlying string slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
@@ -136,73 +130,6 @@ impl PartialEq<String> for EntityId {
     }
 }
 
-/// Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).
-#[derive(Debug, Clone, Copy, Serialize, derive_more::Display)]
-#[serde(transparent)]
-#[display("{_0}")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct FiniteF64(f64);
-
-impl FiniteF64 {
-    /// Construct a finite float, normalizing `-0.0` to `0.0`.
-    ///
-    /// # Errors
-    /// Returns [`ModelParseError::NonFiniteFloat`] if `value` is `NaN` or infinite.
-    pub fn new(value: f64) -> Result<Self, ModelParseError> {
-        if !value.is_finite() {
-            return Err(ModelParseError::NonFiniteFloat(value.to_string()));
-        }
-        Ok(Self(if value == 0.0 { 0.0 } else { value }))
-    }
-
-    /// Return the underlying finite `f64`.
-    #[must_use]
-    pub const fn get(self) -> f64 {
-        self.0
-    }
-}
-
-impl PartialEq for FiniteF64 {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.to_bits() == other.0.to_bits()
-    }
-}
-
-impl Eq for FiniteF64 {}
-
-impl PartialOrd for FiniteF64 {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for FiniteF64 {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.total_cmp(&other.0)
-    }
-}
-
-impl Hash for FiniteF64 {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.to_bits().hash(state);
-    }
-}
-
-impl TryFrom<f64> for FiniteF64 {
-    type Error = ModelParseError;
-
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-impl<'de> Deserialize<'de> for FiniteF64 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = f64::deserialize(deserializer)?;
-        Self::new(value).map_err(de::Error::custom)
-    }
-}
-
 /// Top-level ontology layer owning an [`EntityKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum EntityLayer {
@@ -227,7 +154,7 @@ macro_rules! define_entities {
             }
         ),+ $(,)?
     ) => {
-        /// The 13 canonical entity kinds in AEL.
+        /// The 10 canonical entity kinds in AEL.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityKind {
@@ -238,12 +165,12 @@ macro_rules! define_entities {
         }
 
         impl EntityKind {
-            /// All 13 canonical entity kinds in display order.
-            pub const ALL: [Self; 13] = [$(Self::$variant),+];
+            /// All 10 canonical entity kinds in display order.
+            pub const ALL: [Self; 10] = [$(Self::$variant),+];
 
             /// Obligations whose last verifier is protected by the semantic diff gate.
             pub const OBLIGATIONS: &'static [Self] = &[
-                Self::Requirement, Self::Invariant, Self::Constraint, Self::Operation, Self::Measure,
+                Self::Requirement, Self::Invariant, Self::Operation,
             ];
 
             /// Canonical lowercase entity kind name (e.g. `"requirement"`, `"component"`).
@@ -254,12 +181,25 @@ macro_rules! define_entities {
                 }
             }
 
+            /// Name of the KCL schema that declares this kind, and of the `ael.ref` constructor that
+            /// refers to it (e.g. `"Component"`). `Extern`, the second schema of
+            /// [`EntityKind::Component`], is not returned.
+            #[must_use]
+            pub const fn schema_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $schema,)+
+                }
+            }
+
             /// Resolve a core KCL schema name (e.g. `"Component"`) to an [`EntityKind`].
+            ///
+            /// `Extern` is the second schema of [`EntityKind::Component`]; every other kind has one.
             #[must_use]
             pub fn from_schema_name(name: &str) -> Option<Self> {
                 let leaf = name.rsplit('.').next().unwrap_or(name);
                 match leaf {
                     $($schema => Some(Self::$variant),)+
+                    "Extern" => Some(Self::Component),
                     _ => None,
                 }
             }
@@ -299,7 +239,7 @@ macro_rules! define_entities {
             }
         }
 
-        /// Discriminated union of all 13 strongly typed core entity specifications.
+        /// Discriminated union of all 10 strongly typed core entity specifications.
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityBody {
@@ -381,17 +321,7 @@ define_entities! {
         spec: RequirementSpec,
         accessor: as_requirement,
         layer: Intent,
-        fields: ["bounds"],
-    },
-    Constraint {
-        name: "constraint",
-        schema: "Constraint",
-        ref_alias: ConstraintRef,
-        tag: ConstraintTag,
-        spec: ConstraintSpec,
-        accessor: as_constraint,
-        layer: Intent,
-        fields: ["category", "scope", "when", "bounds"],
+        fields: [],
     },
     Invariant {
         name: "invariant",
@@ -401,17 +331,7 @@ define_entities! {
         spec: InvariantSpec,
         accessor: as_invariant,
         layer: Intent,
-        fields: ["category", "scope", "when", "bounds", "assumes"],
-    },
-    Measure {
-        name: "measure",
-        schema: "Measure",
-        ref_alias: MeasureRef,
-        tag: MeasureTag,
-        spec: MeasureSpec,
-        accessor: as_measure,
-        layer: Intent,
-        fields: ["scope", "unit"],
+        fields: ["category", "scope", "holds_in", "assumes"],
     },
     Component {
         name: "component",
@@ -422,8 +342,8 @@ define_entities! {
         accessor: as_component,
         layer: Architecture,
         fields: [
-            "parent", "external", "visibility", "runtime",
-            "uses", "forbids", "implements", "consumes", "satisfies", "preserves",
+            "parent", "external",
+            "uses", "forbids", "implements", "satisfies", "preserves",
         ],
     },
     Interface {
@@ -434,7 +354,7 @@ define_entities! {
         spec: InterfaceSpec,
         accessor: as_interface,
         layer: Architecture,
-        fields: ["mechanism", "compatibility", "delivery", "preserves"],
+        fields: ["mechanism", "compatibility", "preserves"],
     },
     State {
         name: "state",
@@ -445,8 +365,7 @@ define_entities! {
         accessor: as_state,
         layer: Architecture,
         fields: [
-            "component", "form", "persistence", "access", "concurrency",
-            "derived_from", "invalidation", "consistency", "phases",
+            "owner", "access", "derived_from", "guarantees", "phases",
             "transitions", "preserves",
         ],
     },
@@ -459,9 +378,9 @@ define_entities! {
         accessor: as_operation,
         layer: Behavior,
         fields: [
-            "component", "interface", "calls", "effects",
+            "owner", "exposed_on", "calls",
             "reads", "writes", "pre", "post", "errors",
-            "when", "satisfies", "preserves",
+            "satisfies", "preserves",
         ],
     },
     Flow {
@@ -473,19 +392,9 @@ define_entities! {
         accessor: as_flow,
         layer: Behavior,
         fields: [
-            "mode", "trigger", "watches", "recovers", "steps",
-            "effects", "when", "satisfies", "preserves",
+            "triggered_by", "recovers", "steps",
+            "satisfies", "preserves",
         ],
-    },
-    Config {
-        name: "config",
-        schema: "Config",
-        ref_alias: ConfigRef,
-        tag: ConfigTag,
-        spec: ConfigSpec,
-        accessor: as_config,
-        layer: Behavior,
-        fields: ["component", "set_at", "values", "default"],
     },
     Decision {
         name: "decision",
@@ -515,7 +424,7 @@ define_entities! {
         spec: AssumptionSpec,
         accessor: as_assumption,
         layer: Reasoning,
-        fields: ["if_broken", "status"],
+        fields: ["if_broken"],
     },
 }
 
@@ -822,62 +731,82 @@ macro_rules! define_ref_union {
     };
 }
 
-/// Conditional activation gate referencing one `Config` knob and its active values.
-#[serde_as]
+/// Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`
+/// (`schema/ael/intent.k`).
+///
+/// Maps each field to its accepted values. A system is in the regime if, for every field, its
+/// value is one of those listed. A field that is not in the map is unconstrained. Field names are
+/// data because each repository declares its own.
+///
+/// Holds at least one field, and at least one value per field: an empty regime would match every
+/// system and an empty field none. Both levels are sorted sets, so declaration order affects
+/// neither equality nor output.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "BTreeMap<String, Option<BTreeSet<String>>>")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConfigGate {
-    pub config: ConfigRef,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub any_of: Vec<String>,
+#[cfg_attr(
+    feature = "schema",
+    schemars(with = "BTreeMap<String, BTreeSet<String>>")
+)]
+pub struct Regime(BTreeMap<String, BTreeSet<String>>);
+
+impl Regime {
+    /// Accepted values by field, in field name order.
+    #[must_use]
+    pub const fn fields(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.0
+    }
+
+    /// True iff every system in `other` is also in `self`.
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
+        self.0.iter().all(|(field, accepted)| {
+            other
+                .0
+                .get(field)
+                .is_some_and(|values| values.is_subset(accepted))
+        })
+    }
 }
 
-/// Quantitative threshold bound to a canonical `Measure`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+impl TryFrom<BTreeMap<String, Option<BTreeSet<String>>>> for Regime {
+    type Error = ModelParseError;
+
+    /// Drops `None` fields, which KCL emits for an optional attribute set to `None`.
+    fn try_from(raw: BTreeMap<String, Option<BTreeSet<String>>>) -> Result<Self, Self::Error> {
+        let fields: BTreeMap<_, _> = raw
+            .into_iter()
+            .filter_map(|(field, values)| Some((field, values?)))
+            .collect();
+        if fields.is_empty() {
+            return Err(ModelParseError::EmptyRegime);
+        }
+        if let Some((field, _)) = fields.iter().find(|(_, values)| values.is_empty()) {
+            return Err(ModelParseError::EmptyRegimeField(field.clone()));
+        }
+        Ok(Self(fields))
+    }
+}
+
+/// Phase in the state machine of a `State`, declared in [`StateSpec::phases`].
+///
+/// A phase is not an entity: it has no [`EntityKey`], and its name is unique only within its state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Bound {
-    pub measure: MeasureRef,
-    pub op: BoundOp,
-    pub limit: FiniteF64,
+pub struct Phase {
+    pub name: String,
+    /// What is allowed or guaranteed in this phase, when the name does not say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
-    pub workload: Option<String>,
+    pub statement: Option<String>,
 }
 
-impl Bound {
-    /// True iff `self` guarantees at least as tight a constraint as `before` on the same measure.
-    #[must_use]
-    pub fn is_at_least_as_tight_as(&self, before: &Self) -> bool {
-        if self.measure != before.measure {
-            return false;
-        }
-        // Narrowing workload scope (from global `None` to a specific workload) or switching workloads
-        // loosens the guarantee; widening from a specific workload to global `None` is stricter.
-        let workload_ok = match (&before.workload, &self.workload) {
-            (None, None) | (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (Some(prev_w), Some(next_w)) => prev_w == next_w,
-        };
-        if !workload_ok {
-            return false;
-        }
-
-        let next_lim = self.limit.get();
-        let prev_lim = before.limit.get();
-        match (before.op, self.op) {
-            (BoundOp::Le, BoundOp::Le | BoundOp::Lt | BoundOp::Eq) | (BoundOp::Lt, BoundOp::Lt) => {
-                next_lim <= prev_lim
-            }
-            (BoundOp::Lt, BoundOp::Le | BoundOp::Eq) => next_lim < prev_lim,
-            (BoundOp::Ge, BoundOp::Ge | BoundOp::Gt | BoundOp::Eq) | (BoundOp::Gt, BoundOp::Gt) => {
-                next_lim >= prev_lim
-            }
-            (BoundOp::Gt, BoundOp::Ge | BoundOp::Eq) => next_lim > prev_lim,
-            (BoundOp::Eq, BoundOp::Eq) => self.limit == before.limit,
-            _ => false,
-        }
-    }
+/// Reference to a [`Phase`] of the enclosing `State`. It is not an entity reference, so it adds no
+/// edge to the graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PhaseRef {
+    pub name: String,
 }
 
 /// Typed state-machine transition triggered by one or more `Operation`s.
@@ -885,8 +814,8 @@ impl Bound {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Transition {
-    pub from: String,
-    pub to: String,
+    pub from: PhaseRef,
+    pub to: PhaseRef,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub via: Vec<OperationRef>,
@@ -895,50 +824,12 @@ pub struct Transition {
     pub condition: Option<String>,
 }
 
-/// Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum StepTarget {
-    Operation(OperationRef),
-    Flow(FlowRef),
-    Component(ComponentRef),
-    Prose(String),
-}
-
-impl StepTarget {
-    pub(crate) fn flow_key(&self) -> Option<EntityKey> {
-        match self {
-            Self::Flow(f) => Some(f.key()),
-            _ => None,
-        }
-    }
-
-    /// Return the referenced [`EntityKey`] if this step is a typed reference (not prose).
-    #[must_use]
-    pub fn entity_key(&self) -> Option<EntityKey> {
-        match self {
-            Self::Operation(r) => Some(r.key()),
-            Self::Flow(r) => Some(r.key()),
-            Self::Component(r) => Some(r.key()),
-            Self::Prose(_) => None,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for StepTarget {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match RefOrStr::deserialize(deserializer)? {
-            RefOrStr::Str(s) => Ok(Self::Prose(s)),
-            RefOrStr::Ref(key) => match key.kind {
-                EntityKind::Operation => Ok(Self::Operation(OperationRef::from_id(key.id))),
-                EntityKind::Flow => Ok(Self::Flow(FlowRef::from_id(key.id))),
-                EntityKind::Component => Ok(Self::Component(ComponentRef::from_id(key.id))),
-                kind => Err(de::Error::custom(format!(
-                    "Step.target must be operation, flow, component, or prose string; got `{kind}`"
-                ))),
-            },
-        }
+define_ref_union! {
+    /// What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef`).
+    pub enum StepTarget ("Step.run must be operation, flow or component") {
+        Operation(OperationRef),
+        Flow(FlowRef),
+        Component(ComponentRef),
     }
 }
 
@@ -967,139 +858,122 @@ impl OnErrorTarget {
     }
 }
 
-/// Optional trigger for a `Flow` (`OperationRef | str`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum FlowTrigger {
-    Operation(OperationRef),
-    Prose(String),
-}
-
-impl<'de> Deserialize<'de> for FlowTrigger {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match RefOrStr::deserialize(deserializer)? {
-            RefOrStr::Str(s) => Ok(Self::Prose(s)),
-            RefOrStr::Ref(key) => {
-                if key.kind != EntityKind::Operation {
-                    return Err(de::Error::custom(format!(
-                        "Flow.trigger Ref must have kind `operation`; got `{}`",
-                        key.kind
-                    )));
-                }
-                Ok(Self::Operation(OperationRef::from_id(key.id)))
-            }
-        }
+define_ref_union! {
+    /// What a [`FlowTrigger`] names (`OperationRef | StateRef | ExternRef`).
+    pub enum TriggerSource ("Flow.triggered_by must reference an operation, state or extern") {
+        Operation(OperationRef),
+        State(StateRef),
+        Component(ComponentRef),
     }
 }
 
-/// Single step in a `Flow`, accepting either a bare [`StepTarget`] or a structured `ael.Step`
-/// object carrying a typed `target`, optional present-tense `action`, and/or `on_error`.
+/// `Flow.triggered_by` entry: an operation that runs, a state that changes or an extern that acts,
+/// with the condition under which it starts the flow (`schema/ael/base.k`).
 ///
-/// Serializes as a bare [`StepTarget`] when neither `action` nor `on_error` is set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// An unset `condition` is absent from the wire form, so an entry without one serializes as a plain
+/// reference. Decoding rejects a blank `condition`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(into = "StepWire")]
-#[cfg_attr(feature = "schema", schemars(with = "StepWire"))]
-pub struct Step {
-    pub target: StepTarget,
-    pub action: Option<String>,
-    pub on_error: Option<OnErrorTarget>,
+#[cfg_attr(feature = "schema", schemars(with = "FlowTriggerWire"))]
+pub struct FlowTrigger {
+    #[serde(flatten)]
+    pub source: TriggerSource,
+    #[serde(
+        default,
+        deserialize_with = "non_blank_condition",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub condition: Option<String>,
 }
 
-impl Step {
-    /// Construct an unannotated step targeting `target`.
-    #[must_use]
-    pub const fn bare(target: StepTarget) -> Self {
-        Self {
-            target,
-            action: None,
-            on_error: None,
-        }
-    }
-
-    /// True if this step carries neither `action` nor `on_error`.
-    #[must_use]
-    pub const fn is_bare(&self) -> bool {
-        self.action.is_none() && self.on_error.is_none()
-    }
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+/// JSON Schema of [`FlowTrigger`], with one alternative per source kind, as in
+/// [`ComponentUseWire`].
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
 #[serde(untagged)]
-enum StepWire {
-    Bare(StepTarget),
-    Annotated {
-        target: StepTarget,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        action: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        on_error: Option<OnErrorTarget>,
+#[expect(dead_code, reason = "only its JSON Schema is used")]
+enum FlowTriggerWire {
+    Operation {
+        #[serde(flatten)]
+        source: OperationRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        condition: Option<String>,
+    },
+    State {
+        #[serde(flatten)]
+        source: StateRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        condition: Option<String>,
+    },
+    Component {
+        #[serde(flatten)]
+        source: ComponentRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        condition: Option<String>,
     },
 }
 
-impl From<Step> for StepWire {
-    fn from(entry: Step) -> Self {
-        if entry.is_bare() {
-            return Self::Bare(entry.target);
-        }
-        Self::Annotated {
-            target: entry.target,
-            action: entry.action,
-            on_error: entry.on_error,
-        }
-    }
+/// One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.
+///
+/// Decoding rejects a step with neither `run` nor `action`, and one with a blank `action`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Step {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required, default))]
+    pub run: Option<StepTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required, default))]
+    pub action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required, default))]
+    pub on_error: Option<OnErrorTarget>,
 }
 
 impl<'de> Deserialize<'de> for Step {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct RawStep {
-            target: StepTarget,
-            #[serde(default)]
+            run: Option<StepTarget>,
             action: Option<String>,
-            #[serde(default)]
             on_error: Option<OnErrorTarget>,
         }
 
-        let raw = Value::deserialize(deserializer)?;
-        if raw.as_object().is_some_and(|m| m.contains_key("target")) {
-            let parsed: RawStep = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            if matches!(parsed.target, StepTarget::Prose(_)) {
-                return Err(de::Error::custom(
-                    "Step target must be operation, flow, or component (use bare prose string otherwise)",
-                ));
-            }
-            if let Some(ref text) = parsed.action
-                && text.trim().is_empty()
-            {
-                return Err(de::Error::custom("Step action must be non-empty when set"));
-            }
-            if parsed.action.is_none() && parsed.on_error.is_none() {
-                return Err(de::Error::custom(
-                    "Step must declare at least one of action or on_error",
-                ));
-            }
-            Ok(Self {
-                target: parsed.target,
-                action: parsed.action,
-                on_error: parsed.on_error,
-            })
-        } else {
-            let target: StepTarget = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            Ok(Self::bare(target))
+        let RawStep {
+            run,
+            action,
+            on_error,
+        } = RawStep::deserialize(deserializer)?;
+        if action.as_ref().is_some_and(|text| text.trim().is_empty()) {
+            return Err(de::Error::custom("Step action must be non-empty when set"));
+        }
+        if run.is_none() && action.is_none() {
+            return Err(de::Error::custom("Step must declare run or action"));
+        }
+        Ok(Self {
+            run,
+            action,
+            on_error,
+        })
+    }
+}
+
+impl Step {
+    pub(crate) fn flow_key(&self) -> Option<EntityKey> {
+        match &self.run {
+            Some(StepTarget::Flow(flow)) => Some(flow.key()),
+            _ => None,
         }
     }
 }
 
 define_ref_union! {
-    /// Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`).
-    pub enum TradeoffItem ("TradeoffSide.item must be requirement, constraint, or invariant") {
+    /// Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`).
+    pub enum TradeoffItem ("TradeoffSide.item must be requirement or invariant") {
         Requirement(RequirementRef),
-        Constraint(ConstraintRef),
         Invariant(InvariantRef),
     }
 }
@@ -1112,37 +986,12 @@ pub struct TradeoffSide {
     pub item: TradeoffItem,
     pub direction: TradeoffDirection,
     pub explanation: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub measures: Vec<MeasureRef>,
 }
 
 /// Typed body of a `Requirement` entity (`schema/ael/intent.k`).
-#[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct RequirementSpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub bounds: Vec<Bound>,
-}
-
-/// Typed body of a `Constraint` entity (`schema/ael/intent.k`).
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConstraintSpec {
-    pub category: ConstraintCategory,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub scope: Vec<EntityKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub bounds: Vec<Bound>,
-}
+pub struct RequirementSpec {}
 
 /// Typed body of an `Invariant` entity (`schema/ael/intent.k`).
 #[serde_as]
@@ -1155,301 +1004,162 @@ pub struct InvariantSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub scope: Vec<EntityKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub bounds: Vec<Bound>,
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub assumes: Vec<AssumptionRef>,
 }
 
-/// Typed body of a `Measure` entity (`schema/ael/intent.k`).
-#[serde_as]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MeasureSpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub scope: Vec<EntityKey>,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub unit: String,
-}
-
 define_ref_union! {
-    /// Concrete target-owned entity referenced by [`ComponentUse::parts`]
-    /// (`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`).
-    pub enum UsePart ("Use.parts must be operation, state, or config") {
-        Operation(OperationRef),
-        State(StateRef),
-        Config(ConfigRef),
+    /// Target of a [`ComponentUse`] (`ComponentRef | InterfaceRef`, matching `schema/ael/arch.k`).
+    pub enum UseTarget ("Component.uses must reference a component or interface") {
+        Component(ComponentRef),
+        Interface(InterfaceRef),
     }
 }
 
-/// Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.
+/// `Component.uses` entry: a `ComponentRef` or `InterfaceRef` with the argument that describes the
+/// dependency (`schema/ael/base.k`).
 ///
-/// Deserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying
-/// `purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so
-/// existing unannotated corpora produce identical JSON representations.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+/// Only a component target permits calls and imports. An interface target records the contract the
+/// component depends on and permits nothing into the component that implements it.
+///
+/// An unset `purpose` is absent from the wire form, so an entry without one serializes as a plain
+/// reference. Decoding rejects a blank `purpose`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(into = "ComponentUseWire")]
 #[cfg_attr(feature = "schema", schemars(with = "ComponentUseWire"))]
 pub struct ComponentUse {
-    pub target: ComponentRef,
+    #[serde(flatten)]
+    pub target: UseTarget,
+    #[serde(
+        default,
+        deserialize_with = "non_blank_purpose",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub purpose: Option<String>,
-    pub via: Vec<InterfaceRef>,
-    pub parts: Vec<UsePart>,
+}
+
+/// JSON Schema of [`ComponentUse`], with one alternative per target kind.
+///
+/// Each alternative states its own `kind`, so a consumer can discriminate on it. Flattening the
+/// [`UseTarget`] union would leave the alternatives untagged.
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "only its JSON Schema is used")]
+enum ComponentUseWire {
+    Component {
+        #[serde(flatten)]
+        target: ComponentRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        purpose: Option<String>,
+    },
+    Interface {
+        #[serde(flatten)]
+        target: InterfaceRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        purpose: Option<String>,
+    },
 }
 
 impl ComponentUse {
-    /// Construct an unannotated `Component.uses` entry targeting `target`.
-    #[must_use]
-    pub const fn bare(target: ComponentRef) -> Self {
-        Self {
-            target,
-            purpose: None,
-            via: Vec::new(),
-            parts: Vec::new(),
-        }
-    }
-
-    /// Canonical [`EntityKey`] of the target component.
+    /// Canonical [`EntityKey`] of the target component or interface.
     #[must_use]
     pub fn key(&self) -> EntityKey {
         self.target.key()
     }
 
-    /// True if this entry carries no `purpose`, `via`, or `parts` context.
+    /// True if this entry carries a `purpose`.
     #[must_use]
-    pub fn is_bare(&self) -> bool {
-        self.purpose.is_none() && self.via.is_empty() && self.parts.is_empty()
-    }
-
-    /// True if this entry carries `purpose`, `via`, or `parts` context.
-    #[must_use]
-    pub fn has_context(&self) -> bool {
-        !self.is_bare()
-    }
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-enum ComponentUseWire {
-    Bare(ComponentRef),
-    Annotated {
-        target: ComponentRef,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        purpose: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        via: Vec<InterfaceRef>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        parts: Vec<UsePart>,
-    },
-}
-
-impl From<ComponentUse> for ComponentUseWire {
-    fn from(entry: ComponentUse) -> Self {
-        if entry.is_bare() {
-            return Self::Bare(entry.target);
-        }
-        Self::Annotated {
-            target: entry.target,
-            purpose: entry.purpose,
-            via: entry.via,
-            parts: entry.parts,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ComponentUse {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[serde_as]
-        #[derive(Deserialize)]
-        struct RawStructuredUse {
-            target: ComponentRef,
-            #[serde(default)]
-            purpose: Option<String>,
-            #[serde(default)]
-            #[serde_as(deserialize_as = "DefaultOnNull")]
-            via: Vec<InterfaceRef>,
-            #[serde(default)]
-            #[serde_as(deserialize_as = "DefaultOnNull")]
-            parts: Vec<UsePart>,
-        }
-
-        let raw = Value::deserialize(deserializer)?;
-        if raw.as_object().is_some_and(|m| m.contains_key("target")) {
-            let parsed: RawStructuredUse =
-                serde_json::from_value(raw).map_err(de::Error::custom)?;
-            if let Some(ref text) = parsed.purpose
-                && text.trim().is_empty()
-            {
-                return Err(de::Error::custom("Use purpose must be non-empty when set"));
-            }
-            if parsed.purpose.is_none() && parsed.via.is_empty() && parsed.parts.is_empty() {
-                return Err(de::Error::custom(
-                    "Use must declare at least one of purpose, via, or parts",
-                ));
-            }
-            Ok(Self {
-                target: parsed.target,
-                purpose: parsed.purpose,
-                via: parsed.via,
-                parts: parsed.parts,
-            })
-        } else {
-            let target: ComponentRef = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            Ok(Self::bare(target))
-        }
+    pub const fn has_context(&self) -> bool {
+        self.purpose.is_some()
     }
 }
 
 define_ref_union! {
-    /// Governing rule entity referenced by [`ComponentForbid::per`]
-    /// (`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
-    pub enum ForbidRule ("Forbid.per must be constraint, invariant, or decision") {
-        Constraint(ConstraintRef),
+    /// Recorded entity that a prohibition follows from ([`ComponentForbid::per`],
+    /// `ComponentRef.per` in `schema/ael/base.k`).
+    pub enum ForbidRule ("`per` must be a requirement, invariant or decision") {
+        Requirement(RequirementRef),
         Invariant(InvariantRef),
         Decision(DecisionRef),
     }
 }
 
-/// Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.
+/// `Component.forbids` entry: a `ComponentRef` with the arguments that describe the prohibition
+/// (`schema/ael/base.k`).
 ///
-/// Deserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying
-/// `per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing
-/// unannotated corpora produce identical JSON representations.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+/// Unset arguments are absent from the wire form, so an entry without them serializes as a plain
+/// `ComponentRef`. Decoding rejects a blank `reason`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(into = "ComponentForbidWire")]
-#[cfg_attr(feature = "schema", schemars(with = "ComponentForbidWire"))]
 pub struct ComponentForbid {
+    #[serde(flatten)]
     pub target: ComponentRef,
-    pub per: Vec<ForbidRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub per: Option<ForbidRule>,
+    #[serde(
+        default,
+        deserialize_with = "non_blank_reason",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(required))]
     pub reason: Option<String>,
-    /// Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.
-    /// Value imports and inline type specifiers still count.
-    pub allow_explicit_type_only_imports: bool,
 }
 
 impl ComponentForbid {
-    /// Construct an unannotated `Component.forbids` entry targeting `target`.
-    #[must_use]
-    pub const fn bare(target: ComponentRef) -> Self {
-        Self {
-            target,
-            per: Vec::new(),
-            reason: None,
-            allow_explicit_type_only_imports: false,
-        }
-    }
-
     /// Canonical [`EntityKey`] of the forbidden target component.
     #[must_use]
     pub fn key(&self) -> EntityKey {
         self.target.key()
     }
 
-    /// True if this entry carries no `per`, `reason`, or import-mode context.
+    /// True if this entry carries `per` or `reason`.
     #[must_use]
-    pub fn is_bare(&self) -> bool {
-        self.per.is_empty() && self.reason.is_none() && !self.allow_explicit_type_only_imports
-    }
-
-    /// True if this entry carries `per` or `reason` context.
-    #[must_use]
-    pub fn has_context(&self) -> bool {
-        !self.is_bare()
+    pub const fn has_context(&self) -> bool {
+        self.per.is_some() || self.reason.is_some()
     }
 }
 
-#[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-enum ComponentForbidWire {
-    Bare(ComponentRef),
-    Annotated {
-        target: ComponentRef,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        per: Vec<ForbidRule>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        reason: Option<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        allow_explicit_type_only_imports: bool,
-    },
+fn non_blank_reason<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    non_blank(deserializer, "reason")
 }
 
-impl From<ComponentForbid> for ComponentForbidWire {
-    fn from(entry: ComponentForbid) -> Self {
-        if entry.is_bare() {
-            return Self::Bare(entry.target);
-        }
-        Self::Annotated {
-            target: entry.target,
-            per: entry.per,
-            reason: entry.reason,
-            allow_explicit_type_only_imports: entry.allow_explicit_type_only_imports,
-        }
+fn non_blank_purpose<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    non_blank(deserializer, "purpose")
+}
+
+fn non_blank_condition<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    non_blank(deserializer, "condition")
+}
+
+fn non_blank<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    argument: &str,
+) -> Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    if value.as_deref().is_some_and(|text| text.trim().is_empty()) {
+        return Err(de::Error::custom(format!(
+            "`{argument}` must be non-empty when set"
+        )));
     }
+    Ok(value)
 }
 
-impl<'de> Deserialize<'de> for ComponentForbid {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[serde_as]
-        #[derive(Deserialize)]
-        struct RawStructuredForbid {
-            target: ComponentRef,
-            #[serde(default)]
-            #[serde_as(deserialize_as = "DefaultOnNull")]
-            per: Vec<ForbidRule>,
-            #[serde(default)]
-            reason: Option<String>,
-            #[serde(default)]
-            allow_explicit_type_only_imports: bool,
-        }
-
-        let raw = Value::deserialize(deserializer)?;
-        if raw.as_object().is_some_and(|m| m.contains_key("target")) {
-            let parsed: RawStructuredForbid =
-                serde_json::from_value(raw).map_err(de::Error::custom)?;
-            if let Some(ref text) = parsed.reason
-                && text.trim().is_empty()
-            {
-                return Err(de::Error::custom(
-                    "Forbid reason must be non-empty when set",
-                ));
-            }
-            if parsed.reason.is_none() && parsed.per.is_empty() {
-                return Err(de::Error::custom(
-                    "Forbid must declare at least one of per or reason",
-                ));
-            }
-            Ok(Self {
-                target: parsed.target,
-                per: parsed.per,
-                reason: parsed.reason,
-                allow_explicit_type_only_imports: parsed.allow_explicit_type_only_imports,
-            })
-        } else {
-            let target: ComponentRef = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            Ok(Self::bare(target))
-        }
-    }
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // Serde omission predicates take references.
-pub(crate) fn is_false(value: &bool) -> bool {
-    !value
-}
-
-/// Typed body of a `Component` entity (`schema/ael/arch.k`).
+/// Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1457,15 +1167,10 @@ pub struct ComponentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub parent: Option<ComponentRef>,
+    /// Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub external: bool,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub visibility: Visibility,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub runtime: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub uses: Vec<ComponentUse>,
@@ -1477,9 +1182,6 @@ pub struct ComponentSpec {
     pub implements: Vec<InterfaceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub consumes: Vec<InterfaceRef>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -1487,7 +1189,7 @@ pub struct ComponentSpec {
 }
 
 impl ComponentSpec {
-    /// True if this component is an external dependency (`external = true`).
+    /// True if this component is a dependency outside the repository, declared with `ael.Extern`.
     #[must_use]
     pub const fn is_external(&self) -> bool {
         self.external
@@ -1503,12 +1205,37 @@ pub struct InterfaceSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub compatibility: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub delivery: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub preserves: Vec<InvariantRef>,
+}
+
+/// What a reader of a `State` can count on after each kind of event (`State.guarantees` in
+/// `schema/ael/arch.k`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct StateGuarantees {
+    /// What survives when something fails.
+    pub durability: String,
+    /// What a reader can see while someone else accesses the data.
+    pub isolation: String,
+    /// How far the copy can be behind its source. Set exactly when `derived_from` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub freshness: Option<String>,
+}
+
+impl StateGuarantees {
+    /// Each answered field with its name, in schema order.
+    pub fn answers(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("durability", Some(self.durability.as_str())),
+            ("isolation", Some(self.isolation.as_str())),
+            ("freshness", self.freshness.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(field, answer)| Some((field, answer?)))
+    }
 }
 
 /// Typed body of a `State` entity (`schema/ael/arch.k`).
@@ -1516,29 +1243,17 @@ pub struct InterfaceSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StateSpec {
-    pub component: ComponentRef,
-    pub form: StateForm,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub persistence: Persistence,
+    pub owner: ComponentRef,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub access: StateAccess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
-    pub concurrency: Option<ConcurrencyModel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
     pub derived_from: Option<StateRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub invalidation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub consistency: Option<String>,
+    pub guarantees: StateGuarantees,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub phases: Vec<String>,
+    pub phases: Vec<Phase>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub transitions: Vec<Transition>,
@@ -1552,16 +1267,13 @@ pub struct StateSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OperationSpec {
-    pub component: ComponentRef,
+    pub owner: ComponentRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
-    pub interface: Option<InterfaceRef>,
+    pub exposed_on: Option<InterfaceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub calls: Vec<OperationRef>,
-    #[serde(default, skip_serializing_if = "EffectSpec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub effects: EffectSpec,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub reads: Vec<StateRef>,
@@ -1579,9 +1291,6 @@ pub struct OperationSpec {
     pub errors: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -1593,48 +1302,21 @@ pub struct OperationSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FlowSpec {
-    pub mode: FlowMode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub trigger: Option<FlowTrigger>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub watches: Vec<StateRef>,
+    pub triggered_by: Vec<FlowTrigger>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub recovers: Vec<EntityKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub steps: Vec<Step>,
-    #[serde(default, skip_serializing_if = "EffectSpec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub effects: EffectSpec,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub preserves: Vec<InvariantRef>,
-}
-
-/// Typed body of a `Config` entity (`schema/ael/behavior.k`).
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConfigSpec {
-    pub component: ComponentRef,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub set_at: ConfigTiming,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub values: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub default: Option<String>,
 }
 
 /// Typed body of a `Decision` entity (`schema/ael/reasoning.k`).
@@ -1680,9 +1362,6 @@ pub struct AssumptionSpec {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub if_broken: String,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub status: AssumptionStatus,
 }
 
 /// A declared limit of the evidence for an obligation.
@@ -1692,7 +1371,7 @@ pub struct Gap {
     pub reason: String,
 }
 
-/// Raw `impl.Bind(ref)` overlay record collected from KCL evaluation (`schema/ael/impl/bind.k`).
+/// `impl.Bind` of the entity `target`, split off its `binds` (`schema/ael/impl/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1711,7 +1390,7 @@ pub struct ImplBinding {
     pub loc: Option<SourceLoc>,
 }
 
-/// Deterministic merged implementation binding attached to an entity in [`crate::Graph`].
+/// `impl.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergedImplBinding {
@@ -1721,7 +1400,7 @@ pub struct MergedImplBinding {
     pub verifiers: Vec<VerifierRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<Gap>,
-    /// Declaration source locations (`file:line`) of `impl.Bind` blocks merged into this binding.
+    /// Location of the `impl.Bind`. Empty when it is unknown, and never more than one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locs: Vec<SourceLoc>,
 }
@@ -1771,29 +1450,6 @@ impl MergedImplBinding {
         })
     }
 
-    /// All `@ael-label` references inside `impl.Bind.code`.
-    pub fn code_label_refs(&self) -> impl Iterator<Item = &LabelRef> {
-        self.code.iter().filter_map(|item| match item {
-            CodeRef::Label(label) => Some(label),
-            _ => None,
-        })
-    }
-
-    /// All `@ael-label` references across both `impl.Bind.code` and `impl.Bind.verifiers` (deduplicated).
-    #[must_use]
-    pub fn all_label_refs(&self) -> Vec<&LabelRef> {
-        let mut labels: Vec<&LabelRef> = self
-            .code_label_refs()
-            .chain(self.verifiers.iter().filter_map(|item| match item {
-                VerifierRef::Label(label) => Some(label),
-                VerifierRef::Symbol(_) | VerifierRef::File(_) => None,
-            }))
-            .collect();
-        labels.sort();
-        labels.dedup();
-        labels
-    }
-
     /// Flatten `impl.Bind.verifiers` into normalized [`VerifierAnchor`] descriptors for reporting,
     /// rendering, and verifier listings.
     #[must_use]
@@ -1805,7 +1461,7 @@ impl MergedImplBinding {
     }
 }
 
-/// Raw `security.Label(ref)` overlay record collected from KCL evaluation (`schema/packs/security/label.k`).
+/// `security.Bind` of the entity `target`, split off its `binds` (`schema/packs/security/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1824,7 +1480,7 @@ pub struct SecurityBinding {
     pub loc: Option<SourceLoc>,
 }
 
-/// Deterministic merged security binding attached to an entity in [`crate::Graph`].
+/// `security.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergedSecurityBinding {
@@ -2069,26 +1725,24 @@ impl Entity {
         (!self.statement.is_empty()).then_some(self.statement.as_str())
     }
 
-    /// Conditional `when` configuration gates declared on a `Constraint`, `Invariant`, `Operation`, or `Flow`.
+    /// Component that owns this `Operation` or `State`. `None` for every other kind.
     #[must_use]
-    pub fn config_gates(&self) -> &[ConfigGate] {
+    pub const fn owner(&self) -> Option<&ComponentRef> {
         match &self.body {
-            EntityBody::Constraint(c) => &c.when,
-            EntityBody::Invariant(i) => &i.when,
-            EntityBody::Operation(o) => &o.when,
-            EntityBody::Flow(f) => &f.when,
-            _ => &[],
+            EntityBody::Operation(operation) => Some(&operation.owner),
+            EntityBody::State(state) => Some(&state.owner),
+            _ => None,
         }
     }
 
-    /// Quantitative threshold bounds declared on a `Requirement`, `Constraint`, or `Invariant`.
+    /// Regimes in which this `Invariant` holds; any one is enough. Empty if it always holds, and
+    /// for every other kind.
     #[must_use]
-    pub fn bounds(&self) -> &[Bound] {
+    pub const fn holds_in(&self) -> &BTreeSet<Regime> {
+        static ALWAYS: BTreeSet<Regime> = BTreeSet::new();
         match &self.body {
-            EntityBody::Requirement(r) => &r.bounds,
-            EntityBody::Constraint(c) => &c.bounds,
-            EntityBody::Invariant(i) => &i.bounds,
-            _ => &[],
+            EntityBody::Invariant(i) => &i.holds_in,
+            _ => &ALWAYS,
         }
     }
 
@@ -2113,54 +1767,25 @@ impl Entity {
                 refs.push((rel.clone(), r.key()));
             }
         }
-        let push_gates = |refs: &mut Vec<(EdgeRel, EntityKey)>, gates: &[ConfigGate]| {
-            for g in gates {
-                refs.push((EdgeRel::When, g.config.key()));
-            }
-        };
-        let push_bounds = |refs: &mut Vec<(EdgeRel, EntityKey)>, bounds: &[Bound]| {
-            for b in bounds {
-                refs.push((EdgeRel::Bounds, b.measure.key()));
-            }
-        };
-
         match &self.body {
-            EntityBody::Requirement(r) => {
-                push_bounds(&mut refs, &r.bounds);
-            }
-            EntityBody::Constraint(c) => {
-                push_keys(&mut refs, EdgeRel::Scope, &c.scope);
-                push_gates(&mut refs, &c.when);
-                push_bounds(&mut refs, &c.bounds);
-            }
             EntityBody::Invariant(i) => {
                 push_keys(&mut refs, EdgeRel::Scope, &i.scope);
-                push_gates(&mut refs, &i.when);
-                push_bounds(&mut refs, &i.bounds);
                 push_typed(&mut refs, EdgeRel::Assumes, &i.assumes);
-            }
-            EntityBody::Measure(m) => {
-                push_keys(&mut refs, EdgeRel::Scope, &m.scope);
             }
             EntityBody::Component(c) => {
                 if let Some(parent) = &c.parent {
                     refs.push((EdgeRel::Parent, parent.key()));
                 }
                 for u in &c.uses {
-                    refs.push((EdgeRel::Uses, u.target.key()));
-                    push_typed(&mut refs, EdgeRel::Consumes, &u.via);
-                    for part in &u.parts {
-                        refs.push((EdgeRel::UsesPart, part.key()));
-                    }
+                    refs.push((EdgeRel::Uses, u.key()));
                 }
                 for f in &c.forbids {
                     refs.push((EdgeRel::Forbids, f.target.key()));
-                    for rule in &f.per {
+                    if let Some(rule) = &f.per {
                         refs.push((EdgeRel::ForbidsPer, rule.key()));
                     }
                 }
                 push_typed(&mut refs, EdgeRel::Implements, &c.implements);
-                push_typed(&mut refs, EdgeRel::Consumes, &c.consumes);
                 push_typed(&mut refs, EdgeRel::Satisfies, &c.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &c.preserves);
             }
@@ -2168,7 +1793,7 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Preserves, &i.preserves);
             }
             EntityBody::State(s) => {
-                refs.push((EdgeRel::Component, s.component.key()));
+                refs.push((EdgeRel::Owner, s.owner.key()));
                 if let Some(derived) = &s.derived_from {
                     refs.push((EdgeRel::DerivedFrom, derived.key()));
                 }
@@ -2178,37 +1803,31 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Preserves, &s.preserves);
             }
             EntityBody::Operation(o) => {
-                refs.push((EdgeRel::Component, o.component.key()));
-                if let Some(iface) = &o.interface {
-                    refs.push((EdgeRel::Interface, iface.key()));
+                refs.push((EdgeRel::Owner, o.owner.key()));
+                if let Some(iface) = &o.exposed_on {
+                    refs.push((EdgeRel::ExposedOn, iface.key()));
                 }
                 push_typed(&mut refs, EdgeRel::Calls, &o.calls);
                 push_typed(&mut refs, EdgeRel::Reads, &o.reads);
                 push_typed(&mut refs, EdgeRel::Writes, &o.writes);
-                push_gates(&mut refs, &o.when);
                 push_typed(&mut refs, EdgeRel::Satisfies, &o.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &o.preserves);
             }
             EntityBody::Flow(f) => {
-                if let Some(FlowTrigger::Operation(op)) = &f.trigger {
-                    refs.push((EdgeRel::Trigger, op.key()));
+                for trigger in &f.triggered_by {
+                    refs.push((EdgeRel::TriggeredBy, trigger.source.key()));
                 }
-                push_typed(&mut refs, EdgeRel::Watches, &f.watches);
                 push_keys(&mut refs, EdgeRel::Recovers, &f.recovers);
                 for step in &f.steps {
-                    if let Some(target) = step.target.entity_key() {
-                        refs.push((EdgeRel::Steps, target));
+                    if let Some(target) = &step.run {
+                        refs.push((EdgeRel::Steps, target.key()));
                     }
                     if let Some(err_target) = &step.on_error {
                         refs.push((EdgeRel::Steps, err_target.entity_key()));
                     }
                 }
-                push_gates(&mut refs, &f.when);
                 push_typed(&mut refs, EdgeRel::Satisfies, &f.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &f.preserves);
-            }
-            EntityBody::Config(c) => {
-                refs.push((EdgeRel::Component, c.component.key()));
             }
             EntityBody::Decision(d) => {
                 push_keys(&mut refs, EdgeRel::MotivatedBy, &d.motivated_by);
@@ -2219,11 +1838,10 @@ impl Entity {
                 push_keys(&mut refs, EdgeRel::Via, &t.via);
                 for side in &t.sides {
                     refs.push((EdgeRel::Sides, side.item.key()));
-                    push_typed(&mut refs, EdgeRel::Sides, &side.measures);
                 }
                 push_typed(&mut refs, EdgeRel::Assumes, &t.assumes);
             }
-            EntityBody::Assumption(_) => {}
+            EntityBody::Requirement(_) | EntityBody::Assumption(_) => {}
         }
 
         for (field, value) in &self.extra {

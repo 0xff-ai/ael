@@ -2,13 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Write as _};
 
 use ael_model::diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange};
-use ael_model::{Change, Diagnostic, EntityKey, Rule, Severity, UnusedWaiver, WaivedDiagnostic};
+use ael_model::{
+    Change, ComponentRef, Diagnostic, EntityKey, Regime, Rule, Severity, UnusedWaiver,
+    WaivedDiagnostic,
+};
 use askama::Template;
+use serde::Deserialize as _;
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
 use crate::FailOn;
-use crate::render::code_list;
+use crate::render::{code_list, format_regime};
 use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
 
 /// Keep authored text inside a single Markdown item, including multiline statements.
@@ -54,6 +58,18 @@ fn review_names(report: &DiffReport) -> BTreeMap<&EntityKey, String> {
     titles
 }
 
+/// Render a `holds_in` value as one condition per alternative.
+fn regimes(value: Option<&Value>) -> String {
+    let regimes: BTreeSet<Regime> = value
+        .and_then(|value| BTreeSet::deserialize(value).ok())
+        .unwrap_or_default();
+    if regimes.is_empty() {
+        return "always".into();
+    }
+    let conditions: Vec<_> = regimes.iter().map(format_regime).collect();
+    format!("when {}", conditions.join(", or when "))
+}
+
 fn field_delta(field: &FieldChange) -> String {
     fn values(value: Option<&Value>) -> &[Value] {
         match value {
@@ -61,6 +77,15 @@ fn field_delta(field: &FieldChange) -> String {
             Some(item) => std::slice::from_ref(item),
             None => &[],
         }
+    }
+    if field.field == "holds_in" {
+        // Code spans cannot hold escaped text, so authored values are shown without them.
+        let plain = |value| escape(regimes(value).replace('`', ""));
+        return format!(
+            "**Condition changed** — {} → {}",
+            plain(field.before.as_ref()),
+            plain(field.after.as_ref())
+        );
     }
     let before = values(field.before.as_ref());
     let after = values(field.after.as_ref());
@@ -82,7 +107,6 @@ fn field_delta(field: &FieldChange) -> String {
     let label = match field.field.as_str() {
         "pre" => format!("Precondition {verb}"),
         "post" => format!("Postcondition {verb}"),
-        "bounds" => "Bound loosened or removed".into(),
         "preserves" => "Invariant no longer preserved".into(),
         "satisfies" => "Requirement no longer satisfied".into(),
         "scope" | "impl.code" => "Scope narrowed".into(),
@@ -97,8 +121,6 @@ fn field_delta(field: &FieldChange) -> String {
 fn proof(kind: PinnedChangeKind, removed: bool, key: Option<&EntityKey>, location: &str) -> String {
     let label = match (kind, removed) {
         (PinnedChangeKind::Signature, _) => "Bound signature changed",
-        (PinnedChangeKind::Label, true) => "Labeled code binding removed or redirected",
-        (PinnedChangeKind::Label, false) => "Labeled code block modified",
         (_, true) => "Verification binding removed or redirected",
         (PinnedChangeKind::VerifierSymbol, false) => {
             return format!(
@@ -146,11 +168,6 @@ fn breaking_item(
                 .expect("breaking field belongs to an entity change");
             format!("{} — {}", name(key), field_delta(delta))
         }
-        BreakingChange::TypeOnlyBoundaryWeakened { key, target } => format!(
-            "{} — **Explicit type-only imports/exports now allowed** — effective boundary to {}",
-            name(key),
-            name(target)
-        ),
         BreakingChange::ConfigChanged { field, detail } => {
             format!("{} — {}", escape(field), escape(detail))
         }
@@ -172,7 +189,6 @@ fn breaking_item(
                 .unwrap_or_default();
             let kind = match rule {
                 Rule::DriftSignatureChanged => Some(PinnedChangeKind::Signature),
-                Rule::DriftLabelModified => Some(PinnedChangeKind::Label),
                 Rule::DriftVerifierModified
                     if *verifier_kind == Some(ael_model::VerifierKind::File) =>
                 {
@@ -234,8 +250,9 @@ pub fn pr_comment(report: &DiffReport) -> String {
     }
     for c in &report.diff.contract_text_changes {
         items.push(format!(
-            "{} — **Contract wording changed**<br>Before — {}<br>After — {}",
+            "{} — **Contract wording changed** in `{}`<br>Before — {}<br>After — {}",
             name(&c.key),
+            c.field,
             escape(&c.before),
             escape(&c.after)
         ));
@@ -401,7 +418,6 @@ pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
                 PinnedChangeKind::Signature => "signature",
                 PinnedChangeKind::VerifierSymbol => "verifier",
                 PinnedChangeKind::VerifierFile => "verifier file",
-                PinnedChangeKind::Label => "label",
             },
             target_short: short_symbol_name(&d.target),
             entity: &d.entity,
@@ -545,12 +561,14 @@ impl SemanticEntryView {
                 key,
                 subtype,
                 headline,
+                owner,
                 ..
             } => Self {
                 headline: format_added_or_removed(
                     "ADDED",
                     key,
                     subtype.as_deref(),
+                    owner.as_ref(),
                     headline.as_deref(),
                 ),
                 field_lines: Vec::new(),
@@ -559,12 +577,14 @@ impl SemanticEntryView {
                 key,
                 subtype,
                 headline,
+                owner,
                 ..
             } => Self {
                 headline: format_added_or_removed(
                     "REMOVED",
                     key,
                     subtype.as_deref(),
+                    owner.as_ref(),
                     headline.as_deref(),
                 ),
                 field_lines: Vec::new(),
@@ -768,15 +788,24 @@ fn format_added_or_removed(
     verb: &str,
     key: &EntityKey,
     subtype: Option<&str>,
+    owner: Option<&ComponentRef>,
     headline: Option<&str>,
 ) -> String {
     let sub = subtype.map(|s| format!(" `[{s}]`")).unwrap_or_default();
+    let owner = owner.map(|o| format!(" in `{o}`")).unwrap_or_default();
     let desc = headline.map(|h| format!(" — {h}")).unwrap_or_default();
-    format!("**{verb}** `{key}`{sub}{desc}")
+    format!("**{verb}** `{key}`{sub}{owner}{desc}")
 }
 
 fn format_field_change_lines(fc: &FieldChange) -> Vec<String> {
     let mut lines = Vec::new();
+    if fc.field == "holds_in" {
+        return vec![
+            "  - `holds_in`:".into(),
+            format!("    - before: {}", regimes(fc.before.as_ref())),
+            format!("    - after: {}", regimes(fc.after.as_ref())),
+        ];
+    }
     match (fc.before.as_ref(), fc.after.as_ref()) {
         (Some(Value::Array(before)), Some(Value::Array(after))) => {
             let left: Vec<String> = before.iter().map(|v| compact_json(Some(v))).collect();

@@ -36,7 +36,6 @@ const LINE_GAP = 4;
 const RAIL_DY = 16;
 const UNDER_DY = 20;
 const ROW_GAP = 6;
-const GAP = 8;
 const INLINE_GAP = 12;
 
 interface BeamSide {
@@ -45,7 +44,6 @@ interface BeamSide {
   /** The whole side block. */
   box: Box;
   item: Label;
-  measures: Label[];
 }
 
 interface TradeoffBeamGeometry extends Drawing {
@@ -103,17 +101,8 @@ export function layoutTradeoffBeam(
       const text = paragraph(s.explanation, 'body', x, y, half, measure);
       labels.push(text);
       y += text.box.h;
-      let measures: Label[] = [];
-      if ((s.measures ?? []).length > 0) {
-        y += LINE_GAP;
-        const note = textLabel('measured by', 'note', x, y, measure, { h: REF_H });
-        labels.push(note);
-        const row = refRow(s.measures ?? [], note.box.x + note.box.w + GAP, y, right);
-        measures = row.out;
-        y = row.bottom;
-      }
       if (item !== undefined) {
-        sides.push({ index, box: { x, y: top, w: half, h: y - top }, item, measures });
+        sides.push({ index, box: { x, y: top, w: half, h: y - top }, item });
       }
       y += SIDE_GAP;
     }

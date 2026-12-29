@@ -69,13 +69,10 @@ No file-local bindings.
 
 **Code bindings**
 {%- for binding in contract.code_bindings %}
-- `{{ binding.entity }}`{% if let Some(label) = binding.label %} at `@ael-label {{ label.tag }}` (line {{ label.line }}){% endif %}
+- `{{ binding.entity }}`
   {%- if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
 {%- endfor %}
 {%- endif %}
-{%- for rule in contract.forbidden_effects %}
-- `{{ rule.entity }}` forbids effects {{ rule.effects|join(", ") }}
-{%- endfor %}
 {{- local_section }}
 {%- if let Some(colocated) = self.colocated_tests() %}
 - co-located, not bound: {{ colocated }}
@@ -97,12 +94,8 @@ No matching component.
 {%- endif %}
 {%- for dep in dependencies %}
 - May use {% if full || multiple_owners %}{{ dep.from }} → {% endif %}{{ dep.to }}
-  {%- if !dep.usage.via.is_empty() %} via {{ dep.usage.via|join(", ") }}{% endif %}
   {%- if full && let Some(purpose) = dep.purpose %} — {{ purpose }}{% endif %}
   {%- for (part, origin) in dep.usage.parts %}
-    {%- if origin.declared %}
-  - Use.parts {{ part }}
-    {%- endif %}
     {%- for source in origin.declared_callers %}
   - Operation.calls {{ source }} → {{ part }}
     {%- endfor %}
@@ -116,7 +109,7 @@ No matching component.
 
 **Assumptions**
 {%- for assumption in contract.assumptions %}
-- `{{ assumption.key }}` ({{ assumption.status }}): {{ assumption.statement }} If broken: {{ assumption.if_broken }}
+- `{{ assumption.key }}`: {{ assumption.statement }} If broken: {{ assumption.if_broken }}
 {%- endfor %}
 {%- endif %}
 {%- if (full || contract.target_symbol.is_none()) && !contract.also_in_scope.is_empty() %}

@@ -52,8 +52,15 @@ export function FileExplorer({ ws, graph, current, marks, onFollow }: FileExplor
   const check = useCheckReport(ws);
   // A snapshot lists only the files it exported, so every row opens.
   const paths = useMemo(
-    () => (staticDemo ? snapshot : workspaceFiles(graph.all, scan)),
-    [snapshot, graph, scan],
+    () =>
+      staticDemo
+        ? snapshot
+        : workspaceFiles(
+            graph.all,
+            scan,
+            anchors?.resolved.map((a) => a.file),
+          ),
+    [snapshot, graph, scan, anchors],
   );
   const statuses = useMemo(
     () => fileStatuses(paths ?? [], anchors?.resolved ?? [], graph.all, marks.diff),

@@ -4,13 +4,21 @@ import ael.ref
 
 import packs.security as security
 
-ael.Component("edge") { title = "Edge", statement = "Untrusted ingress.", uses = [ref.component("vault")] }
-ael.Component("vault") { title = "Vault", statement = "Privileged sink." }
-ael.Operation(ref.component("vault"), "exec") { title = "Exec", statement = "Privileged action." }
-ael.Operation(ref.component("edge"), "handle") {
+ael.Component("edge") {
+    title = "Edge"
+    statement = "Untrusted ingress."
+    uses = [ref.Component("vault")]
+    binds = [security.Bind {privilege = "untrusted"}]
+}
+ael.Component("vault") {
+    title = "Vault"
+    statement = "Privileged sink."
+    binds = [security.Bind {privilege = "privileged"}]
+}
+ael.Operation("exec") { owner = ref.Component("vault"), title = "Exec", statement = "Privileged action." }
+ael.Operation("handle") {
+    owner = ref.Component("edge")
     title = "Handle"
     statement = "Forwards untrusted input."
-    calls = [ref.component("vault").operation("exec")]
+    calls = [ref.Operation("exec")]
 }
-security.Label(ref.component("edge")) { privilege = "untrusted" }
-security.Label(ref.component("vault")) { privilege = "privileged" }

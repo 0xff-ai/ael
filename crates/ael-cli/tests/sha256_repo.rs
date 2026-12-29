@@ -7,20 +7,19 @@ import ael.ref
 
 ael.Component("fixture") {
     title = "Fixture", statement = "SHA-256 fixture component."
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
 
-ael.Operation(ref.component("fixture"), "tick") {
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
     title = "Fixture", statement = "Run fixture tick."
-}
-
-impl.Bind(ref.component("fixture")) {
-    code = [impl.glob("src/**")]
-}
-
-impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [
-        impl.file("src/lib.rs")
-        impl.symbol("tick", file = "src/lib.rs")
+    binds = [
+        impl.Bind {
+            code = [
+                impl.File("src/lib.rs")
+                impl.Symbol("tick")
+            ]
+        }
     ]
 }
 "#;

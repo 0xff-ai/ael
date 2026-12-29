@@ -1,6 +1,6 @@
 {% macro ids(label, list) -%}
 {%- if !list.ids.is_empty() %}
-{{ label }}: {{ list.ids.join(", ") }}{% if list.omitted > 0 %} (+{{ list.omitted }} more){% endif %}
+{{ label }}: {{ list.ids.join(", ") }}
 {%- endif %}
 {%- endmacro -%}
 {% import "rules.md" as facts -%}
@@ -42,7 +42,7 @@ intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | 
 {%- endif %}
 
 {%- if let Some(q) = map.query.as_deref() %}
-{%- if map.components.is_empty() && map.external_components.is_empty() && map.constraints.is_empty() && map.invariants.is_empty() && map.matched_entities.is_empty() && map.context.is_empty() %}
+{%- if map.components.is_empty() && map.external_components.is_empty() && map.invariants.is_empty() && map.matched_entities.is_empty() && map.context.is_empty() %}
 
 No modeled entities matched `{{ q }}`.
 {%- endif %}
@@ -57,7 +57,6 @@ No modeled entities matched `{{ q }}`.
   {%- if let Some(parent) = c.parent %} (in {{ parent }}){% endif %}
   {%- if !c.owns.is_empty() %} [{{ self::ownership(c) }}]{% endif %}
   {%- if !c.forbids.is_empty() %} !{{ c.forbids|join(", ") }}{% endif %}
-  {%- if !c.forbids_allowing_explicit_type_only_imports.is_empty() %} (explicit type-only imports/exports allowed: {{ c.forbids_allowing_explicit_type_only_imports|join(", ") }}){% endif %}
   {%- if !c.statement.is_empty() %} — {{ self::md_cell(c.statement) }}{% endif %}
 {%- endfor %}
 {%- endif %}
@@ -65,17 +64,15 @@ No modeled entities matched `{{ q }}`.
 
 External components: {{ map.external_components.join(", ") }}
 {%- endif %}
-{%- for (heading, rules) in rule_sections %}
-{%- if !rules.is_empty() %}
+{%- if !map.invariants.is_empty() %}
 
-## {{ heading }}
-{%- for rule in rules.iter() %}
+## {{ invariants_heading }}
+{%- for rule in map.invariants.iter() %}
 - `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}
   {%- if !rule.scope.is_empty() %} scope {{ rule.scope|join(",") }}{% endif %}
   {{- facts::qualifications(rule) }}
 {%- endfor %}
 {%- endif %}
-{%- endfor %}
 {%- if !map.matched_entities.is_empty() %}
 
 ## Matching entities
@@ -86,10 +83,6 @@ External components: {{ map.external_components.join(", ") }}
 {%- if map.local_invariants > 0 %}
 
 +{{ map.local_invariants }} component-local invariants
-{%- endif %}
-{%- if !map.forbidden_effects.is_empty() %}
-
-Forbidden effects on {{ map.forbidden_effects.len() }} operations or flows. See `ael inspect --kind operation`.
 {%- endif %}
 
 Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`.

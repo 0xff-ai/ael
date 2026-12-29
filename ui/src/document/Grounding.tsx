@@ -5,7 +5,7 @@
 // resolve the anchors.
 import { PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { keyOf } from '../ael/keys';
+import { type EntityKey, keyOf } from '../ael/keys';
 import type { ShowEntityDetail, VerifierRef } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { ForbidIcon, isForbidRel, KindIcon, kindLabel, layerText } from '../atoms';
@@ -18,6 +18,7 @@ import {
   GroundingTrust,
   gapsHeading,
   purposeOf,
+  useVerifierFiles,
   VerifierTarget,
 } from './Margin';
 import { referencedBy, refText } from './references';
@@ -43,15 +44,22 @@ function Part({ label, tone, children }: { label: string; tone?: 'forbid'; child
   );
 }
 
-function Verifiers({ verifiers }: { verifiers: readonly VerifierRef[] }) {
+function Verifiers({
+  entity,
+  verifiers,
+}: {
+  entity: EntityKey;
+  verifiers: readonly VerifierRef[];
+}) {
+  const files = useVerifierFiles(entity, verifiers);
   return (
     <div className="flex flex-col gap-1.5">
-      {verifiers.map((c) => {
+      {verifiers.map((c, i) => {
         const purpose = purposeOf(c);
         return (
           <div key={`${c.kind}:${refText(c)}`} className="flex flex-col gap-0.5">
             {purpose !== undefined && <p className="t-body text-pretty">{purpose}</p>}
-            <VerifierTarget verifier={c} />
+            <VerifierTarget verifier={c} file={files[i]} />
           </div>
         );
       })}
@@ -134,7 +142,7 @@ export function GroundingCard({
       )}
       {verifiers.length > 0 && (
         <Part label="Verified by">
-          <Verifiers verifiers={verifiers} />
+          <Verifiers entity={entity.key} verifiers={verifiers} />
         </Part>
       )}
       {gaps.length > 0 && (

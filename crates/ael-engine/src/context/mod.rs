@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use ael_model::views::{
     AnchorPinKind, CodeSnippet, ContextScope, ResolvedAnchor, UnresolvedAnchor,
 };
-use ael_model::{Effect, EntityKey, Pinfile};
+use ael_model::{EntityKey, Pinfile};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -67,8 +67,6 @@ pub struct ContextEnvelope {
     pub(crate) direct_invariants: BTreeSet<EntityKey>,
     #[serde(skip)]
     pub(crate) entity_distance: BTreeMap<EntityKey, u8>,
-    #[serde(skip)]
-    pub(crate) enforced_flow_forbids: BTreeMap<EntityKey, Vec<Effect>>,
 }
 
 impl ContextEnvelope {
@@ -80,11 +78,6 @@ impl ContextEnvelope {
     /// Minimum semantic distance from any requested root.
     pub fn entity_distance(&self) -> &BTreeMap<EntityKey, u8> {
         &self.entity_distance
-    }
-
-    /// Enforced effects can come from flows outside the selected entities.
-    pub fn enforced_flow_forbids(&self) -> &BTreeMap<EntityKey, Vec<Effect>> {
-        &self.enforced_flow_forbids
     }
 }
 
@@ -124,7 +117,7 @@ impl<'a> ContextBuilder<'a> {
     }
 
     /// Build a deterministic 2-hop context envelope with live code coordinates, optional inline
-    /// snippets, transitive operation footprints and active config gates.
+    /// snippets, and transitive operation footprints.
     #[must_use]
     pub fn build(self, queries: &[String]) -> ContextEnvelope {
         let scope = self.options.scope;

@@ -9,19 +9,22 @@ const SECRET: &str = "let body_marker = 41;";
 fn fixture() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("fixture") { title = "Fixture", statement = "Fixture." }
-ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("fixture").operation("tick")) { code = [impl.symbol("tick", file = "src/lib.rs")] }
-"#,
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("fixture") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Operation("tick") {
+                    owner = ref.Component("fixture")
+                    title = "Tick"
+                    statement = "Tick."
+                    binds = [impl.Bind {code = [impl.Symbol("tick")]}]
+                }
+            "#,
         )
-        .write("src/lib.rs", &format!("pub fn tick() {{\n    {SECRET}\n}}\n"));
+        .write(
+            "src/lib.rs",
+            &format!("pub fn tick() {{\n    {SECRET}\n}}\n"),
+        );
     repo.commit("init");
     repo
 }
@@ -88,7 +91,7 @@ fn export_writes_every_chunk_and_project_text_only_on_request() {
 
     let index = &chunks["w/self/index"];
     let entities = index["entities"].as_object().unwrap();
-    assert!(entities.contains_key("operation.fixture::tick"));
+    assert!(entities.contains_key("operation.tick"));
     for position in entities.values() {
         assert!(chunks.contains_key(&format!("w/self/entity/{position}")));
     }

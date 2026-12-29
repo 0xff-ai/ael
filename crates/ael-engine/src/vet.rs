@@ -11,7 +11,7 @@ use std::path::Path;
 use ael_ast::model::ImportRoute;
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, SymbolIndex, normalize_repo_path};
-use ael_model::{EntityKey, EntityKind, Graph, Workspace};
+use ael_model::{EntityKey, EntityKind, Graph, UseTarget, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
@@ -228,8 +228,8 @@ fn catchall_root_prefix(glob: &str) -> Option<&str> {
 }
 
 impl DepthAdvisory {
-    /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
-    /// prints this table, and [`Self::slug`] reads it.
+    /// ID and one-sentence statement of every advisory, in report order. `ael doc rules`
+    /// prints this table, and [`Self::id`] reads it.
     pub const TABLE: [(&'static str, &'static str); 3] = [
         (
             "depth/no-transitions",
@@ -245,9 +245,9 @@ impl DepthAdvisory {
         ),
     ];
 
-    /// This advisory's slug, taken from [`Self::TABLE`].
+    /// This advisory's ID, taken from [`Self::TABLE`].
     #[must_use]
-    pub const fn slug(&self) -> &'static str {
+    pub const fn id(&self) -> &'static str {
         match self {
             Self::NoTransitions { .. } => Self::TABLE[0].0,
             Self::IsolatedPhase { .. } => Self::TABLE[1].0,
@@ -295,9 +295,9 @@ impl DepthAdvisory {
             let connected: BTreeSet<_> = state
                 .transitions
                 .iter()
-                .flat_map(|transition| [&transition.from, &transition.to])
+                .flat_map(|transition| [&transition.from.name, &transition.to.name])
                 .collect();
-            let phases: BTreeSet<_> = state.phases.iter().collect();
+            let phases: BTreeSet<_> = state.phases.iter().map(|phase| &phase.name).collect();
             advisories.extend(
                 phases
                     .difference(&connected)
@@ -313,18 +313,18 @@ impl DepthAdvisory {
 
 impl std::fmt::Display for DepthAdvisory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let slug = self.slug();
+        let id = self.id();
         match self {
             Self::NoTransitions { entity } => {
-                write!(f, "{slug}: {entity} declares phases but has no transitions")
+                write!(f, "{id}: {entity} declares phases but has no transitions")
             }
             Self::IsolatedPhase { entity, phase } => write!(
                 f,
-                "{slug}: {entity} phase {phase:?} has no incoming or outgoing transition"
+                "{id}: {entity} phase {phase:?} has no incoming or outgoing transition"
             ),
             Self::CatchallComponent { entity, glob } => write!(
                 f,
-                "{slug}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
+                "{id}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
             ),
         }
     }
@@ -388,6 +388,8 @@ pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
 
 #[derive(Default)]
 struct DirectEdgeAcc {
+    /// Whether any import on the edge survives to run time.
+    at_run_time: bool,
     files: BTreeSet<String>,
     samples: Vec<String>,
     has_transitive_includes: bool,
@@ -674,8 +676,11 @@ impl VetReport {
         for (id, key) in &component_keys {
             if let Some(cmp) = graph.entities.get(key).and_then(|e| e.as_component()) {
                 for use_spec in &cmp.uses {
+                    let UseTarget::Component(target) = &use_spec.target else {
+                        continue;
+                    };
                     declared_uses.insert(
-                        (id.clone(), use_spec.target.key().id.as_str().to_owned()),
+                        (id.clone(), target.key().id.as_str().to_owned()),
                         use_spec.purpose.clone(),
                     );
                 }
@@ -737,11 +742,7 @@ impl VetReport {
                 if !src_owners.is_empty()
                     && (!direct_target_comps.is_empty() || !transitive_target_comps.is_empty())
                 {
-                    span_hits.push((
-                        span.start_line(),
-                        direct_target_comps,
-                        transitive_target_comps,
-                    ));
+                    span_hits.push((span, direct_target_comps, transitive_target_comps));
                 }
             }
             (has_transitive_includes, src_owners, links, span_hits)
@@ -750,7 +751,8 @@ impl VetReport {
 
         for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
             direct_file_links.extend(links);
-            for (line, direct_target_comps, transitive_target_comps) in span_hits {
+            for (span, direct_target_comps, transitive_target_comps) in span_hits {
+                let line = span.start_line();
                 for &src_id in &src_owners {
                     for &dst_id in &direct_target_comps {
                         if dst_id == src_id {
@@ -763,6 +765,7 @@ impl VetReport {
                             .entry((src_id.to_owned(), dst_id.to_owned()))
                             .or_default();
                         entry.files.insert(file.to_owned());
+                        entry.at_run_time |= !span.is_erased_import();
                         entry.has_transitive_includes |= has_transitive_includes;
                         let sample = format!("{file}:{line}");
                         if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
@@ -825,7 +828,9 @@ impl VetReport {
             if !touches_focus(from, to) {
                 continue;
             }
-            if !declared_uses.contains_key(&(from.clone(), to.clone())) {
+            // An erased import confirms a declared edge above, but it creates no dependency that
+            // the spec would have to declare: `forbids` may even name the same target.
+            if acc.at_run_time && !declared_uses.contains_key(&(from.clone(), to.clone())) {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
@@ -990,8 +995,7 @@ impl VetReport {
                 .then_with(|| a.component.cmp(&b.component))
         });
 
-        let review =
-            evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
+        let review = evidence::Review::collect(bound, &focus_set);
         Ok(Self {
             empty_spec: false,
             gaps: pages.page("gaps", review.gaps),
@@ -1025,7 +1029,7 @@ impl VetReport {
 
 #[cfg(test)]
 mod tests {
-    use ael_testkit::{TestRepo, kcl, kcl_change};
+    use ael_testkit::TestRepo;
 
     use crate::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 
@@ -1038,29 +1042,28 @@ mod tests {
             .write("src/umbrella/server.h", "#include \"../base/ae.h\"\n")
             .write("src/app/main.c", "#include \"../umbrella/server.h\"\n");
         init_workspace_with_auto_ignores(repo.root(), Some("c_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Application entrypoint."
-    uses = [ref.component("umbrella")]
-    forbids = [ref.component("base")]
-}
-ael.Component("umbrella") {
-    title = "Umbrella"
-    statement = "Shared umbrella header."
-    uses = [ref.component("base")]
-}
-ael.Component("base") {
-    title = "Base"
-    statement = "Low-level base."
-}
-
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App"
+                    statement = "Application entrypoint."
+                    uses = [ref.Component("umbrella")]
+                    forbids = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+                }
+                ael.Component("umbrella") {
+                    title = "Umbrella"
+                    statement = "Shared umbrella header."
+                    uses = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
+                }
+                ael.Component("base") {
+                    title = "Base"
+                    statement = "Low-level base."
+                    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
+                }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1086,29 +1089,28 @@ impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
         assert_eq!(report.failing_forbids.items[0].to, "base");
 
         // Iterative re-vet after a `.ael/` edit keeps SymbolIndex warm.
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Updated statement."
-    uses = [ref.component("umbrella")]
-    forbids = [ref.component("base")]
-}
-ael.Component("umbrella") {
-    title = "Umbrella"
-    statement = "Shared umbrella header."
-    uses = [ref.component("base")]
-}
-ael.Component("base") {
-    title = "Base"
-    statement = "Low-level base."
-}
-
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App"
+                    statement = "Updated statement."
+                    uses = [ref.Component("umbrella")]
+                    forbids = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+                }
+                ael.Component("umbrella") {
+                    title = "Umbrella"
+                    statement = "Shared umbrella header."
+                    uses = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
+                }
+                ael.Component("base") {
+                    title = "Base"
+                    statement = "Low-level base."
+                    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
+                }
+            "#,
         );
         let second = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(second.agreements.items.len(), 2);
@@ -1124,21 +1126,18 @@ impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
         .write("src/b/b.ts", "export const b = 1;\n")
         .write("src/c/c.ts", "export const c = 2;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("oneway_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("a") {
-    title = "A"
-    statement = "Declares use of B only."
-    uses = [ref.component("b")]
-}
-ael.Component("b") { title = "B", statement = "B module." }
-ael.Component("c") { title = "C", statement = "C module." }
-
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
-impl.Bind(ref.component("c")) { code = [impl.glob("src/c/**")] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") {
+                    title = "A"
+                    statement = "Declares use of B only."
+                    uses = [ref.Component("b")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a/**")]}]
+                }
+                ael.Component("b") { title = "B", statement = "B module.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+                ael.Component("c") { title = "C", statement = "C module.", binds = [impl.Bind {code = [impl.Glob("src/c/**")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1191,17 +1190,13 @@ impl.Bind(ref.component("c")) { code = [impl.glob("src/c/**")] }
         .write("src/util/c.ts", "export const c = 2;\n")
         .write("src/extra/d.ts", "export const d = 3;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("partial_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("api") { title = "API", statement = "HTTP layer." }
-ael.Component("core") { title = "Core", statement = "Core domain." }
-ael.Component("util") { title = "Util", statement = "Helpers." }
-
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("util")) { code = [impl.glob("src/util/**")] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("api") { title = "API", statement = "HTTP layer.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+                ael.Component("core") { title = "Core", statement = "Core domain.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+                ael.Component("util") { title = "Util", statement = "Helpers.", binds = [impl.Bind {code = [impl.Glob("src/util/**")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1244,22 +1239,21 @@ impl.Bind(ref.component("util")) { code = [impl.glob("src/util/**")] }
         )
         .write("src/db/secret.ts", "export const secret = 1;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("waiver_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Application layer."
-    forbids = [ref.component("db")]
-}
-ael.Component("db") {
-    title = "DB"
-    statement = "Database layer."
-}
-
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("db")) { code = [impl.glob("src/db/**")] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App"
+                    statement = "Application layer."
+                    forbids = [ref.Component("db")]
+                    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+                }
+                ael.Component("db") {
+                    title = "DB"
+                    statement = "Database layer."
+                    binds = [impl.Bind {code = [impl.Glob("src/db/**")]}]
+                }
+            "#,
         );
         repo.commit("initial");
 
@@ -1269,25 +1263,23 @@ impl.Bind(ref.component("db")) { code = [impl.glob("src/db/**")] }
         assert_eq!(before.failing_forbids.total, 1);
 
         // With active Change waiver: Failing forbids is empty (matching `ael check`).
-        repo.spec(
-            "changes/migrate_db.k",
-            &kcl_change(
-                r#"
-change.Change("migrate_db") {
-    title = "Migrate DB boundary"
-    statement = "Temporarily waive legacy app -> db import while migrating."
-    rationale = "Tracked DB boundary migration."
-    base = "HEAD"
-    waivers = [
-        change.Waiver {
-            rule = "arch/forbidden-dep"
-            scope = [ref.component("app")]
-            reason = "Tracked migration"
-        }
-    ]
-}
-"#,
-            ),
+        repo.write_fixture(
+            r#"
+                //- .ael/changes/migrate_db.k
+                change.Change("migrate_db") {
+                    title = "Migrate DB boundary"
+                    statement = "Temporarily waive legacy app -> db import while migrating."
+                    rationale = "Tracked DB boundary migration."
+                    base = "HEAD"
+                    waivers = [
+                        change.Waiver {
+                            rule = "arch/forbidden-dep"
+                            scope = [ref.Component("app")]
+                            reason = "Tracked migration"
+                        }
+                    ]
+                }
+            "#,
         );
         let after = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(
@@ -1301,31 +1293,29 @@ change.Change("migrate_db") {
     fn vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
-        repo.write("src/core/a.ts", "export const a = 1;\n");
-        repo.write(
-            "src/api/index.ts",
-            "import { a } from '../core/a';\nexport const v = a;\n",
-        );
-        repo.write("native/b.h", "int b(void);\n");
-        repo.write(
-            "native/a.c",
-            "#include \"b.h\"\nint a(void) { return b(); }\n",
-        );
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core TS." }
-ael.Component("api") { title = "API", statement = "API TS." }
-ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall." }
-ael.Component("native_a") { title = "Native A", statement = "C caller." }
-ael.Component("native_b") { title = "Native B", statement = "C callee." }
+        repo.write_fixture(
+            r#"
+                //- src/core/a.ts
+                export const a = 1;
 
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("catchall")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("native_a")) { code = [impl.glob("native/a.c")] }
-impl.Bind(ref.component("native_b")) { code = [impl.glob("native/b.h")] }
-"#),
+                //- src/api/index.ts
+                import { a } from '../core/a';
+                export const v = a;
+
+                //- native/b.h
+                int b(void);
+
+                //- native/a.c
+                #include "b.h"
+                int a(void) { return b(); }
+
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core TS.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+                ael.Component("api") { title = "API", statement = "API TS.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+                ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Component("native_a") { title = "Native A", statement = "C caller.", binds = [impl.Bind {code = [impl.Glob("native/a.c")]}] }
+                ael.Component("native_b") { title = "Native B", statement = "C callee.", binds = [impl.Bind {code = [impl.Glob("native/b.h")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1383,12 +1373,11 @@ impl.Bind(ref.component("native_b")) { code = [impl.glob("native/b.h")] }
             format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
         )
         .unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("comp_a") { title = "A", statement = "A component." }
-impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("comp_a") { title = "A", statement = "A component.", binds = [impl.Bind {code = [impl.Glob("src/a.c")]}] }
+            "#,
         );
         for i in 0..6 {
             repo.write("src/a.c", &format!("int a(void) {{ return {i}; }}\n"));

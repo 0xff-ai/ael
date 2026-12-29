@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{GoverningDecision, SourceLoc};
-use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind};
-use crate::graph::{EdgeRel, ParsedBound, ParsedTradeoff};
+use crate::entity::{Entity, EntityKey, EntityKind, Regime};
+use crate::graph::{EdgeRel, ParsedTradeoff};
 use crate::views::contract::ItemError;
 use crate::workspace::Workspace;
 
@@ -21,7 +21,6 @@ pub struct HistoryAssumption {
     pub title: String,
     pub statement: String,
     pub if_broken: String,
-    pub status: AssumptionStatus,
 }
 
 impl HistoryAssumption {
@@ -32,7 +31,6 @@ impl HistoryAssumption {
             title: entity.title.clone(),
             statement: entity.statement.clone(),
             if_broken: assumption.if_broken.clone(),
-            status: assumption.status,
         })
     }
 }
@@ -159,6 +157,9 @@ pub struct HistoryReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub headline: Option<String>,
+    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub description: Option<String>,
@@ -176,8 +177,6 @@ pub struct HistoryReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub governing_decisions: Vec<GoverningDecision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tradeoffs: Vec<ParsedTradeoff>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<HistoryAssumption>,
@@ -189,7 +188,7 @@ pub struct HistoryReport {
 }
 
 impl HistoryReport {
-    /// Project live governing decisions, bounds, tradeoffs, assumptions, and active changes for
+    /// Project live governing decisions, tradeoffs, assumptions, and active changes for
     /// `entity` from `ws`, pairing them with caller-supplied Git provenance and compile errors.
     #[must_use]
     pub fn from_entity(
@@ -210,7 +209,6 @@ impl HistoryReport {
             owner: owning_component.as_ref(),
         };
         let governing_decisions = scope.governing_decisions();
-        let bounds = ws.graph.bounds_for(&entity.key);
         let tradeoffs = ws.graph.tradeoffs_for(&entity.key);
         let assumptions = scope.assumptions(&governing_decisions);
         let active_changes = scope.active_changes();
@@ -225,13 +223,13 @@ impl HistoryReport {
             subtype: entity.subtype.clone(),
             title: entity.title.clone(),
             headline: entity.headline().map(ToOwned::to_owned),
+            holds_in: entity.holds_in().clone(),
             description: entity.description.clone(),
             rationale: entity.rationale.clone(),
             rejected_alternatives,
             loc,
             owning_component,
             governing_decisions,
-            bounds,
             tradeoffs,
             assumptions,
             active_changes,
@@ -272,12 +270,7 @@ impl HistoryScope<'_> {
                 }
                 let matches_direct = edge.rel == EdgeRel::Affects
                     || (edge.rel == EdgeRel::MotivatedBy
-                        && matches!(
-                            target.kind,
-                            EntityKind::Invariant
-                                | EntityKind::Constraint
-                                | EntityKind::Requirement
-                        ));
+                        && matches!(target.kind, EntityKind::Invariant | EntityKind::Requirement));
                 if matches_direct {
                     decision_keys.insert(&edge.src);
                 }

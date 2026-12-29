@@ -75,3 +75,28 @@ fn explicit_declarations_remain_distinct_from_inline_types_and_dynamic_imports()
         assert_eq!(import.mode, mode, "{span:?}");
     }
 }
+
+/// Erasure is a property of the syntax: a class target does not make `import type` a runtime import.
+#[test]
+fn erasure_does_not_depend_on_the_target_declaration() {
+    for (source, erased) in [
+        ("import type { Secret } from './target';", true),
+        ("import type { value } from './target';", true),
+        ("import type * as all from './target';", true),
+        ("import type Legacy = require('./target');", true),
+        ("export type { value } from './target';", true),
+        ("export type * from './target';", true),
+        ("type Q = typeof import('./target');", true),
+        ("type I = import('./target').Secret;", true),
+        ("import { type Secret } from './target';", false),
+        ("export { type Secret } from './target';", false),
+        ("import { value } from './target';", false),
+        ("import Legacy = require('./target');", false),
+        ("import './target';", false),
+        ("const kind = typeof import('./target');", false),
+    ] {
+        let index = index_with(source);
+        let span = index.file_imports("app.ts").next().unwrap();
+        assert_eq!(span.is_erased_import(), erased, "{source}");
+    }
+}

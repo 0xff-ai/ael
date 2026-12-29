@@ -2,18 +2,8 @@
 // 120-lane name/text rows. Structure comes from space and type only; nothing is boxed.
 import type { ReactNode } from 'react';
 import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
-import type { EffectSpec } from '../ael/schema';
-import {
-  CapsLabel,
-  kindLabel,
-  layerText,
-  PAIR,
-  PAIR_LABEL,
-  PAIRS,
-  Prose,
-  Ref,
-  Stamp,
-} from '../atoms';
+import type { Phase } from '../ael/schema';
+import { CapsLabel, kindLabel, layerText, PAIR, PAIR_LABEL, PAIRS, Prose, Ref } from '../atoms';
 
 /** A block under a caps label: 24 above the label, 6 below it. */
 export function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -112,28 +102,36 @@ export function MonoList({ items }: { items: readonly (string | number)[] }) {
   );
 }
 
+/** A state's phases in order: names alone, or a row each once one has a statement. */
+export function PhaseList({ phases }: { phases: readonly Phase[] }) {
+  if (phases.every((p) => p.statement === undefined)) {
+    return <MonoList items={phases.map((p) => p.name)} />;
+  }
+  return <NamedRows entries={phases.map((p) => [p.name, p.statement] as const)} />;
+}
+
 /**
  * `name -> text` records (errors, rejected): the name in t-mono in a lane at least 120
  * wide. A longer identifier widens the lane for every row rather than breaking mid-word, so the
- * texts stay aligned. Under 480 wide each name sits over its text.
+ * texts stay aligned. Under 480 wide each name sits over its text. Takes the full width, because
+ * a size container has no intrinsic width and would collapse in a shrink-to-fit parent (`Row`).
  */
 export function NamedRows({
   entries,
   struck = false,
 }: {
-  entries: Record<string, string>;
+  /** Pairs keep their order whatever the names, and a pair may have no text. */
+  entries: Record<string, string> | (readonly [name: string, text: string | undefined])[];
   /** Strike the names through (rejected alternatives). */
   struck?: boolean;
 }) {
   return (
-    <div className={PAIRS}>
+    <div className={`${PAIRS} w-full`}>
       <dl className="flex flex-col gap-y-1.5 @min-[480px]:grid @min-[480px]:grid-cols-[minmax(120px,max-content)_1fr] @min-[480px]:gap-x-3">
-        {Object.entries(entries).map(([name, text]) => (
+        {(Array.isArray(entries) ? entries : Object.entries(entries)).map(([name, text]) => (
           <div key={name} className="flex flex-col @min-[480px]:contents">
             <dt className={`t-mono ${struck ? 'text-secondary line-through' : ''}`}>{name}</dt>
-            <dd className="min-w-0">
-              <Prose text={text} />
-            </dd>
+            <dd className="min-w-0">{text !== undefined && <Prose text={text} />}</dd>
           </div>
         ))}
       </dl>
@@ -151,23 +149,5 @@ export function Statements({ items }: { items: readonly string[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Declared effects as direct Stamps, forbidden ones struck. */
-export function EffectStamps({ effects }: { effects: EffectSpec }) {
-  return (
-    <span className="flex flex-wrap gap-x-1.5 gap-y-0.5">
-      {(effects.has ?? []).map((e) => (
-        <Stamp key={`has:${e}`} tone="direct">
-          {e}
-        </Stamp>
-      ))}
-      {(effects.forbids ?? []).map((e) => (
-        <Stamp key={`forbids:${e}`} tone="forbidden">
-          {e}
-        </Stamp>
-      ))}
-    </span>
   );
 }

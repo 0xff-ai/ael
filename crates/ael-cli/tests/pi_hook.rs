@@ -30,29 +30,23 @@ fn boundary_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
         .write(CALLER, CLEAN)
-        .write("src/legacy/index.ts", "export const legacy = true;\n")
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- src/legacy/index.ts
+                export const legacy = true;
 
-ael.Component("caller") {
-    title = "Fixture", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
-        reason = "Keep the caller independent."
-    }]
-}
-ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
-ael.Constraint("standalone") {
-    category = "platform"
-    title = "Fixture", statement = "Use standalone services."
-    scope = [ref.component("caller")]
-}
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("src/legacy/**")] }
-"#,
+                //- .ael/system.k
+                ael.Component("caller") {
+                    title = "Fixture", statement = "Independent caller."
+                    forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+                    satisfies = [ref.Requirement("standalone")]
+                    binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
+                }
+                ael.Component("legacy") { title = "Fixture", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("src/legacy/**")]}] }
+                ael.Requirement("standalone") {
+                    title = "Fixture", statement = "Use standalone services."
+                }
+            "#,
         );
     repo
 }

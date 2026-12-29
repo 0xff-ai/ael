@@ -411,27 +411,18 @@ mod tests {
         };
 
         let mut repo = TestRepo::new();
-        repo.with_kcl_mod("repo", &[])
-            .spec(
-                "system.k",
-                r#"import ael
-import ael.impl
-import ael.ref
+        repo.with_kcl_mod("repo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("store") {
+                    title = "Fixture", statement = "Stores records."
+                    binds = [impl.Bind {code = [impl.Glob("src/lib.rs"), impl.Symbol("store")]}]
+                }
 
-ael.Component("store") {
-    title = "Fixture", statement = "Stores records."
-}
-
-impl.Bind(ref.component("store")) {
-    code = [impl.glob("src/lib.rs"), impl.symbol("store", file = "src/lib.rs")]
-}
-"#,
-            )
-            .write(
-                "src/lib.rs",
-                "pub fn store() {}
-",
-            );
+                //- src/lib.rs
+                pub fn store() {}
+            "#,
+        );
         let base = GitRev::parse(repo.commit("add store")).unwrap();
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 

@@ -12,11 +12,12 @@ fn check(repo: &TestRepo) -> Value {
 const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [impl.file("src/lib.rs")]
+ael.Component("fixture") { title = "Fixture", statement = "Runs ticks.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
+    title = "Tick"
+    statement = "Run a tick."
+    binds = [impl.Bind {code = [impl.File("src/lib.rs")]}]
 }
 "#;
 
@@ -79,10 +80,10 @@ fn typescript_verifier_requires_registration_in_test_files() {
         "export function replacer() {}\nit('works', () => {});",
     );
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
-        let proof = format!(r#"verifiers = [impl.symbol("{name}", "{file}")]"#);
+        let proof = format!(r#"verifiers = [impl.Symbol("{name}")]"#);
         let spec = PORTABLE_SYSTEM_K.replace(
-            "    code = [impl.file(\"src/lib.rs\")]",
-            &format!("    {proof}\n    code = [impl.file(\"src/lib.rs\")]"),
+            "code = [impl.File(\"src/lib.rs\")]",
+            &format!("code = [impl.File(\"src/lib.rs\")], {proof}"),
         );
         repo.spec("system.k", &spec);
         repo.commit(name);
@@ -136,10 +137,8 @@ fn code_remedies_leave_binding_changes_for_review() {
     }
     let (fix, review) = Rule::DriftSignatureChanged.guidance();
     assert!(!fix.contains("ael pin") && review.contains("ael pin"));
-    for rule in [Rule::DriftLabelModified, Rule::DriftVerifierModified] {
-        let (_, review) = rule.guidance();
-        assert!(review.contains("ask the user") && !review.contains("ael pin"));
-    }
+    let (_, review) = Rule::DriftVerifierModified.guidance();
+    assert!(review.contains("ask the user") && !review.contains("ael pin"));
     assert!(!Rule::PinNeedsUpdate.guidance().1.contains("maintainer"));
 }
 
@@ -147,26 +146,21 @@ fn code_remedies_leave_binding_changes_for_review() {
 fn routed_import_repairs_match_for_one_or_many_callers() {
     let repo = TestRepo::new();
     let spec = ael_testkit::kcl(
-        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
-ael.Component("caller") {
-    title = "Caller", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
-        reason = "Keep the caller independent."
-    }]
-}
-ael.Constraint("standalone") {
-    category = "platform", title = "Standalone", statement = "Use standalone services."
-    scope = [ref.component("caller")]
-}
-ael.Decision("isolation") {
-    title = "Isolation", statement = "Keep services separate."
-    rationale = "Avoid coupling."
-    affects = [ref.constraint("standalone")]
-}
-impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }
-"#,
+        r#"
+            ael.Component("legacy") { title = "Legacy", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("legacy/**")]}] }
+            ael.Component("caller") {
+                title = "Caller", statement = "Independent caller."
+                forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+                satisfies = [ref.Requirement("standalone")]
+                binds = [impl.Bind {code = [impl.Glob("caller/**")]}]
+            }
+            ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
+            ael.Decision("isolation") {
+                title = "Isolation", statement = "Keep services separate."
+                rationale = "Avoid coupling."
+                affects = [ref.Requirement("standalone")]
+            }
+        "#,
     );
     repo.with_kcl_mod("fixture", &[])
         .spec("system.k", &spec)
@@ -244,7 +238,7 @@ fn setup_explains_empty_ignores() {
 fn inspect_follows_reverse_edges_without_expanding_neighbors() {
     let repo = portable_repo();
     let compact = run(&repo, &["inspect", "component.fixture"]);
-    assert!(compact.contains("operation.fixture::tick") && compact.contains("- hosts: "));
+    assert!(compact.contains("operation.tick") && compact.contains("- owns: "));
     assert!(compact.contains("Fixture") && !compact.contains("Run a tick."));
     assert!(compact.contains("ael inspect component.fixture --full"));
     let full = run(&repo, &["inspect", "component.fixture", "--full"]);
@@ -296,22 +290,17 @@ fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
 fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     let repo = portable_repo();
     let spec = PORTABLE_SYSTEM_K.replace(
-        "impl.file(\"src/lib.rs\")",
-        "impl.file(\"src/lib.rs\", purpose = \"Whole-file tick entrypoint.\")",
+        r#"code = [impl.File("src/lib.rs")]"#,
+        r#"code = [impl.File("src/lib.rs") {purpose = "Whole-file tick entrypoint."}], verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]"#,
     );
     let proof = r#"ael.Invariant("once") {
     category = "safety", title = "Once", statement = "Never duplicate ticks."
-    scope = [ref.component("fixture")]
-}
-impl.Bind(ref.component("fixture").operation("tick")) {
-    verifiers = [impl.file("tests/tick.rs", purpose = "Exercises tick.")]
-}
-impl.Bind(ref.invariant("once")) {
-    verifiers = [impl.file("tests/tick.rs", purpose = "Checks timing.")]
+    scope = [ref.Component("fixture")]
+    binds = [impl.Bind {verifiers = [impl.File("tests/tick.rs") {purpose = "Checks timing."}]}]
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
         .spec("system.k", &format!("{spec}\n{proof}"));
-    let inspect = run(&repo, &["inspect", "operation.fixture::tick"]);
+    let inspect = run(&repo, &["inspect", "operation.tick"]);
     assert!(inspect.contains("Whole-file tick entrypoint.") && inspect.contains("Exercises tick."));
     let contract = run(&repo, &["contract", "src/lib.rs"]);
     assert_eq!(contract.matches("tests/tick.rs").count(), 1);
@@ -319,6 +308,34 @@ impl.Bind(ref.invariant("once")) {
         .lines()
         .find(|line| line.contains("tests/tick.rs"))
         .unwrap();
-    assert_contains(test, &["operation.fixture::tick", "invariant.once"]);
+    assert_contains(test, &["operation.tick", "invariant.once"]);
     assert_contains(test, &["Exercises tick.", "Checks timing."]);
+}
+
+#[test]
+fn reports_name_the_owner_that_the_id_of_an_operation_does_not() {
+    let repo = portable_repo();
+    repo.write("src/lib.rs", "pub fn tick() {}\npub fn tock() {}");
+    let tock = r#"
+ael.Operation("tock") {
+    owner = ref.Component("fixture")
+    title = "Tock", statement = "Runs after a tick."
+    binds = [impl.Bind {code = [impl.Symbol("tock")]}]
+}
+"#;
+    repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{tock}"));
+
+    let list = run(&repo, &["inspect", "--kind", "operation"]);
+    assert_contains(&list, &["`operation.tock` [owner: fixture]"]);
+    let contract = run(&repo, &["contract", "src/lib.rs"]);
+    assert_contains(&contract, &["`operation.tock` [fixture]"]);
+    let diff = run(&repo, &["diff"]);
+    assert_contains(
+        &diff,
+        &["**ADDED** `operation.tock` in `component.fixture`"],
+    );
+
+    // The owner is a search term, as it was while the ID held it.
+    let map = run(&repo, &["map", "fixture"]);
+    assert_contains(&map, &["`operation.tick`", "`operation.tock`"]);
 }

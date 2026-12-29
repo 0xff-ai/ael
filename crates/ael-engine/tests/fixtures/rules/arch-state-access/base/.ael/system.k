@@ -4,14 +4,19 @@ import ael.ref
 
 ael.Component("a") { title = "A", statement = "Reader component." }
 ael.Component("b") { title = "B", statement = "Owner component." }
-ael.State(ref.component("b"), "store") {
+ael.State("store") {
+    owner = ref.Component("b")
     title = "Store"
     statement = "Private state."
-    form = "store"
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "Readers see only complete updates."
+    }
     access = "owner_only"
 }
-ael.Operation(ref.component("a"), "read") {
+ael.Operation("read") {
+    owner = ref.Component("a")
     title = "Read"
     statement = "Reads private foreign state."
-    reads = [ref.component("b").state("store")]
+    reads = [ref.State("store")]
 }

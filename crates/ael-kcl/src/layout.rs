@@ -12,7 +12,7 @@ use std::str::FromStr;
 use ael_model::PackId;
 use anyhow::{Context, Result, bail};
 use fs_err as fs;
-use kcl_ast::ast::Module;
+use kcl_ast::ast::{Module, Stmt};
 use serde::Deserialize;
 use walkdir::WalkDir;
 
@@ -21,6 +21,26 @@ use walkdir::WalkDir;
 pub struct ParsedModule {
     pub path: PathBuf,
     pub module: Module,
+}
+
+impl ParsedModule {
+    /// Names under which the file imports the package `path`, such as `ael.ref`: its last segment, or
+    /// the alias of `import ael.ref as r`. Empty when the file does not import it.
+    pub(crate) fn names_of_import(&self, path: &str) -> Vec<String> {
+        self.module
+            .body
+            .iter()
+            .filter_map(|stmt| match &stmt.node {
+                Stmt::Import(import) if import.path.node == path => {
+                    Some(import.asname.as_ref().map_or_else(
+                        || path.rsplit('.').next().unwrap_or(path).to_owned(),
+                        |name| name.node.clone(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// Result of Pass-1 KCL syntax parsing for a partition of workspace files.

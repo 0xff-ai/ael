@@ -6,7 +6,7 @@ use ael_engine::{
     SnippetOptions, UnresolvedAnchor, init_workspace_with_auto_ignores,
 };
 use ael_model::{
-    CodeRef, Effect, EntityKey, EntityKind, FileRef, GlobRef, Graph, ImplBinding, Privilege,
+    CodeRef, EntityKey, EntityKind, FileRef, GlobRef, Graph, ImplBinding, Privilege,
     SecurityBinding, VerifierRef,
 };
 use ael_testkit::TestRepo;
@@ -42,7 +42,7 @@ fn ctx_with(bound: &BoundWorkspace<'_>, query: &str, options: ContextOptions) ->
     build_context(bound, &[query.to_owned()], &options)
 }
 
-/// `security.Label` overlay granting `privilege` to `target`.
+/// `security.Bind` granting `privilege` to `target`.
 fn security_bind(target: EntityKey, privilege: Privilege) -> SecurityBinding {
     SecurityBinding {
         target,
@@ -70,59 +70,37 @@ fn context_builds_transitive_footprints_snippets() {
             entity(json!({"kind": "component", "id": "core", "statement": "Core component."})),
             entity(json!({
                 "kind": "state",
-                "id": "core::ledger",
-                "component": {"kind": "component", "id": "core"},
-                "form": "log",
+                "id": "ledger",
+                "owner": {"kind": "component", "id": "core"},
+                "guarantees": {"durability": "Entries survive a restart.", "isolation": "Readers see whole entries."},
                 "statement": "Append-only ledger."
             })),
             entity(json!({
-                "kind": "config",
-                "id": "core::sync_mode",
-                "component": {"kind": "component", "id": "core"},
-                "set_at": "boot",
-                "values": ["strict", "relaxed"],
-                "default": "strict",
-                "statement": "Synchronization mode."
-            })),
-            entity(json!({
                 "kind": "operation",
-                "id": "core::leaf",
-                "component": {"kind": "component", "id": "core"},
+                "id": "leaf",
+                "owner": {"kind": "component", "id": "core"},
                 "statement": "Leaf operation.",
-                "writes": [{"kind": "state", "id": "core::ledger"}],
-                "effects": ["blocking"],
-                "when": [{"config": {"kind": "config", "id": "core::sync_mode"}, "any_of": ["strict"]}]
+                "writes": [{"kind": "state", "id": "ledger"}]
             })),
             entity(json!({
                 "kind": "operation",
-                "id": "core::entry",
-                "component": {"kind": "component", "id": "core"},
+                "id": "entry",
+                "owner": {"kind": "component", "id": "core"},
                 "statement": "Entry operation.",
-                "calls": [{"kind": "operation", "id": "core::leaf"}],
-                "effects": ["allocates"]
+                "calls": [{"kind": "operation", "id": "leaf"}]
             })),
             entity(json!({
                 "kind": "invariant",
                 "id": "durability",
                 "category": "safety",
                 "statement": "Ledger writes must flush before ack.",
-                "scope": [{"kind": "operation", "id": "core::leaf"}, {"kind": "state", "id": "core::ledger"}]
+                "scope": [{"kind": "operation", "id": "leaf"}, {"kind": "state", "id": "ledger"}]
             })),
         ],
         vec![
             impl_bind(EntityKind::Component, "core", &["src/lib.rs"], &[]),
-            impl_bind(
-                EntityKind::Operation,
-                "core::leaf",
-                &[],
-                &["src/lib.rs#leaf_fn"],
-            ),
-            impl_bind(
-                EntityKind::Operation,
-                "core::entry",
-                &[],
-                &["src/lib.rs#entry_fn", "entry_fn"],
-            ),
+            impl_bind(EntityKind::Operation, "leaf", &[], &["leaf_fn"]),
+            impl_bind(EntityKind::Operation, "entry", &[], &["entry_fn"]),
         ],
         Vec::new(),
         BTreeSet::new(),
@@ -138,26 +116,23 @@ fn context_builds_transitive_footprints_snippets() {
         scope: ContextScope::Full,
     };
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
-    let env = build_context(&bound, &["operation.core::entry".into()], &opts);
-    assert_eq!(env.snippets.len(), 1); // scoped to direct anchors of `operation.core::entry` (entry_fn deduplicated across 2 anchors)
+    let env = build_context(&bound, &["operation.entry".into()], &opts);
+    assert_eq!(env.snippets.len(), 1); // scoped to direct anchors of `operation.entry` (entry_fn deduplicated across 2 anchors)
     let entry_fp = env
         .operation_footprints
         .iter()
-        .find(|fp| fp.operation == EntityKey::new(EntityKind::Operation, "core::entry"))
+        .find(|fp| fp.operation == EntityKey::new(EntityKind::Operation, "entry"))
         .expect("entry footprint");
     assert!(
         entry_fp
             .transitive_writes
-            .contains(&EntityKey::new(EntityKind::State, "core::ledger"))
+            .contains(&EntityKey::new(EntityKind::State, "ledger"))
     );
-    assert!(entry_fp.transitive_effects.contains(&Effect::Blocking));
-    assert!(entry_fp.transitive_effects.contains(&Effect::Allocates));
-    assert_eq!(entry_fp.config_gates.len(), 1);
 
     // A callee's invariant is transitive for the caller.
     let essential = ctx_with(
         &bound,
-        "operation.core::entry",
+        "operation.entry",
         ContextOptions {
             scope: ContextScope::Essential,
             snippets: None,
@@ -169,13 +144,13 @@ fn context_builds_transitive_footprints_snippets() {
     let broken_graph = Graph::build_with_overlays(
         vec![entity(json!({
             "kind": "operation",
-            "id": "none::missing_op",
-            "component": {"kind": "component", "id": "none"},
+            "id": "missing_op",
+            "owner": {"kind": "component", "id": "none"},
             "statement": "Missing operation."
         }))],
         vec![impl_bind(
             EntityKind::Operation,
-            "none::missing_op",
+            "missing_op",
             &[],
             &["no_such_symbol"],
         )],
@@ -186,13 +161,13 @@ fn context_builds_transitive_footprints_snippets() {
     let empty_idx = ael_langs::builtins().new_index();
     let env_missing = build_context(
         &BoundWorkspace::new(repo.root(), &broken_graph, &empty_idx),
-        &["operation.none::missing_op".into()],
+        &["operation.missing_op".into()],
         &ContextOptions::default(),
     );
     assert_eq!(
         env_missing.unresolved_anchors,
         vec![UnresolvedAnchor {
-            entity: EntityKey::new(EntityKind::Operation, "none::missing_op"),
+            entity: EntityKey::new(EntityKind::Operation, "missing_op"),
             anchor: "no_such_symbol".to_string()
         }]
     );
@@ -271,19 +246,19 @@ fn context_projection_preserves_roots_and_invariants() {
             "scope": [{ "kind": "component", "id": "root" }]
         })),
         entity(json!({
-            "kind": "constraint",
+            "kind": "invariant",
             "id": "storage",
-            "category": "compatibility",
-            "statement": "Support local storage.",
+            "category": "consistency",
+            "statement": "Records stay on local storage.",
             "scope": [{ "kind": "component", "id": "root" }]
         })),
     ];
     for i in 0..2 {
         entities.push(entity(json!({
             "kind": "state",
-            "id": format!("root::state_{i:02}"),
-            "component": { "kind": "component", "id": "root" },
-            "form": "store",
+            "id": format!("state_{i:02}"),
+            "owner": { "kind": "component", "id": "root" },
+            "guarantees": {"durability": "None. Lost on exit.", "isolation": "Readers see whole entries."},
             "statement": format!("Detailed architectural state store #{i}.")
         })));
     }
@@ -297,7 +272,7 @@ fn context_projection_preserves_roots_and_invariants() {
     let index = ael_langs::builtins().new_index();
 
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
-    let roots = ["component.root".into(), "state.root::state_01".into()];
+    let roots = ["component.root".into(), "state.state_01".into()];
     for scope in [ContextScope::Full, ContextScope::Essential] {
         let env = build_context(
             &bound,
@@ -309,11 +284,11 @@ fn context_projection_preserves_roots_and_invariants() {
         );
         let keys = present(&env);
         assert!(keys.contains(&key(EntityKind::Component, "root")));
-        assert!(keys.contains(&key(EntityKind::State, "root::state_01")));
+        assert!(keys.contains(&key(EntityKind::State, "state_01")));
         assert!(keys.contains(&key(EntityKind::Invariant, "core_safety")));
-        assert!(keys.contains(&key(EntityKind::Constraint, "storage")));
+        assert!(keys.contains(&key(EntityKind::Invariant, "storage")));
         assert_eq!(
-            keys.contains(&key(EntityKind::State, "root::state_00")),
+            keys.contains(&key(EntityKind::State, "state_00")),
             scope == ContextScope::Full
         );
         assert!(env.entities[..2].iter().all(|e| env.roots.contains(&e.key)));
@@ -335,9 +310,12 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         })),
         entity(json!({
             "kind": "state",
-            "id": "dispatch::dispatch_state",
-            "component": { "kind": "component", "id": "dispatch" },
-            "form": "store",
+            "id": "dispatch_state",
+            "owner": { "kind": "component", "id": "dispatch" },
+            "guarantees": {
+                "durability": "None. Rebuilt when the process starts.",
+                "isolation": "Readers see only complete entries."
+            },
             "statement": "Dispatch command table owned by root."
         })),
         entity(json!({
@@ -420,24 +398,15 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
     );
     let keys = present(&essential);
     assert!(keys.contains(&key(EntityKind::Decision, "dispatch_dec")));
-    assert!(!keys.contains(&key(EntityKind::State, "dispatch::dispatch_state")));
+    assert!(!keys.contains(&key(EntityKind::State, "dispatch_state")));
     assert!(!keys.contains(&key(EntityKind::Component, "peer_a")));
 }
 
 #[test]
-fn context_projects_bounds_without_dangling_bindings() {
+fn context_projection_drops_bindings_of_excluded_entities() {
     let repo = TestRepo::non_git();
     let mut entities = vec![
         entity(json!({"kind": "component", "id": "root", "statement": "Root component."})),
-        entity(
-            json!({"kind": "measure", "id": "latency_p99", "unit": "ms", "statement": "Tail read latency."}),
-        ),
-        entity(json!({
-            "kind": "requirement",
-            "id": "fast_reads",
-            "statement": "Reads complete within 50ms at p99.",
-            "bounds": [{"measure": {"kind": "measure", "id": "latency_p99"}, "op": "<=", "limit": 50.0}]
-        })),
         entity(json!({
             "kind": "component",
             "id": "api",
@@ -462,40 +431,29 @@ fn context_projects_bounds_without_dangling_bindings() {
         key(EntityKind::Component, "root"),
         Privilege::Privileged,
     )];
-    let measured = |metric: &str, bench: String| ImplBinding {
+    let benchmarked = |req: &str, bench: String| ImplBinding {
         verifiers: vec![VerifierRef::File(FileRef::new(bench))],
-        ..empty_bind(EntityKind::Measure, metric)
+        ..empty_bind(EntityKind::Requirement, req)
     };
 
     for i in 0..12 {
-        let metric = format!("metric_{i:02}");
+        let slo = format!("slo_{i:02}");
         let peer = format!("peer_{i:02}");
         entities.extend([
             entity(json!({
-                "kind": "measure",
-                "id": metric,
-                "unit": "ms",
-                "scope": [{"kind": "component", "id": "root"}],
-                "statement": format!("Performance measure #{i}.")
-            })),
-            entity(json!({
                 "kind": "requirement",
-                "id": format!("req_{i:02}"),
-                "statement": format!("SLO requirement #{i}."),
-                "bounds": [{
-                    "measure": {"kind": "measure", "id": metric},
-                    "op": "<=",
-                    "limit": 100.0
-                }]
+                "id": slo,
+                "statement": format!("Request #{i} completes within 100 ms at p99.")
             })),
             entity(json!({
                 "kind": "component",
                 "id": peer,
                 "statement": format!("Peer component #{i}."),
-                "uses": [{"kind": "component", "id": "root"}]
+                "uses": [{"kind": "component", "id": "root"}],
+                "satisfies": [{"kind": "requirement", "id": slo}]
             })),
         ]);
-        impl_bindings.push(measured(&metric, format!("benches/m_{i:02}.rs")));
+        impl_bindings.push(benchmarked(&slo, format!("benches/slo_{i:02}.rs")));
         impl_bindings.push(bind_code(&peer, &[&format!("src/{peer}.rs")]));
         security_bindings.push(security_bind(
             key(EntityKind::Component, &peer),
@@ -513,14 +471,7 @@ fn context_projects_bounds_without_dangling_bindings() {
     let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
 
-    // A targeted Requirement keeps its bounds; a targeted Interface keeps its file anchor.
-    let req = ctx(&bound, "requirement.fast_reads");
-    let bounds = &req.entity_bounds[&key(EntityKind::Requirement, "fast_reads")];
-    assert_eq!(bounds.len(), 1);
-    assert_eq!(
-        bounds[0].bound.measure,
-        key(EntityKind::Measure, "latency_p99")
-    );
+    // A targeted Interface keeps its file anchor.
     let iface = ctx(&bound, "interface.wire_proto");
     let iface_key = key(EntityKind::Interface, "wire_proto");
     assert!(present(&iface).contains(&iface_key));
@@ -543,7 +494,6 @@ fn context_projects_bounds_without_dangling_bindings() {
     let mut dangling: Vec<&EntityKey> = Vec::new();
     dangling.extend(env.impl_bindings.keys().filter(|k| !kept.contains(*k)));
     dangling.extend(env.security_bindings.keys().filter(|k| !kept.contains(*k)));
-    dangling.extend(env.measure_bounds.keys().filter(|k| !kept.contains(*k)));
     assert!(
         dangling.is_empty(),
         "dangling entries for excluded entities: {dangling:?}"
@@ -563,19 +513,14 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
             entity(json!({"kind": "component", "id": "core", "statement": "Core component."})),
             entity(json!({
                 "kind": "operation",
-                "id": "core::demo",
-                "component": {"kind": "component", "id": "core"},
+                "id": "demo",
+                "owner": {"kind": "component", "id": "core"},
                 "statement": "Demo op."
             })),
         ],
         vec![
             impl_bind(EntityKind::Component, "core", &["src/lib.rs"], &[]),
-            impl_bind(
-                EntityKind::Operation,
-                "core::demo",
-                &[],
-                &["src/lib.rs#demo"],
-            ),
+            impl_bind(EntityKind::Operation, "demo", &[], &["demo"]),
         ],
     );
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
@@ -585,7 +530,7 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
     for max_total_bytes in [55_usize, 10] {
         let env = ctx_with(
             &bound,
-            "operation.core::demo",
+            "operation.demo",
             ContextOptions {
                 snippets: Some(SnippetOptions {
                     max_lines: 40,
@@ -613,7 +558,7 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
     repo.write("src/lib.rs", &"x".repeat(2 * 1024 * 1024 + 1));
     let env = ctx_with(
         &bound,
-        "operation.core::demo",
+        "operation.demo",
         ContextOptions {
             snippets: Some(SnippetOptions::default()),
             ..ContextOptions::default()
@@ -894,13 +839,13 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
         build_graph(
             vec![
                 entity(
-                    json!({"kind":"component","id":"policy","forbids":[{"target":{"kind":"component","id":"blocked"},"reason":reason}]}),
+                    json!({"kind":"component","id":"policy","forbids":[{"kind":"component","id":"blocked","reason":reason}]}),
                 ),
                 entity(
                     json!({"kind":"component","id":"caller","parent":{"kind":"component","id":"policy"}}),
                 ),
                 entity(
-                    json!({"kind":"component","id":"other","parent":{"kind":"component","id":"policy"},"forbids":[{"target":{"kind":"component","id":"blocked_child"},"reason":"Specific child rule"}]}),
+                    json!({"kind":"component","id":"other","parent":{"kind":"component","id":"policy"},"forbids":[{"kind":"component","id":"blocked_child","reason":"Specific child rule"}]}),
                 ),
                 entity(json!({"kind":"component","id":"blocked"})),
                 entity(
@@ -965,31 +910,34 @@ fn relocated_pinned_symbols_retain_pin_kind_badges_in_context() {
         "[package]\nname = \"ctx_reloc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("ctx_reloc", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("core") {
-    title = "Core", statement = "Core."
-    preserves = [ref.invariant("safe")]
-}
-ael.Operation(ref.component("core"), "run") {
-    title = "Run", statement = "Run.", preserves = [ref.invariant("safe")]
-}
-ael.Invariant("safe") {
-    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("core")]
-}
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run_task")] }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("verifies_run_task")] }
-"#,
-        ),
-    )
-    .write("src/lib.rs", "pub mod a;\n")
-    .write("src/a.rs", "pub fn run_task() -> i32 { 1 }\n")
-    .write(
-        "tests/t1.rs",
-        "#[test]\nfn verifies_run_task() { assert_eq!(ctx_reloc::a::run_task(), 1); }\n",
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Core", statement = "Core."
+                preserves = [ref.Invariant("safe")]
+                binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+            }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Run", statement = "Run.", preserves = [ref.Invariant("safe")]
+                binds = [impl.Bind {code = [impl.Symbol("run_task")]}]
+            }
+            ael.Invariant("safe") {
+                category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("verifies_run_task")]}]
+            }
+
+            //- src/lib.rs
+            pub mod a;
+
+            //- src/a.rs
+            pub fn run_task() -> i32 { 1 }
+
+            //- tests/t1.rs
+            #[test]
+            fn verifies_run_task() { assert_eq!(ctx_reloc::a::run_task(), 1); }
+        "#,
     );
 
     let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1011,10 +959,7 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("verifies_run_task")
 
     let env = eng
         .context(
-            &[
-                "operation.core::run".to_owned(),
-                "invariant.safe".to_owned(),
-            ],
+            &["operation.run".to_owned(), "invariant.safe".to_owned()],
             &ContextOptions::default(),
         )
         .unwrap();
@@ -1043,23 +988,34 @@ fn symbol_focused_contract_on_test_file_scopes_verifiers_to_focus() {
         "[package]\nname = \"focus_verif\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("focus_verif", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Invariant("inv_a") { category = "safety", title = "A", statement = "A.", scope = [ref.component("core")] }
-ael.Invariant("inv_b") { category = "safety", title = "B", statement = "B.", scope = [ref.component("core")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.invariant("inv_a")) { verifiers = [impl.symbol("test_a")] }
-impl.Bind(ref.invariant("inv_b")) { verifiers = [impl.symbol("test_b")] }
-"#,
-        ),
-    )
-    .write("src/lib.rs", "pub fn run() -> i32 { 1 }\n")
-    .write(
-        "tests/foo.rs",
-        "#[test]\nfn test_a() { assert_eq!(focus_verif::run(), 1); }\n#[test]\nfn test_b() { assert_eq!(focus_verif::run(), 1); }\n",
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Invariant("inv_a") {
+                category = "safety"
+                title = "A"
+                statement = "A."
+                scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_a")]}]
+            }
+            ael.Invariant("inv_b") {
+                category = "safety"
+                title = "B"
+                statement = "B."
+                scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_b")]}]
+            }
+
+            //- src/lib.rs
+            pub fn run() -> i32 { 1 }
+
+            //- tests/foo.rs
+            #[test]
+            fn test_a() { assert_eq!(focus_verif::run(), 1); }
+            #[test]
+            fn test_b() { assert_eq!(focus_verif::run(), 1); }
+        "#,
     );
     repo.commit("baseline");
 
@@ -1079,91 +1035,26 @@ impl.Bind(ref.invariant("inv_b")) { verifiers = [impl.symbol("test_b")] }
 }
 
 #[test]
-fn flow_code_label_anchor_scopes_to_participating_components_in_context() {
-    use ael_engine::{Engine, EngineConfig};
-
-    let mut repo = TestRepo::new();
-    repo.write(
-        "Cargo.toml",
-        "[package]\nname = \"flow_lbl\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-    )
-    .with_kcl_mod("flow_lbl", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("cart") { title = "Cart", statement = "Cart." }
-ael.Component("billing") { title = "Billing", statement = "Billing." }
-ael.Component("admin") { title = "Admin", statement = "Unrelated admin." }
-ael.Operation(ref.component("cart"), "start") { title = "Start", statement = "Start." }
-ael.Operation(ref.component("billing"), "charge") { title = "Charge", statement = "Charge." }
-ael.Flow("checkout") {
-    title = "Checkout", statement = "Checkout flow."
-    mode = "pipeline"
-    trigger = "User checks out."
-    steps = [
-        ref.component("cart").operation("start")
-        ref.component("billing").operation("charge")
-    ]
-}
-impl.Bind(ref.component("cart")) { code = [impl.glob("src/cart.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("billing")) { code = [impl.glob("src/billing.rs")] }
-impl.Bind(ref.component("admin")) { code = [impl.glob("src/admin.rs")] }
-impl.Bind(ref.flow("checkout")) { code = [impl.label("tx")] }
-"#,
-        ),
-    )
-    .write(
-        "src/lib.rs",
-        "pub mod cart;\npub mod billing;\npub mod admin;\n",
-    )
-    .write("src/cart.rs", "// @ael-label tx\npub fn start() {}\n")
-    .write("src/billing.rs", "pub fn charge() {}\n")
-    .write("src/admin.rs", "// @ael-label tx\npub fn audit() {}\n");
-    repo.commit("baseline");
-
-    let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let env = eng
-        .context(&["flow.checkout".to_owned()], &ContextOptions::default())
-        .unwrap();
-    let files: Vec<&str> = env
-        .resolved_anchors
-        .iter()
-        .map(|a| a.file.as_str())
-        .collect();
-    assert!(
-        files.contains(&"src/cart.rs"),
-        "expected src/cart.rs in {files:?}"
-    );
-    assert!(
-        !files.contains(&"src/admin.rs"),
-        "unrelated component src/admin.rs must not match flow.checkout label: {files:?}"
-    );
-}
-
-#[test]
 fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors() {
     use ael_engine::{CheckOptions, Engine, EngineConfig, ErrorCode, KnownFindings};
 
-    // 1. Pre-existing directory `impl.file("src")` error must match baseline `FindingId` and be suppressed.
+    // 1. Pre-existing directory `impl.File("src")` error must match baseline `FindingId` and be suppressed.
     let mut repo = TestRepo::new();
     repo.write(
         "Cargo.toml",
         "[package]\nname = \"inc_dir\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("inc_dir", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "op") { title = "Op", statement = "Op." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("op")) { code = [impl.file("src")] }
-"#,
-        ),
-    )
-    .write("src/lib.rs", "pub fn op() {}\n");
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("op") { owner = ref.Component("core"), title = "Op", statement = "Op.", binds = [impl.Bind {code = [impl.File("src")]}] }
+
+            //- src/lib.rs
+            pub fn op() {}
+        "#,
+    );
     repo.commit("baseline with dir anchor");
 
     repo.write("src/lib.rs", "pub fn op() { let _ = 1; }\n");
@@ -1196,24 +1087,31 @@ impl.Bind(ref.component("core").operation("op")) { code = [impl.file("src")] }
             "[package]\nname = \"inc_broken\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("inc_broken", &[])
-        .spec("kcl.mod", "not valid toml = [\n")
-        .spec(
-            "system.k",
-            "import ael\nael.Component(\"c\") { title = \"C\", statement = \"C.\" }\n",
-        )
-        .write("src/lib.rs", "pub fn x() {}\n");
+        .write_fixture(
+            r#"
+                //- .ael/kcl.mod
+                not valid toml = [
+
+                //- .ael/system.k
+                ael.Component("c") { title = "C", statement = "C." }
+
+                //- src/lib.rs
+                pub fn x() {}
+            "#,
+        );
     broken.commit("broken baseline");
 
-    broken.with_kcl_mod("inc_broken", &[]).spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("c") { title = "C", statement = "C." }
-impl.Bind(ref.component("c")) { code = [impl.glob("src/**")] }
-ael.Operation(ref.component("c"), "op") { title = "Op", statement = "Op." }
-impl.Bind(ref.component("c").operation("op")) { code = [impl.symbol("missing_sym")] }
-"#,
-        ),
+    broken.with_kcl_mod("inc_broken", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("c") { title = "C", statement = "C.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("op") {
+                owner = ref.Component("c")
+                title = "Op"
+                statement = "Op."
+                binds = [impl.Bind {code = [impl.Symbol("missing_sym")]}]
+            }
+        "#,
     );
     let mut eng = Engine::new(EngineConfig::new(broken.root())).unwrap();
     let err = eng

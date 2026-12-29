@@ -11,7 +11,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Find the entities that answer the question
 
-1. Run `ael map` from the repository root for ownership, forbidden dependencies, constraints and system invariants. It omits requirements, decisions and flows.
+1. Run `ael map` from the repository root for ownership, forbidden dependencies and system invariants. It lists every requirement, decision and flow by ID only.
 
    If there's no `.k` spec yet, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
 
@@ -19,9 +19,9 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
    | Question | Facet | Kinds |
    | --- | --- | --- |
-   | What must the system achieve? | Intent | `requirement`, `constraint`, `invariant`, `measure` |
+   | What is demanded of the system, and what must it never break? | Intent | `requirement`, `invariant` |
    | Who owns what? | Architecture | `component`, `interface`, `state` |
-   | What happens on failure? | Behavior | `operation`, `flow`, `config` |
+   | What happens on failure? | Behavior | `operation`, `flow` |
    | Why this design? | Reasoning | `decision`, `tradeoff`, `assumption` |
 
 3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Read rejected alternatives and use `ael history <id>` for the commits behind a choice.
@@ -29,7 +29,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Review a change
 
-For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths and configuration gates.
+For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths. A guarantee with `holds_in` is promised only in the regimes it lists, so check which ones the change can run in. A state's `guarantees` say what its readers can count on after a failure, during concurrent access and, for a copy, after its source changes. Check that code relying on the state needs no more than that.
 
 For a PR, run `ael check </dev/null` and `ael diff --base <merge-base> HEAD`. Check which invariants and decisions the changed entities affect. Look for evidence of changed intent behind each weakened or removed claim.
 

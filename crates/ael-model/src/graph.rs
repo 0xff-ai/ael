@@ -7,12 +7,12 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
 
-use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity};
+use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 use crate::entity::{
-    Bound, CodeRef, ComponentForbid, Confidentiality, ConfigGate, ConfigTiming, DataIntegrity,
-    Effect, Entity, EntityBody, EntityKey, EntityKind, FileRef, GlobRef, ImplBinding,
-    InvariantCategory, InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId,
-    PackageRef, Privilege, SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    AnchorLocs, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Entity, EntityBody,
+    EntityKey, EntityKind, FileRef, Gap, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
+    MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege, SecurityBinding,
+    SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -37,29 +37,24 @@ use crate::rules::RuleRunner;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(schema_with = "edge_rel_schema"))]
 pub enum EdgeRel {
-    Bounds,
     Scope,
-    When,
     Assumes,
     Parent,
     Uses,
-    UsesPart,
     Forbids,
     ForbidsPer,
     Implements,
-    Consumes,
     Satisfies,
     Preserves,
     DerivedFrom,
     Transitions,
-    Component,
-    Interface,
+    Owner,
+    ExposedOn,
     Calls,
     Reads,
     Writes,
     Sanitizes,
-    Trigger,
-    Watches,
+    TriggeredBy,
     Recovers,
     Steps,
     MotivatedBy,
@@ -85,29 +80,24 @@ impl EdgeRel {
     #[must_use]
     pub const fn inverse_label(&self) -> Option<&'static str> {
         match self {
-            Self::Bounds => Some("bounded by"),
             Self::Scope => Some("in scope of"),
-            Self::When => Some("gates"),
             Self::Assumes => Some("assumed by"),
             Self::Parent => Some("parent of"),
             Self::Uses => Some("used by"),
-            Self::UsesPart => Some("part used by"),
             Self::Forbids => Some("forbidden to"),
             Self::ForbidsPer => Some("forbid basis for"),
             Self::Implements => Some("implemented by"),
-            Self::Consumes => Some("consumed by"),
             Self::Satisfies => Some("satisfied by"),
             Self::Preserves => Some("preserved by"),
             Self::DerivedFrom => Some("derived into"),
             Self::Transitions => Some("drives"),
-            Self::Component => Some("hosts"),
-            Self::Interface => Some("served by"),
+            Self::Owner => Some("owns"),
+            Self::ExposedOn => Some("exposes"),
             Self::Calls => Some("called by"),
             Self::Reads => Some("read by"),
             Self::Writes => Some("written by"),
             Self::Sanitizes => Some("sanitized by"),
-            Self::Trigger => Some("triggers"),
-            Self::Watches => Some("watched by"),
+            Self::TriggeredBy => Some("triggers"),
             Self::Recovers => Some("recovered by"),
             Self::Steps => Some("step of"),
             Self::MotivatedBy => Some("motivates"),
@@ -127,14 +117,9 @@ fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef
             item,
             CodeRef::Glob(_) | CodeRef::File(_) | CodeRef::Symbol(_)
         ),
-        EntityKind::Operation
-        | EntityKind::Interface
-        | EntityKind::State
-        | EntityKind::Flow
-        | EntityKind::Config => matches!(
-            item,
-            CodeRef::Symbol(_) | CodeRef::File(_) | CodeRef::Label(_)
-        ),
+        EntityKind::Operation | EntityKind::Interface | EntityKind::State | EntityKind::Flow => {
+            matches!(item, CodeRef::Symbol(_) | CodeRef::File(_))
+        }
         _ => false,
     }
 }
@@ -142,10 +127,59 @@ fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef
 fn code_entry_kind(item: &CodeRef) -> &'static str {
     match item {
         CodeRef::Symbol(_) => "symbol",
-        CodeRef::Label(_) => "label",
         CodeRef::File(_) => "file",
         CodeRef::Glob(_) => "glob",
         CodeRef::Package(_) => "package",
+    }
+}
+
+fn repeated_bind(schema: &str, target: &EntityKey, loc: Option<SourceLoc>) -> Diagnostic {
+    Diagnostic::new(
+        Rule::SpecInvalidBind,
+        format!("{target} has more than one `{schema}`. Write one, with every entry in it."),
+    )
+    .with_entity(target.clone())
+    .with_loc(loc)
+}
+
+/// Sort and deduplicate the entries of one `impl.Bind`. Globs with the same pattern collapse into
+/// one that keeps the first purpose.
+fn normalize_impl_binding(
+    entries: Vec<CodeRef>,
+    mut verifiers: Vec<VerifierRef>,
+    mut gaps: Vec<Gap>,
+    loc: Option<SourceLoc>,
+) -> MergedImplBinding {
+    let mut glob_purposes: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut code = Vec::with_capacity(entries.len());
+    for item in entries {
+        match item {
+            CodeRef::Glob(glob) => {
+                let purpose = glob_purposes.entry(glob.pattern).or_default();
+                *purpose = purpose.take().or(glob.purpose);
+            }
+            other => code.push(other),
+        }
+    }
+    code.extend(
+        glob_purposes
+            .into_iter()
+            .map(|(pattern, purpose)| CodeRef::Glob(GlobRef { pattern, purpose })),
+    );
+    code.sort();
+    code.dedup();
+    verifiers.sort();
+    verifiers.dedup();
+    for gap in &mut gaps {
+        gap.reason = gap.reason.trim().to_owned();
+    }
+    gaps.sort();
+    gaps.dedup();
+    MergedImplBinding {
+        code,
+        verifiers,
+        gaps,
+        locs: loc.into_iter().collect(),
     }
 }
 
@@ -157,7 +191,6 @@ fn describe_bind_target(kind: EntityKind, external_component: bool) -> &'static 
         EntityKind::Interface => "an interface",
         EntityKind::State => "a state",
         EntityKind::Flow => "a flow",
-        EntityKind::Config => "a config",
         _ => "this target",
     }
 }
@@ -180,7 +213,7 @@ fn edge_rel_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 pub struct ForbiddenOrigin {
     /// Component that declared the `forbids` entry (`self` or nearest ancestor).
     pub declared_by: EntityKey,
-    /// Declared `forbids` entry carrying `target`, optional `per` rules, and optional `reason`.
+    /// Declared `forbids` entry carrying `target`, optional `per` rule, and optional `reason`.
     pub entry: ComponentForbid,
 }
 
@@ -194,7 +227,7 @@ impl From<(&EntityKey, &ComponentForbid)> for ForbiddenOrigin {
 }
 
 impl ForbiddenOrigin {
-    /// Format a concise diagnostic detail suffix citing inherited provenance, `per` rules,
+    /// Format a concise diagnostic detail suffix citing inherited provenance, the `per` rule,
     /// and/or `reason`. Returns an empty string for a direct bare `forbids` edge.
     #[must_use]
     pub fn format_detail(&self, source_cmp: &EntityKey) -> String {
@@ -203,9 +236,8 @@ impl ForbiddenOrigin {
         if self.declared_by != *source_cmp {
             let _ = write!(out, " (inherited from `{}`)", self.declared_by);
         }
-        if !self.entry.per.is_empty() {
-            let rules: Vec<String> = self.entry.per.iter().map(ToString::to_string).collect();
-            let _ = write!(out, " [per: {}]", rules.join(", "));
+        if let Some(rule) = &self.entry.per {
+            let _ = write!(out, " [per: {rule}]");
         }
         if let Some(reason) = self.entry.reason.as_deref()
             && !reason.is_empty()
@@ -216,7 +248,7 @@ impl ForbiddenOrigin {
     }
 }
 
-/// Forbid declarations inherited by one source component, nearest source first.
+/// `forbids` declarations inherited by one source component, nearest source first.
 /// Reuse this view when checking several imports from the same owner.
 pub struct ComponentForbids<'g> {
     graph: &'g Graph,
@@ -289,21 +321,7 @@ pub struct Edge {
     pub dst: EntityKey,
 }
 
-/// Resolved `when` configuration gate attached to an entity or transitive operation footprint.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConfigGateSpec {
-    #[serde(flatten)]
-    pub gate: ConfigGate,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub default_value: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub set_at: Option<ConfigTiming>,
-}
-
-/// Transitive call, state read/write, effect, and config-gate closure for an `Operation`.
+/// Transitive call and state read/write closure for an `Operation`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpTransitiveClosure {
     pub called_ops: BTreeSet<EntityKey>,
@@ -311,22 +329,7 @@ pub struct OpTransitiveClosure {
     pub reads: BTreeSet<EntityKey>,
     pub direct_writes: BTreeSet<EntityKey>,
     pub writes: BTreeSet<EntityKey>,
-    pub direct_effects: BTreeSet<Effect>,
-    pub effects: BTreeSet<Effect>,
-    pub config_gates: BTreeSet<ConfigGateSpec>,
     pub has_cycle: bool,
-}
-
-/// Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ParsedBound {
-    pub owner: EntityKey,
-    /// Unit of the referenced measure, when it resolves in this graph.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unit: Option<String>,
-    #[serde(flatten)]
-    pub bound: Bound,
 }
 
 /// Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.
@@ -378,6 +381,10 @@ pub struct Graph {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub impl_bindings: BTreeMap<EntityKey, MergedImplBinding>,
+    /// Authored lines of the anchors in [`Self::impl_bindings`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub anchor_locs: BTreeMap<EntityKey, AnchorLocs>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub security_bindings: BTreeMap<EntityKey, MergedSecurityBinding>,
@@ -386,30 +393,15 @@ pub struct Graph {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-impl SecurityBinding {
-    fn merge_scalar<T: Copy + Eq + std::fmt::Display>(
-        &self,
-        field: &str,
-        value: Option<T>,
-        merged: &mut Option<T>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let Some(value) = value else { return };
-        let prev = merged.get_or_insert(value);
-        if *prev != value {
-            diagnostics.push(
-                Diagnostic::new(
-                    Rule::SpecInvalidBind,
-                    format!(
-                        "conflicting `security.Label.{field}` on {}: `{prev}` vs `{value}`",
-                        self.target
-                    ),
-                )
-                .with_entity(self.target.clone())
-                .with_loc(self.loc.clone()),
-            );
-        }
-    }
+/// Authored lines that are finer than the one of a declaration, for diagnostics.
+///
+/// Whatever has no entry is reported at its declaration.
+#[derive(Debug, Clone, Default)]
+pub struct AuthoredLocs {
+    /// Anchors of the `impl.Bind` of each entity.
+    pub anchors: BTreeMap<EntityKey, AnchorLocs>,
+    /// References whose target is not declared.
+    pub references: BTreeMap<Edge, SourceLoc>,
 }
 
 impl Graph {
@@ -425,23 +417,54 @@ impl Graph {
         )
     }
 
-    /// Build a validated graph from evaluated entities, `impl.Bind` overlays, `security.Label`
-    /// overlays, enabled packs, and pre-existing diagnostics.
+    /// Build a validated graph from evaluated entities, the `impl.Bind` and `security.Bind` split
+    /// off each entity, enabled packs, and pre-existing diagnostics.
+    ///
+    /// An entity has at most one binding of each pack: a second one is reported as
+    /// [`Rule::SpecInvalidBind`] and ignored.
     #[must_use]
     pub fn build_with_overlays(
         entities: Vec<Entity>,
         impl_binds: Vec<ImplBinding>,
         security_binds: Vec<SecurityBinding>,
         enabled_packs: BTreeSet<PackId>,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Self {
+        Self::build_with_locs(
+            entities,
+            impl_binds,
+            security_binds,
+            AuthoredLocs::default(),
+            enabled_packs,
+            diagnostics,
+        )
+    }
+
+    /// Like [`Self::build_with_overlays`], with the authored lines of anchors and references, so
+    /// that a diagnostic about one points to it.
+    #[must_use]
+    pub fn build_with_locs(
+        entities: Vec<Entity>,
+        impl_binds: Vec<ImplBinding>,
+        security_binds: Vec<SecurityBinding>,
+        locs: AuthoredLocs,
+        enabled_packs: BTreeSet<PackId>,
         mut diagnostics: Vec<Diagnostic>,
     ) -> Self {
-        let mut entity_map = BTreeMap::new();
+        let AuthoredLocs {
+            anchors: anchor_locs,
+            references: reference_locs,
+        } = locs;
+        let mut entity_map: BTreeMap<EntityKey, Entity> = BTreeMap::new();
         for entity in entities {
-            if entity_map.contains_key(&entity.key) {
+            if let Some(first) = entity_map.get(&entity.key) {
+                let first_loc = first.loc.as_ref().map_or_else(String::new, |loc| {
+                    format!(", first declared at {}:{}", loc.file.display(), loc.line)
+                });
                 diagnostics.push(
                     Diagnostic::new(
                         Rule::SpecDuplicateId,
-                        format!("duplicate entity {}", entity.key),
+                        format!("duplicate entity {}{first_loc}", entity.key),
                     )
                     .with_entity(entity.key.clone())
                     .with_loc(entity.loc.clone()),
@@ -456,21 +479,25 @@ impl Graph {
 
         for (src_key, entity) in &entity_map {
             for (rel, dst_key) in entity.outgoing_refs() {
-                if !entity_map.contains_key(&dst_key) {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::SpecUnresolvedRef,
-                            format!("{src_key} references unresolved target {dst_key} in `{rel}`"),
-                        )
-                        .with_entity(src_key.clone())
-                        .with_loc(entity.loc.clone()),
-                    );
-                }
                 let edge = Edge {
                     src: src_key.clone(),
                     rel,
                     dst: dst_key.clone(),
                 };
+                if !entity_map.contains_key(&dst_key) {
+                    let loc = reference_locs.get(&edge).or(entity.loc.as_ref()).cloned();
+                    diagnostics.push(
+                        Diagnostic::new(
+                            Rule::SpecUnresolvedRef,
+                            format!(
+                                "{src_key} references unresolved target {dst_key} in `{}`",
+                                edge.rel
+                            ),
+                        )
+                        .with_entity(src_key.clone())
+                        .with_loc(loc),
+                    );
+                }
                 forward
                     .entry(src_key.clone())
                     .or_default()
@@ -479,9 +506,14 @@ impl Graph {
             }
         }
 
-        // Merge and validate `impl.Bind` overlays deterministically.
+        // Validate and normalize every `impl.Bind`.
         let mut impl_bindings: BTreeMap<EntityKey, MergedImplBinding> = BTreeMap::new();
+        let mut bound = BTreeSet::new();
         for bind in impl_binds {
+            if !bound.insert(bind.target.clone()) {
+                diagnostics.push(repeated_bind("impl.Bind", &bind.target, bind.loc.clone()));
+                continue;
+            }
             let Some(target_entity) = entity_map.get(&bind.target) else {
                 diagnostics.push(
                     Diagnostic::new(
@@ -499,6 +531,7 @@ impl Graph {
             let is_external_component = target_entity
                 .as_component()
                 .is_some_and(crate::entity::ComponentSpec::is_external);
+            let locs = anchor_locs.get(&bind.target);
             let mut valid_code = Vec::new();
             for item in bind.code {
                 if code_entry_allowed(bind.target.kind, is_external_component, &item) {
@@ -514,71 +547,39 @@ impl Graph {
                             ),
                         )
                         .with_entity(bind.target.clone())
-                        .with_loc(bind.loc.clone()),
+                        .with_loc(
+                            locs.and_then(|locs| locs.code(&item))
+                                .or(bind.loc.as_ref())
+                                .cloned(),
+                        ),
                     );
                 }
             }
 
             if !valid_code.is_empty() || !bind.verifiers.is_empty() || !bind.gaps.is_empty() {
-                let merged = impl_bindings.entry(bind.target).or_default();
-                merged.code.extend(valid_code);
-                merged.verifiers.extend(bind.verifiers);
-                merged.gaps.extend(bind.gaps.into_iter().map(|mut gap| {
-                    gap.reason = gap.reason.trim().to_owned();
-                    gap
-                }));
-                if let Some(loc) = bind.loc {
-                    merged.locs.push(loc);
-                }
+                let binding =
+                    normalize_impl_binding(valid_code, bind.verifiers, bind.gaps, bind.loc);
+                impl_bindings.insert(bind.target, binding);
             }
-        }
-        for merged in impl_bindings.values_mut() {
-            // Collapse duplicate territory globs by pattern, keeping the first declared purpose.
-            let mut glob_purposes: BTreeMap<String, Option<String>> = BTreeMap::new();
-            let mut code = Vec::with_capacity(merged.code.len());
-            for item in merged.code.drain(..) {
-                match item {
-                    CodeRef::Glob(glob) => match glob_purposes.entry(glob.pattern) {
-                        std::collections::btree_map::Entry::Vacant(slot) => {
-                            slot.insert(glob.purpose);
-                        }
-                        std::collections::btree_map::Entry::Occupied(mut slot)
-                            if slot.get().is_none() =>
-                        {
-                            slot.insert(glob.purpose);
-                        }
-                        std::collections::btree_map::Entry::Occupied(_) => {}
-                    },
-                    other => code.push(other),
-                }
-            }
-            code.extend(
-                glob_purposes
-                    .into_iter()
-                    .map(|(pattern, purpose)| CodeRef::Glob(GlobRef { pattern, purpose })),
-            );
-            merged.code = code;
-            merged.code.sort();
-            merged.code.dedup();
-            merged.verifiers.sort();
-            merged.verifiers.dedup();
-            merged.gaps.sort();
-            merged.gaps.dedup();
-            merged.locs.sort();
-            merged.locs.dedup();
         }
 
-        // Merge and validate `security.Label` overlays deterministically, and index `sanitizes` edges.
+        // Validate every `security.Bind`, and index `sanitizes` edges.
         let mut security_bindings: BTreeMap<EntityKey, MergedSecurityBinding> = BTreeMap::new();
+        let mut classified = BTreeSet::new();
         for bind in security_binds {
+            if !classified.insert(bind.target.clone()) {
+                diagnostics.push(repeated_bind(
+                    "security.Bind",
+                    &bind.target,
+                    bind.loc.clone(),
+                ));
+                continue;
+            }
             if !entity_map.contains_key(&bind.target) {
                 diagnostics.push(
                     Diagnostic::new(
                         Rule::SpecUnresolvedRef,
-                        format!(
-                            "security.Label references unresolved target {}",
-                            bind.target
-                        ),
+                        format!("security.Bind references unresolved target {}", bind.target),
                     )
                     .with_entity(bind.target.clone())
                     .with_loc(bind.loc.clone()),
@@ -586,36 +587,29 @@ impl Graph {
                 continue;
             }
 
-            // Per-instance target-kind constraints (`privilege` on Component, `integrity`/
-            // `confidentiality` on Interface|State, `sanitizes` on Operation) are enforced by KCL
-            // `security.Label` checks under `spec/schema`; here we validate cross-entity refs,
-            // invariant categories, and conflicting scalar bindings.
+            // The compiler reports a field that does not fit the kind of its entity. Direct model
+            // construction drops it here.
             match bind.target.kind {
                 EntityKind::Component if bind.privilege.is_some() => {
-                    let merged = security_bindings.entry(bind.target.clone()).or_default();
-                    bind.merge_scalar(
-                        "privilege",
-                        bind.privilege,
-                        &mut merged.privilege,
-                        &mut diagnostics,
+                    security_bindings.insert(
+                        bind.target,
+                        MergedSecurityBinding {
+                            privilege: bind.privilege,
+                            ..Default::default()
+                        },
                     );
                     continue;
                 }
                 EntityKind::Interface | EntityKind::State
                     if bind.integrity.is_some() || bind.confidentiality.is_some() =>
                 {
-                    let merged = security_bindings.entry(bind.target.clone()).or_default();
-                    bind.merge_scalar(
-                        "integrity",
-                        bind.integrity,
-                        &mut merged.integrity,
-                        &mut diagnostics,
-                    );
-                    bind.merge_scalar(
-                        "confidentiality",
-                        bind.confidentiality,
-                        &mut merged.confidentiality,
-                        &mut diagnostics,
+                    security_bindings.insert(
+                        bind.target,
+                        MergedSecurityBinding {
+                            integrity: bind.integrity,
+                            confidentiality: bind.confidentiality,
+                            ..Default::default()
+                        },
                     );
                     continue;
                 }
@@ -630,14 +624,23 @@ impl Graph {
             };
             for inv_ref in bind.sanitizes {
                 let dst_key = inv_ref.key();
+                let edge = Edge {
+                    src: bind.target.clone(),
+                    rel: EdgeRel::Sanitizes,
+                    dst: dst_key.clone(),
+                };
                 let Some(target_entity) = entity_map.get(&dst_key) else {
-                    diagnostics.push(finding(
+                    let mut diagnostic = finding(
                         Rule::SpecUnresolvedRef,
                         format!(
-                            "security.Label on {} references unresolved target {dst_key} in `sanitizes`",
+                            "security.Bind on {} references unresolved target {dst_key} in `sanitizes`",
                             bind.target
                         ),
-                    ));
+                    );
+                    if let Some(loc) = reference_locs.get(&edge) {
+                        diagnostic = diagnostic.with_loc(Some(loc.clone()));
+                    }
+                    diagnostics.push(diagnostic);
                     continue;
                 };
                 let category = target_entity.as_invariant().map(|inv| &inv.category);
@@ -649,17 +652,12 @@ impl Graph {
                     diagnostics.push(finding(
                         Rule::SpecInvalidBind,
                         format!(
-                            "security.Label on {} declares `sanitizes` targeting {dst_key} with category `{cat_desc}`; only `security` or `safety` invariants may be sanitized",
+                            "security.Bind on {} declares `sanitizes` targeting {dst_key} with category `{cat_desc}`; only `security` or `safety` invariants may be sanitized",
                             bind.target
                         ),
                     ));
                     continue;
                 }
-                let edge = Edge {
-                    src: bind.target.clone(),
-                    rel: EdgeRel::Sanitizes,
-                    dst: dst_key.clone(),
-                };
                 forward
                     .entry(bind.target.clone())
                     .or_default()
@@ -691,6 +689,7 @@ impl Graph {
             forward,
             reverse,
             impl_bindings,
+            anchor_locs,
             security_bindings,
             enabled_packs,
             diagnostics: Vec::new(),
@@ -699,6 +698,37 @@ impl Graph {
         RuleRunner::new(&graph, &mut diagnostics).run_all();
         graph.diagnostics = diagnostics;
         graph
+    }
+
+    /// Location of a `code` entry of `key`: its own line, else its `impl.Bind`, else the entity.
+    #[must_use]
+    pub fn code_loc(&self, key: &EntityKey, anchor: &CodeRef) -> Option<SourceLoc> {
+        self.anchor_locs
+            .get(key)
+            .and_then(|locs| locs.code(anchor))
+            .cloned()
+            .or_else(|| self.impl_bind_loc(key))
+    }
+
+    /// Location of a `verifiers` entry of `key`: its own line, else its `impl.Bind`, else the
+    /// entity.
+    #[must_use]
+    pub fn verifier_loc(&self, key: &EntityKey, anchor: &VerifierRef) -> Option<SourceLoc> {
+        self.anchor_locs
+            .get(key)
+            .and_then(|locs| locs.verifier(anchor))
+            .cloned()
+            .or_else(|| self.impl_bind_loc(key))
+    }
+
+    /// Location of the `impl.Bind` of `key`, else of the entity.
+    #[must_use]
+    pub fn impl_bind_loc(&self, key: &EntityKey) -> Option<SourceLoc> {
+        self.impl_bindings
+            .get(key)
+            .and_then(|binding| binding.locs.first())
+            .or_else(|| self.entities.get(key)?.loc.as_ref())
+            .cloned()
     }
 
     /// Repo-relative territory glob patterns attached to `key` via `impl.Bind.code`.
@@ -772,24 +802,6 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// `@ael-label` references attached to `key` via `impl.Bind.code`.
-    #[must_use]
-    pub fn code_label_refs(&self, key: &EntityKey) -> Vec<&LabelRef> {
-        self.impl_bindings
-            .get(key)
-            .map(|binding| binding.code_label_refs().collect())
-            .unwrap_or_default()
-    }
-
-    /// All `@ael-label` references attached to `key` via `impl.Bind.code` or `impl.Bind.verifiers`.
-    #[must_use]
-    pub fn label_refs(&self, key: &EntityKey) -> Vec<&LabelRef> {
-        self.impl_bindings
-            .get(key)
-            .map(MergedImplBinding::all_label_refs)
-            .unwrap_or_default()
-    }
-
     /// Typed verification targets attached to `key` via `impl.Bind.verifiers`.
     #[must_use]
     pub fn verifier_refs(&self, key: &EntityKey) -> &[VerifierRef] {
@@ -823,7 +835,7 @@ impl Graph {
                 let flow = edge.src.kind == EntityKind::Flow
                     && matches!(
                         edge.rel,
-                        EdgeRel::Steps | EdgeRel::Trigger | EdgeRel::Watches | EdgeRel::Recovers
+                        EdgeRel::Steps | EdgeRel::TriggeredBy | EdgeRel::Recovers
                     );
                 if edge.rel == EdgeRel::Scope || flow {
                     pending.push(&edge.src);
@@ -857,7 +869,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Execution privilege level attached to a `Component` via `security.Label.privilege` (defaults to `internal`).
+    /// Execution privilege level attached to a `Component` via `security.Bind.privilege` (defaults to `internal`).
     #[must_use]
     pub fn component_privilege(&self, key: &EntityKey) -> Privilege {
         self.security_bindings
@@ -866,7 +878,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Data integrity classification attached to an `Interface` or `State` via `security.Label.integrity`
+    /// Data integrity classification attached to an `Interface` or `State` via `security.Bind.integrity`
     /// (defaults to `trusted`).
     #[must_use]
     pub fn data_integrity(&self, key: &EntityKey) -> DataIntegrity {
@@ -876,7 +888,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Data confidentiality classification attached to an `Interface` or `State` via `security.Label.confidentiality`
+    /// Data confidentiality classification attached to an `Interface` or `State` via `security.Bind.confidentiality`
     /// (defaults to `internal`).
     #[must_use]
     pub fn data_confidentiality(&self, key: &EntityKey) -> Confidentiality {
@@ -886,7 +898,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Sanitized invariants attached to an `Operation` via `security.Label.sanitizes`.
+    /// Sanitized invariants attached to an `Operation` via `security.Bind.sanitizes`.
     #[must_use]
     pub fn sanitizes(&self, key: &EntityKey) -> &[InvariantRef] {
         self.security_bindings
@@ -914,7 +926,7 @@ impl Graph {
         self.reverse.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// Return the owning `Component` key for a `Component`, `Operation`, `State`, or `Config` entity
+    /// Return the owning `Component` key for a `Component`, `Operation`, or `State` entity
     /// in O(1) directly from its typed specification, returning `None` if the owning component does
     /// not exist in `self.entities`.
     #[must_use]
@@ -922,10 +934,7 @@ impl Graph {
         let entity = self.entities.get(key)?;
         let owner = match &entity.body {
             EntityBody::Component(_) => return Some(key.clone()),
-            EntityBody::Operation(op) => op.component.key(),
-            EntityBody::State(st) => st.component.key(),
-            EntityBody::Config(cfg) => cfg.component.key(),
-            _ => return None,
+            _ => entity.owner()?.key(),
         };
         self.entities.contains_key(&owner).then_some(owner)
     }
@@ -1035,7 +1044,7 @@ impl Graph {
     }
 
     /// True iff `entity_key` lies within `scope` directly, via its owning component ancestor chain,
-    /// or (for `Invariant`/`Constraint`) via overlapping declared `scope` targets.
+    /// or (for an `Invariant`) via overlapping declared `scope` targets.
     #[must_use]
     pub fn entity_in_scope(&self, entity_key: &EntityKey, scope: &[EntityKey]) -> bool {
         if scope.contains(entity_key) {
@@ -1052,7 +1061,6 @@ impl Graph {
         if let Some(entity) = self.entities.get(entity_key) {
             let declared_scope = match &entity.body {
                 EntityBody::Invariant(inv) => inv.scope.as_slice(),
-                EntityBody::Constraint(con) => con.scope.as_slice(),
                 _ => &[],
             };
             if declared_scope.iter().any(|target| scope.contains(target)) {
@@ -1114,6 +1122,22 @@ impl Graph {
         }
     }
 
+    /// Name of the `ael.ref` constructor that refers to `key`, such as `Extern` for a component
+    /// declared with `ael.Extern`.
+    #[must_use]
+    pub(crate) fn ref_constructor(&self, key: &EntityKey) -> &'static str {
+        let external = self
+            .entities
+            .get(key)
+            .and_then(Entity::as_component)
+            .is_some_and(super::entity::ComponentSpec::is_external);
+        if external {
+            "Extern"
+        } else {
+            key.kind.schema_name()
+        }
+    }
+
     /// Top-level components (no `parent` and not `external`) for System Map zoom.
     #[must_use]
     pub fn root_components(&self) -> Vec<&Entity> {
@@ -1124,94 +1148,6 @@ impl Graph {
                     .is_some_and(|cmp| cmp.parent.is_none() && !cmp.is_external())
             })
             .collect()
-    }
-
-    /// Return sorted, deduplicated entity keys gated on `key` via `when` config gates.
-    #[must_use]
-    pub fn config_dependents_of(&self, key: &EntityKey) -> Vec<EntityKey> {
-        let mut out: Vec<EntityKey> = self
-            .incoming(key)
-            .iter()
-            .filter(|e| e.rel == EdgeRel::When)
-            .map(|e| e.src.clone())
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    }
-
-    /// Return resolved `when` configuration gates declared directly on `key`.
-    #[must_use]
-    pub fn entity_config_gates(&self, key: &EntityKey) -> Vec<ConfigGateSpec> {
-        let Some(entity) = self.entities.get(key) else {
-            return Vec::new();
-        };
-        let mut gates: Vec<ConfigGateSpec> = entity
-            .config_gates()
-            .iter()
-            .map(|gate| {
-                let cfg = self
-                    .entities
-                    .get(&gate.config.key())
-                    .and_then(Entity::as_config);
-                ConfigGateSpec {
-                    gate: gate.clone(),
-                    default_value: cfg.and_then(|c| c.default.clone()),
-                    set_at: cfg.map(|c| c.set_at),
-                }
-            })
-            .collect();
-        gates.sort();
-        gates.dedup();
-        gates
-    }
-
-    /// Return quantitative [`ParsedBound`] thresholds declared directly on `key`.
-    #[must_use]
-    pub fn bounds_for_entity(&self, key: &EntityKey) -> Vec<ParsedBound> {
-        let Some(entity) = self.entities.get(key) else {
-            return Vec::new();
-        };
-        entity
-            .bounds()
-            .iter()
-            .map(|b| ParsedBound {
-                owner: key.clone(),
-                unit: self
-                    .entities
-                    .get(&b.measure.key())
-                    .and_then(Entity::as_measure)
-                    .map(|measure| measure.unit.clone()),
-                bound: b.clone(),
-            })
-            .collect()
-    }
-
-    /// Return all [`ParsedBound`] thresholds across the graph that reference `msr_key`.
-    #[must_use]
-    pub fn bounds_for_measure(&self, msr_key: &EntityKey) -> Vec<ParsedBound> {
-        let mut out = Vec::new();
-        for edge in self.incoming(msr_key) {
-            if edge.rel != EdgeRel::Bounds {
-                continue;
-            }
-            for bound in self.bounds_for_entity(&edge.src) {
-                if bound.bound.measure == *msr_key {
-                    out.push(bound);
-                }
-            }
-        }
-        out
-    }
-
-    /// Return relevant [`ParsedBound`]s for `key` (inbound bounds for `Measure`, direct bounds otherwise).
-    #[must_use]
-    pub fn bounds_for(&self, key: &EntityKey) -> Vec<ParsedBound> {
-        if key.kind == EntityKind::Measure {
-            self.bounds_for_measure(key)
-        } else {
-            self.bounds_for_entity(key)
-        }
     }
 
     /// Return the grouped [`ParsedTradeoff`] projection for a `Tradeoff` entity.
@@ -1238,8 +1174,7 @@ impl Graph {
         })
     }
 
-    /// Return all [`ParsedTradeoff`]s where `target` appears in `via`, any `side.item`,
-    /// or any `side.measures`.
+    /// Return all [`ParsedTradeoff`]s where `target` appears in `via` or any `side.item`.
     #[must_use]
     pub fn tradeoffs_involving(&self, target: &EntityKey) -> Vec<ParsedTradeoff> {
         let trd_keys: BTreeSet<&EntityKey> = self
@@ -1280,7 +1215,7 @@ impl Graph {
         tradeoffs
     }
 
-    /// Compute the cycle-safe transitive call, state read/write, effect, and config-gate closure
+    /// Compute the cycle-safe transitive call and state read/write closure
     /// for an `Operation`.
     #[must_use]
     pub fn transitive_closure_for_op(&self, op_key: &EntityKey) -> OpTransitiveClosure {
@@ -1292,7 +1227,6 @@ impl Graph {
             op.reads.iter().map(super::entity::TypedRef::key).collect();
         let direct_writes: BTreeSet<EntityKey> =
             op.writes.iter().map(super::entity::TypedRef::key).collect();
-        let direct_effects = op.effects.has.clone();
 
         struct CallDfs<'a> {
             graph: &'a Graph,
@@ -1334,16 +1268,11 @@ impl Graph {
 
         let mut reads = direct_reads.clone();
         let mut writes = direct_writes.clone();
-        let mut effects = direct_effects.clone();
-        let mut config_gates: BTreeSet<ConfigGateSpec> =
-            self.entity_config_gates(op_key).into_iter().collect();
 
         for callee in &dfs.called_ops {
             if let Some(callee_op) = self.entities.get(callee).and_then(Entity::as_operation) {
                 reads.extend(callee_op.reads.iter().map(super::entity::TypedRef::key));
                 writes.extend(callee_op.writes.iter().map(super::entity::TypedRef::key));
-                effects.extend(callee_op.effects.has.iter().copied());
-                config_gates.extend(self.entity_config_gates(callee));
             }
         }
 
@@ -1353,15 +1282,12 @@ impl Graph {
             reads,
             direct_writes,
             writes,
-            direct_effects,
-            effects,
-            config_gates,
             has_cycle: dfs.has_cycle,
         }
     }
 
     /// Return deduplicated governing `Decision`s for `key`, its owning component hierarchy, and
-    /// (for `Invariant`s, `Requirement`s, and `Constraint`s) decisions `motivated_by` `key`.
+    /// (for `Invariant`s and `Requirement`s) decisions `motivated_by` `key`.
     #[must_use]
     pub fn decisions_for(&self, key: &EntityKey) -> Vec<GoverningDecision> {
         let mut scope_targets = BTreeSet::new();
@@ -1380,10 +1306,7 @@ impl Graph {
             }
         }
 
-        if matches!(
-            key.kind,
-            EntityKind::Invariant | EntityKind::Requirement | EntityKind::Constraint
-        ) {
+        if matches!(key.kind, EntityKind::Invariant | EntityKind::Requirement) {
             for edge in self.incoming(key) {
                 if edge.rel == EdgeRel::MotivatedBy && edge.src.kind == EntityKind::Decision {
                     decision_keys.insert(edge.src.clone());

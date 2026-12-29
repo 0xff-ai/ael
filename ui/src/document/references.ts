@@ -11,31 +11,26 @@ import {
   type VerifierRef,
 } from '../ael/schema';
 
-/** A relation read from its target's side, as a heading over the sources: "called by", "hosts". */
+/** A relation read from its target's side, as a heading over the sources: "called by", "owns". */
 const PHRASE: Record<CoreEdgeRel, string> = {
-  bounds: 'bounded by',
   scope: 'in scope of',
-  when: 'gates',
   assumes: 'assumed by',
   parent: 'parent of',
   uses: 'used by',
-  uses_part: 'part used by',
   forbids: 'forbidden to',
   forbids_per: 'forbid basis for',
   implements: 'implemented by',
-  consumes: 'consumed by',
   satisfies: 'satisfied by',
   preserves: 'preserved by',
   derived_from: 'derived into',
   transitions: 'drives',
-  component: 'hosts',
-  interface: 'served by',
+  owner: 'owns',
+  exposed_on: 'exposes',
   calls: 'called by',
   reads: 'read by',
   writes: 'written by',
   sanitizes: 'sanitized by',
-  trigger: 'triggers',
-  watches: 'watched by',
+  triggered_by: 'triggers',
   recovers: 'recovered by',
   steps: 'step of',
   motivated_by: 'motivates',
@@ -83,15 +78,13 @@ export function referencedBy(incoming: Edge[]): RelationGroup[] {
 export const affectedBy = (incoming: Edge[]): EntityKey[] =>
   distinctSources(incoming.filter((e) => e.rel === 'affects'));
 
-/** A binding target as the engine prints it: `file#name` or `name`, the path, the tag. */
+/** A binding target as the engine prints it: the name or the path. */
 export function refText(ref: CodeRef | VerifierRef): string {
   switch (ref.kind) {
     case 'symbol':
-      return ref.file === undefined ? ref.name : `${ref.file}#${ref.name}`;
+      return ref.name;
     case 'file':
       return ref.path;
-    case 'label':
-      return ref.tag;
     case 'glob':
       return ref.pattern;
     case 'package':
@@ -114,6 +107,19 @@ export type CodeAnchor =
       pinned?: AnchorPinKind;
     }
   | { state: 'unresolved'; symbol: string };
+
+/** The file of a verifier: named by its binding, or where `entity`'s envelope resolved its symbol. */
+export function verifierFile(
+  entity: EntityKey,
+  verifier: VerifierRef,
+  envelope: ContextEnvelope | undefined,
+): string | undefined {
+  if (verifier.kind === 'file') return verifier.path;
+  const own = keyOf(entity);
+  return envelope?.resolved_anchors.find(
+    (a) => keyOf(a.entity) === own && a.anchor === verifier.name && a.pinned !== 'signature',
+  )?.file;
+}
 
 export function codeAnchors(
   entity: EntityKey,

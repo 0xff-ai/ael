@@ -44,7 +44,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:java\"]` under `[ael]` in `.ael/kcl.mod` to enable Java.",
         "Anchor methods through their declared package and enclosing types, such as `app.Service.calculate`. Overloads with the same name are ambiguous.",
@@ -330,12 +329,6 @@ impl core::Language for JavaLang {
     fn syntax(&self) -> &'static core::SyntaxRules {
         &core::SyntaxRules {
             comment_kinds: &["line_comment", "block_comment"],
-            label_scope_kinds: &[
-                "method_declaration",
-                "constructor_declaration",
-                "compact_constructor_declaration",
-            ],
-            anonymous_scope_kinds: &["lambda_expression"],
             ..core::SyntaxRules::DEFAULT
         }
     }

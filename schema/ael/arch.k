@@ -1,133 +1,172 @@
-"""Architecture Facet — Boundaries and state (`Use`, `Forbid`, `Component`, `Interface`, `State`, `Transition`).
+"""Architecture Facet — Boundaries and state (`Component`, `Extern`, `Interface`, `State`, `Phase`, `Transition`).
 
 Models static subsystems, permitted/forbidden dependency boundaries, interfaces, and shared/durable state.
-Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
+Attach file globs, symbol anchors, and security tiers with `impl.Bind` and `security.Bind` in `binds`.
 """
-
-# Component encapsulation boundary (`public` or `internal` to `parent` subtree).
-type Visibility = "public" | "internal"
 
 # Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).
 type Mechanism = "api" | "wire" | "format" | "plugin" | "stream"
 
-# Structural archetype of a `State` (`cache` requires `invalidation`).
-type StateForm = "store" | "log" | "stream" | "cache" | "model" | "ir" | "pool"
-
-# Durability tier of a `State` (`memory`, `disk`, `replicated`, or `kernel`).
-type Persistence = "memory" | "disk" | "replicated" | "kernel"
-
 # Cross-component `State` access policy (`arch/state-access`).
 type StateAccess = "owner_only" | "shared_read" | "shared_write"
 
-# Synchronization discipline protecting a `State`.
-type ConcurrencyModel = "immutable" | "single_owner" | "append_only" | "mutex" | "rwlock" | "atomic" | "mvcc"
+schema Component[_id: str](Entity):
+    """Bounded subsystem, crate, package, or service that this repository owns.
 
-schema Use[comp: ComponentRef]:
-    """Contextual `Component.uses` edge naming `purpose`, crossed `via` interfaces, or target-owned `parts`.
+    Bind repo files via `impl.Bind.code` globs. Declare a dependency outside this repository with `Extern`.
 
-    Examples
-    --------
-    ```kcl
-    ael.Use(ref.component("rdb")) {
-        purpose = "Streams full RDB snapshots on PSYNC2 fallback."
-        via = [ref.interface("rdb_format")]
-        parts = [ref.component("rdb").operation("bgsave_cmd")]
-    }
-    ```
-    """
-    target: ComponentRef = comp
-    purpose?: str # Concise present-tense explanation of why the caller depends on `target`.
-    via?: [InterfaceRef] # Interfaces implemented by `target` (or its subtree) crossed by this dependency.
-    parts?: [OperationRef | StateRef | ConfigRef] # Target-owned `Operation`, `State`, or `Config` parts relied on.
+    `forbids` covers dependencies that exist when the program runs, for files in this repo and for external
+    packages. An import that is certain to be erased never counts: TypeScript `import type` and `export type`
+    declarations, TypeScript `import("x").T` types, and Python imports under `if TYPE_CHECKING:`. An inline
+    `import { type T }` counts, because the module can still be loaded. When a type-only dependency across a
+    boundary matters, give the shared types a component of their own that both sides use.
 
-    check:
-        len(purpose.strip()) > 0 if purpose is not Undefined and purpose is not None, "Use purpose must be non-empty when set"
-        (purpose and len(purpose.strip()) > 0) or (via and len(via) > 0) or (parts and len(parts) > 0), "Use must declare at least one of purpose, via, or parts"
+    A component may use any other that neither it nor an ancestor `forbids`. To reserve a component for some
+    callers, add a `forbids` entry to the others or to a parent they share, and to each caller added later.
 
-schema Forbid[comp: ComponentRef]:
-    """Contextual `Component.forbids` edge linking a forbidden dependency to governing `per` rules or a `reason`.
-
-    `allow_explicit_type_only_imports` applies only to whole TypeScript workspace
-    `import type` / `export type` declarations, including `export type *` and
-    `export type * as X`. Inline `{ type T }` specifiers and dynamic `import()`
-    remain strict. Nearest declarations override inherited boundary options.
-    External TypeScript package resolution already excludes type-only references,
-    including inline type specifiers, independently of this workspace-boundary flag.
+    `uses` takes components and interfaces. An `Interface` in `uses` records which contract this component
+    depends on. It does not permit a call or an import into the component that implements the interface: that
+    still needs the component itself in `uses`.
 
     Examples
     --------
     ```kcl
-    ael.Forbid(ref.component("kcl_runtime")) {
-        per = [ref.invariant("model_zero_kcl_deps")]
-        reason = "Model crate must remain KCL-agnostic."
+    ael.Component("storage") {
+        title = "Storage"
+        statement = "Persists entries in an append-only log."
+        uses = [
+            ref.Component("clock")
+            ref.Interface("block_device", purpose = "Reads and writes log segments.")
+        ]
+        forbids = [
+            ref.Extern("hyper")
+            ref.Component("api", per = ref.Decision("log_first"))
+            ref.Component("ui", reason = "The store must work without the HTTP layer.")
+        ]
     }
     ```
     """
-    target: ComponentRef = comp
-    per?: [ConstraintRef | InvariantRef | DecisionRef] # Governing `Constraint`, `Invariant`, or `Decision` establishing this boundary.
-    reason?: str # Concise explanation surfaced in `arch/forbidden-dep` diagnostics.
-    allow_explicit_type_only_imports: bool = False # Ignore explicit TypeScript `import type` / `export type` declarations at this boundary only.
-
-    check:
-        len(reason.strip()) > 0 if reason is not Undefined and reason is not None, "Forbid reason must be non-empty when set"
-        (reason and len(reason.strip()) > 0) or (per and len(per) > 0), "Forbid must declare at least one of per or reason"
-
-schema Component[slug: str](Entity):
-    """Bounded subsystem, crate, package, service, or external dependency.
-
-    Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
-    """
-    id = slug
+    id = _id
     kind = "component"
-    parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`.
-    external: bool = False # True for third-party deps/services outside this repo (external components accept `impl.package` entries in `impl.Bind.code`, not repo globs).
-    visibility: Visibility = "public" # `"public"` or `"internal"` (private to `parent`'s subtree, enforced by `arch/visibility`).
-    runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
-    uses?: [ComponentRef | Use] # Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).
-    forbids?: [ComponentRef | Forbid] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`).
+    parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
+    uses?: [ComponentRef | ExternRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.Component("x", purpose = "...")` or `ref.Interface("x", purpose = "...")`.
+    forbids?: [ComponentRef | ExternRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.Component("x", per = ref.Decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
     implements?: [InterfaceRef] # `Interface`s provided or served by this component.
-    consumes?: [InterfaceRef] # `Interface`s called or consumed by this component.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
 
-schema Interface[slug: str](Entity):
+schema Extern[_id: str](Entity):
+    """Dependency outside this repository that the spec needs to name, not every third-party package.
+
+    Declare one when another entity refers to it, for example in `uses`, `forbids`, or `scope`: a database, an OS kernel, or a library behind a boundary.
+    An `Extern` is an entity of kind `component`: refer to it with `ref.Extern("<id>")`, and do not reuse the ID of a `Component`.
+    Bind its packages via `impl.Package` entries in `impl.Bind.code`; it cannot claim repo files.
+
+    Examples
+    --------
+    ```kcl
+    ael.Extern("etcd") {
+        title = "etcd"
+        statement = "Stores every cluster object in a Raft-replicated key-value store."
+    }
+    ```
+    """
+    id = _id
+    kind = "component"
+    implements?: [InterfaceRef] # `Interface`s this dependency provides or serves.
+
+schema Interface[_id: str](Entity):
     """Named boundary contract: API surface, wire protocol, durable format, plugin ABI, or stream."""
-    id = slug
+    id = _id
     kind = "interface"
     mechanism: Mechanism # Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`.
     compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
-    delivery?: str # Transport or messaging guarantee (e.g. `"at-least-once"`, `"ordered per partition"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
+
+schema Phase[_name: str]:
+    """Named phase of the state machine that a `State` goes through.
+
+    A phase belongs to its `State` and is not an entity: it has no ID of its own. Transitions of the same
+    `State` name it with `ref.Phase("<name>")`.
+
+    Examples
+    --------
+    ```kcl
+    ael.Phase("open")
+    ael.Phase("sealed") {statement = "Accepts no more entries."}
+    ```
+    """
+    name: str = _name # Name unique within the `State`.
+    statement?: str # What is allowed or guaranteed while the state is in this phase. Set it when the name does not say so. Must be non-empty when set.
+
+    check:
+        len(statement.strip()) > 0 if not isnullish(statement), "Phase `${name}` has an empty statement: say what being in the phase means, or remove `statement`"
+
+schema PhaseRef:
+    """Ref to a `Phase` of the enclosing `State` (`ref.Phase`). It never names an entity, so it is not a `Ref`."""
+    name: str # Name of the `Phase`.
 
 schema Transition:
     """Typed state-machine edge between two declared `State.phases`, triggered by authorized `Operation`s."""
-    from: str # Origin phase name (must appear in `State.phases`).
-    to: str # Destination phase name (must appear in `State.phases`).
-    via: [OperationRef] # Non-empty list of `Operation`s authorized to perform this transition.
+    from: PhaseRef # Origin phase (must be declared in `State.phases`).
+    to: PhaseRef # Destination phase (must be declared in `State.phases`).
+    via: [OperationRef] # Non-empty list of `Operation`s that make this transition. Each lists the state in its `writes` (`arch/undeclared-write`).
     condition?: str # Guard predicate or precondition required for the transition.
 
     check:
         len(via) > 0, "Every transition must reference at least one triggering Operation"
 
-schema State[comp: ComponentRef, slug: str](Entity):
-    """Component-owned durable store, WAL, cache, stream, in-memory model, IR, pool, or state machine."""
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+schema _StateGuarantees:
+    """Block type of `State.guarantees`. Authors write a plain block and never name this schema.
+
+    Every field is optional here because KCL reports a missing required field at this schema, not at the
+    author's block. The checks on `State` require the fields and report the author's entity instead.
+    """
+    durability?: str # What survives when something fails? Name the failures that differ, such as a process crash and power loss. "None. Lost when the process exits." is a valid answer.
+    isolation?: str # What can a reader see while someone else accesses the data? Describe what is visible, not the lock or thread that causes it.
+    freshness?: str # How far behind its source can this copy be? Required with `derived_from`, and an error without it.
+
+schema State[_id: str](Entity):
+    """Data a component owns, such as a store, log, cache, stream, in-memory model or state machine, described by what a reader can count on.
+
+    `guarantees` describes neither the shape of the data nor how it is built. Each field answers what a
+    reader can count on after one kind of event: something fails (`durability`), someone else accesses the
+    data at the same time (`isolation`), or the source of a copy changes (`freshness`). A new field needs a
+    new kind of event.
+
+    Durability and isolation are the D and I of ACID. Atomicity is a promise of an `Operation`, and
+    consistency in the ACID sense is an `Invariant`. Ordering and retention are also an `Invariant`: list it
+    in `preserves`. A mechanism worth recording goes in `description`.
+
+    Examples
+    --------
+    ```kcl
+    ael.State("balances") {
+        owner = ref.Component("store")
+        title = "Balances"
+        statement = "Current balance per account."
+        derived_from = ref.State("log")
+        guarantees = {
+            durability = "Lost on a crash and rebuilt from the log."
+            isolation = "Readers see only complete updates."
+            freshness = "Includes every acknowledged entry."
+        }
+    }
+    ```
+    """
+    id = _id
     kind = "state"
-    component: ComponentRef = comp
-    form: StateForm # Archetype (`store`, `log`, `stream`, `cache`, `model`, `ir`, `pool`); `"cache"` requires `invalidation`.
-    persistence: Persistence = "memory" # Durability tier (`memory`, `disk`, `replicated`, or `kernel`).
+    owner: ComponentRef # `Component` that holds the data. `access` does not restrict its own operations.
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
-    concurrency?: ConcurrencyModel # Synchronization discipline protecting concurrent access.
-    derived_from?: StateRef # Authoritative upstream `State` this cache, index, or projection derives from.
-    invalidation?: str # Stale-entry invalidation/eviction policy (required when `form == "cache"`).
-    consistency?: str # Consistency model exposed to readers (e.g. `"linearizable"`, `"snapshot"`).
-    phases?: [str] # Ordered state-machine phase names (required when `transitions` is declared).
-    transitions?: [Transition] # Legal phase transitions whose endpoints belong to `phases`.
-    preserves?: [InvariantRef] # `Invariant`s upheld by this state's durability or transition rules.
+    derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.
+    guarantees: _StateGuarantees # What a reader can count on, one sentence or two per field.
+    phases?: [Phase] # Ordered state-machine phases with unique names (required when `transitions` is declared).
+    transitions?: [Transition] # Legal transitions. Their `from` and `to` name an entry of `phases` with `ref.Phase`.
+    preserves?: [InvariantRef] # `Invariant`s this state upholds, such as its ordering, its retention, or a guarantee that has its own test.
 
     check:
-        (invalidation and len(invalidation) > 0) if form == "cache", "Cache state must declare an invalidation policy"
+        len((guarantees?.durability or "").strip()) > 0, "State must answer `guarantees.durability`: what survives when something fails?"
+        len((guarantees?.isolation or "").strip()) > 0, "State must answer `guarantees.isolation`: what can a reader see while someone else accesses the data?"
+        len((guarantees?.freshness or "").strip()) > 0 if derived_from, "State with `derived_from` must answer `guarantees.freshness`: how far behind its source can it be?"
+        isnullish(guarantees?.freshness) if not derived_from, "`guarantees.freshness` is only for a copy: set `derived_from` to the source `State`, or remove `freshness`"
         (phases and len(phases) > 0) if transitions, "States declaring transitions must declare phases"
-        all t in transitions {
-            t.from in phases and t.to in phases
-        } if transitions and phases, "All transition endpoints must belong to declared phases"

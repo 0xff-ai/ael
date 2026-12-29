@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
@@ -19,7 +20,7 @@ const detail: ShowEntityDetail = {
     },
   },
   impl_binding: {
-    verifiers: [{ kind: 'symbol', name: 'spec_changes_need_acceptance', file: 'tests/sec.rs' }],
+    verifiers: [{ kind: 'symbol', name: 'spec_changes_need_acceptance' }],
     gaps: [{ reason: 'Branch move between protection and drift stages' }],
   },
 };
@@ -32,13 +33,17 @@ const graph = buildGraph({
 
 const renderCard = (d: ShowEntityDetail) =>
   renderToStaticMarkup(
-    createElement(WorkspaceScope, {
-      ws: 'self',
-      graph,
-      links: 'inert',
-      // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
-      children: createElement(GroundingCard, { detail: d, pinned: false }),
-    }),
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(WorkspaceScope, {
+        ws: 'self',
+        graph,
+        links: 'inert',
+        // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
+        children: createElement(GroundingCard, { detail: d, pinned: false }),
+      }),
+    ),
   ).replaceAll(/<[^>]+>/g, ' ');
 
 it('renders declared unverified gaps alongside verifiers on entity grounding', () => {
@@ -62,7 +67,7 @@ it('applies forbid styling only to forbids edges and excludes forbids_per decisi
       key: { kind: 'component', id: 'vdbe' },
       title: 'VDBE',
       statement: 'Bytecode interpreter.',
-      body: { Component: { external: false, visibility: 'public' } },
+      body: { Component: { external: false } },
     },
     outgoing: [
       {
@@ -82,7 +87,7 @@ it('applies forbid styling only to forbids edges and excludes forbids_per decisi
       key: { kind: 'component', id: 'wal' },
       title: 'WAL',
       statement: 'Write-ahead log.',
-      body: { Component: { external: false, visibility: 'public' } },
+      body: { Component: { external: false } },
     },
     incoming: [
       {

@@ -1,9 +1,7 @@
 import {
-  BarricadeIcon,
   CubeIcon,
   DatabaseIcon,
   FlowArrowIcon,
-  GaugeIcon,
   type Icon,
   LightningIcon,
   PlugsConnectedIcon,
@@ -11,7 +9,6 @@ import {
   ScalesIcon,
   ShieldCheckIcon,
   SignpostIcon,
-  SlidersHorizontalIcon,
   TargetIcon,
 } from '@phosphor-icons/react';
 import type { EntityKind } from '../ael/keys';
@@ -19,15 +16,12 @@ import { layerText } from './layer';
 
 const ICONS: Record<EntityKind, Icon> = {
   requirement: TargetIcon,
-  constraint: BarricadeIcon,
   invariant: ShieldCheckIcon,
-  measure: GaugeIcon,
   component: CubeIcon,
   interface: PlugsConnectedIcon,
   state: DatabaseIcon,
   operation: LightningIcon,
   flow: FlowArrowIcon,
-  config: SlidersHorizontalIcon,
   decision: SignpostIcon,
   tradeoff: ScalesIcon,
   assumption: QuestionIcon,

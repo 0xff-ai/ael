@@ -23,7 +23,6 @@ impl ContextBuilder<'_> {
         let verif_idx = self.bound.index();
         let rb = self.bound.resolved_bindings();
         let mut matched_spans = Vec::new();
-        let mut matched_labels = Vec::new();
         let mut unresolved = BTreeSet::new();
 
         for entity in entities {
@@ -37,131 +36,78 @@ impl ContextBuilder<'_> {
 
             if entity.key.kind.is_anchorable() {
                 for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
-                    match (raw, item) {
-                        (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) => {
-                            match resolution {
-                                AnchorLoc::Unique(loc) => {
-                                    let span = self.bound.span_at(loc);
-                                    let pinned = pinned_entity
-                                        .is_some_and(|le| {
-                                            self.bound
-                                                .pinned_signature(&entity.key, &le.signatures, span)
-                                                .is_some()
-                                        })
-                                        .then_some(AnchorPinKind::Signature);
-                                    matched_spans.push((
-                                        &entity.key,
-                                        sym.to_string(),
-                                        span,
-                                        pinned,
-                                        sym.purpose.clone(),
-                                    ));
-                                }
-                                AnchorLoc::Missing | AnchorLoc::Ambiguous => {
-                                    unresolved.insert(UnresolvedAnchor {
-                                        entity: entity.key.clone(),
-                                        anchor: sym.to_string(),
-                                    });
-                                }
-                            }
-                        }
-                        (CodeRef::Label(label), ResolvedCodeAnchor::Label { matches }) => {
-                            if matches.is_empty() {
-                                if verif_idx.has_source() {
-                                    unresolved.insert(UnresolvedAnchor {
-                                        entity: entity.key.clone(),
-                                        anchor: format!("@ael-label {}", label.tag),
-                                    });
-                                }
-                            } else {
-                                let pinned = pinned_entity
-                                    .is_some_and(|le| le.labels.contains_key(&label.tag))
-                                    .then_some(AnchorPinKind::Label);
-                                for loc in matches {
-                                    matched_labels.push((
-                                        &entity.key,
-                                        self.bound.label_at(loc),
-                                        pinned,
-                                        label.purpose.clone(),
-                                    ));
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-
-            for (raw, verifier) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
-                match (raw, verifier) {
-                    (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. }) => {
+                    if let (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) =
+                        (raw, item)
+                    {
                         match resolution {
                             AnchorLoc::Unique(loc) => {
                                 let span = self.bound.span_at(loc);
                                 let pinned = pinned_entity
                                     .is_some_and(|le| {
                                         self.bound
-                                            .pinned_verifier(
-                                                &entity.key,
-                                                &le.verifier_symbols,
-                                                span,
-                                            )
+                                            .pinned_signature(&entity.key, &le.signatures, span)
                                             .is_some()
                                     })
-                                    .then_some(AnchorPinKind::Verifier);
+                                    .then_some(AnchorPinKind::Signature);
                                 matched_spans.push((
                                     &entity.key,
                                     sym.to_string(),
                                     span,
                                     pinned,
                                     sym.purpose.clone(),
+                                    self.bound.foreign_owners(&entity.key, span),
                                 ));
                             }
                             AnchorLoc::Missing | AnchorLoc::Ambiguous => {
-                                if verif_idx.has_source() {
-                                    unresolved.insert(UnresolvedAnchor {
-                                        entity: entity.key.clone(),
-                                        anchor: sym.to_string(),
-                                    });
-                                }
+                                unresolved.insert(UnresolvedAnchor {
+                                    entity: entity.key.clone(),
+                                    anchor: sym.to_string(),
+                                });
                             }
                         }
                     }
-                    (VerifierRef::Label(label), ResolvedVerifier::Label { matches }) => {
-                        if matches.is_empty() {
+                }
+            }
+
+            for (raw, verifier) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
+                if let (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. }) =
+                    (raw, verifier)
+                {
+                    match resolution {
+                        AnchorLoc::Unique(loc) => {
+                            let span = self.bound.span_at(loc);
+                            let pinned = pinned_entity
+                                .is_some_and(|le| {
+                                    self.bound
+                                        .pinned_verifier(&entity.key, &le.verifier_symbols, span)
+                                        .is_some()
+                                })
+                                .then_some(AnchorPinKind::Verifier);
+                            matched_spans.push((
+                                &entity.key,
+                                sym.to_string(),
+                                span,
+                                pinned,
+                                sym.purpose.clone(),
+                                Vec::new(),
+                            ));
+                        }
+                        AnchorLoc::Missing | AnchorLoc::Ambiguous => {
                             if verif_idx.has_source() {
                                 unresolved.insert(UnresolvedAnchor {
                                     entity: entity.key.clone(),
-                                    anchor: format!("@ael-label {}", label.tag),
+                                    anchor: sym.to_string(),
                                 });
-                            }
-                        } else {
-                            let pinned = pinned_entity
-                                .is_some_and(|le| le.labels.contains_key(&label.tag))
-                                .then_some(AnchorPinKind::Label);
-                            for loc in matches {
-                                matched_labels.push((
-                                    &entity.key,
-                                    self.bound.label_at(loc),
-                                    pinned,
-                                    label.purpose.clone(),
-                                ));
                             }
                         }
                     }
-                    _ => {}
                 }
             }
         }
 
         let unique_files: BTreeSet<&str> = matched_spans
             .iter()
-            .map(|(_, _, span, _, _)| span.file.as_str())
-            .chain(
-                matched_labels
-                    .iter()
-                    .map(|(_, label_span, _, _)| label_span.file.as_str()),
-            )
+            .map(|(_, _, span, ..)| span.file.as_str())
             .collect();
         let file_vec: Vec<&str> = unique_files.into_iter().collect();
         let dirty_by_file = self
@@ -171,7 +117,7 @@ impl ContextBuilder<'_> {
             .unwrap_or_default();
 
         let mut resolved = BTreeSet::new();
-        for (entity_key, anchor, span, pinned, purpose) in matched_spans {
+        for (entity_key, anchor, span, pinned, purpose, foreign_owners) in matched_spans {
             let dirty = dirty_by_file
                 .get(span.file.as_str())
                 .is_some_and(|lines| span.intersects_lines(lines));
@@ -185,26 +131,9 @@ impl ContextBuilder<'_> {
                 dirty,
                 pinned,
                 purpose,
+                foreign_owners,
             });
         }
-        for (entity_key, label_span, pinned, purpose) in matched_labels {
-            let dirty = dirty_by_file
-                .get(label_span.file.as_str())
-                .is_some_and(|lines| lines.contains(&label_span.line));
-            let display = format!("@ael-label {}", label_span.tag);
-            resolved.insert(ResolvedAnchor {
-                entity: entity_key.clone(),
-                anchor: display.clone(),
-                file: label_span.file.as_str().to_string(),
-                start_line: label_span.line,
-                end_line: label_span.line,
-                qualified: display,
-                dirty,
-                pinned,
-                purpose,
-            });
-        }
-
         (
             resolved.into_iter().collect(),
             unresolved.into_iter().collect(),
@@ -226,12 +155,11 @@ impl ContextBuilder<'_> {
             .iter()
             .filter(|a| root_keys.contains(&a.entity))
             .collect();
-        // Prioritize code/label anchors ahead of verifier anchors for deterministic, high-signal snippets.
+        // Prioritize code anchors ahead of verifier anchors for deterministic, high-signal snippets.
         eligible.sort_by_key(|a| {
             let pin_rank = match a.pinned {
                 Some(AnchorPinKind::Signature) | None => 0u8,
-                Some(AnchorPinKind::Label) => 1,
-                Some(AnchorPinKind::Verifier) => 2,
+                Some(AnchorPinKind::Verifier) => 1,
             };
             (pin_rank, &a.file, a.start_line, &a.anchor)
         });

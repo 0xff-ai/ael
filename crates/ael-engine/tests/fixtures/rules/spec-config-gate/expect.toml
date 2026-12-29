@@ -1,2 +1,0 @@
-rule = "spec/config-gate"
-entity = "constraint.c"

@@ -1,4 +1,4 @@
-//! Repository-wide symbol, label, import, and decoupled verification indices.
+//! Repository-wide symbol, import, and decoupled verification indices.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,8 +12,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::model::{
-    AnchorTarget, ExternalImport, ImportResolution, LabelSpan, LanguageId, NamedImport,
-    SourceRootHint, SymbolSpan, TypeOnlyOrigin,
+    AnchorTarget, ExternalImport, ImportResolution, LanguageId, NamedImport, SourceRootHint,
+    SymbolSpan, TypeOnlyOrigin,
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
 use crate::signature_compat::SignatureCompat;
@@ -70,12 +70,6 @@ impl IndexedItem for SymbolSpan {
         names
             .into_iter()
             .map(|name| canonicalize_dot_lookup_key(Cow::Owned(name)).into_owned())
-    }
-}
-
-impl IndexedItem for LabelSpan {
-    fn keys(&self) -> impl Iterator<Item = String> {
-        std::iter::once(self.tag.clone())
     }
 }
 
@@ -166,17 +160,22 @@ impl<T: IndexedItem> FileItems<T> {
 }
 
 impl FileItems<SymbolSpan> {
-    fn resolve(
+    fn resolve(&self, name: &str) -> Vec<&SymbolSpan> {
+        self.resolve_where(name, |_| true)
+    }
+
+    /// [`Self::resolve`] over the spans `eligible` accepts. The filter applies before
+    /// [`matching_anchor`], so an ineligible direct match does not hide a package alias.
+    fn resolve_where(
         &self,
-        file: Option<&str>,
         name: &str,
         eligible: impl Fn(&SymbolSpan) -> bool,
     ) -> Vec<&SymbolSpan> {
-        if let Some(path) = file {
-            return matching_anchor(self.file(path).iter().filter(|s| eligible(s)), name);
-        }
-        let key = canonicalize_dot_lookup_key(Cow::Borrowed(name));
-        matching_anchor(self.named(&key).filter(|s| eligible(s)), name)
+        matching_anchor(
+            self.named(&canonicalize_dot_lookup_key(Cow::Borrowed(name)))
+                .filter(|span| eligible(span)),
+            name,
+        )
     }
 }
 
@@ -201,7 +200,7 @@ impl Clone for PendingProbes {
     }
 }
 
-/// Production symbols and labels plus test/verifier symbols across both roles.
+/// Production symbols plus test/verifier symbols across both roles.
 #[derive(Clone)]
 pub struct SymbolIndex {
     enabled_languages: EnabledLanguages,
@@ -224,7 +223,6 @@ pub struct SymbolIndex {
     input_digests: BTreeMap<String, blake3::Hash>,
     verification: FileItems<SymbolSpan>,
     by_basename: OnceLock<std::collections::HashMap<String, Vec<String>>>,
-    labels: FileItems<LabelSpan>,
 }
 
 impl std::fmt::Debug for SymbolIndex {
@@ -287,7 +285,6 @@ impl SymbolIndex {
             spans: Default::default(),
             verification: Default::default(),
             by_basename: Default::default(),
-            labels: Default::default(),
         }
     }
 
@@ -843,7 +840,6 @@ impl SymbolIndex {
                 && self.exclude == before.exclude
                 && self.input_digests == before.input_digests
                 && self.same_model_state(before)
-                && self.labels.by_file == before.labels.by_file
                 && self.sources.iter().all(|(path, item)| {
                     before.sources.get(path).is_some_and(|other| {
                         item.base_role == other.base_role
@@ -1118,7 +1114,6 @@ impl SymbolIndex {
         if self.spans.remove(file).is_some() {
             self.production_files_changed();
         }
-        self.labels.remove(file);
         if self.verification.remove(file).is_some() {
             self.by_basename.take();
         }
@@ -1287,23 +1282,6 @@ impl SymbolIndex {
         self.by_basename.take();
         if role != Role::Test {
             self.spans.insert(&file, spans.clone());
-            let test_ranges: Vec<_> = spans
-                .iter()
-                .filter(|span| span.role() == Role::Test)
-                .map(|span| span.bytes)
-                .collect();
-            let labels = if test_ranges.is_empty() {
-                lowered.labels.clone()
-            } else {
-                lowered
-                    .labels
-                    .iter()
-                    .filter(|label| !test_ranges.iter().any(|range| range.contains(label.scope)))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .into()
-            };
-            self.labels.insert(&file, labels);
             self.production_files_changed();
         }
         self.sources.insert(file, source);
@@ -1470,27 +1448,6 @@ impl SymbolIndex {
             .collect()
     }
 
-    pub fn labels(&self) -> &[LabelSpan] {
-        self.labels.all()
-    }
-
-    pub fn file_labels(&self, path: &str) -> &[LabelSpan] {
-        self.labels.file(path)
-    }
-
-    /// Resolve an `impl.label("<tag>")` target literally (never splitting on `#`), scoped to
-    /// `scoped_files` when non-empty, else repo-wide.
-    pub fn resolve_label(&self, scoped_files: &BTreeSet<String>, tag: &str) -> Vec<&LabelSpan> {
-        if scoped_files.is_empty() {
-            return self.labels.named(tag).collect();
-        }
-        scoped_files
-            .iter()
-            .flat_map(|file| self.file_labels(file))
-            .filter(|label| label.tag == tag)
-            .collect()
-    }
-
     /// Candidates for exact discovery, including method leaves that do not
     /// bind on their own. Callers must check spelling and deduplicate spans
     /// present in both the production and verification indexes.
@@ -1503,7 +1460,7 @@ impl SymbolIndex {
     }
 
     pub fn resolve<'a>(&'a self, anchor: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
-        self.spans.resolve(None, anchor, |_| true).into_iter()
+        self.spans.resolve(anchor).into_iter()
     }
 
     pub fn resolve_verification_target_in(
@@ -1511,32 +1468,42 @@ impl SymbolIndex {
         file: Option<&str>,
         name: &str,
     ) -> Vec<&SymbolSpan> {
-        self.verification
-            .resolve(file, name, |span| span.kind().is_callable())
-    }
-
-    pub fn resolve_scoped(&self, owned_files: &BTreeSet<String>, anchor: &str) -> Vec<&SymbolSpan> {
-        match AnchorTarget::parse(anchor) {
-            AnchorTarget::FileScoped { file, name } => {
-                self.resolve_scoped_in(owned_files, Some(file), name)
-            }
-            AnchorTarget::Unscoped(sym) => self.resolve_scoped_in(owned_files, None, sym),
+        let callable = |span: &SymbolSpan| span.kind().is_callable();
+        match file {
+            Some(path) => matching_anchor(
+                self.verification.file(path).iter().filter(|s| callable(s)),
+                name,
+            ),
+            None => self.verification.resolve_where(name, callable),
         }
     }
 
-    /// An explicit file takes precedence over ownership scope.
-    pub fn resolve_scoped_in(
-        &self,
-        owned_files: &BTreeSet<String>,
-        file: Option<&str>,
-        sym: &str,
-    ) -> Vec<&SymbolSpan> {
-        self.spans.resolve(file, sym, |span| {
-            (!span.uses_canonical_names() || span.is_production())
-                && (file.is_some()
-                    || owned_files.is_empty()
-                    || owned_files.contains(span.file.as_str()))
-        })
+    /// Resolve a `file#name` target in that file only, or a bare name with
+    /// [`Self::resolve_scoped_in`].
+    pub fn resolve_scoped(&self, owned_files: &BTreeSet<String>, anchor: &str) -> Vec<&SymbolSpan> {
+        match AnchorTarget::parse(anchor) {
+            AnchorTarget::FileScoped { file, name } => matching_anchor(self.file(file), name),
+            AnchorTarget::Unscoped(name) => self.resolve_scoped_in(owned_files, name),
+        }
+    }
+
+    /// Resolve `sym` in `owned_files`, falling back to every production declaration.
+    ///
+    /// An empty `owned_files` scopes nothing: every indexed declaration is searched at once.
+    /// Several results from one tier are an ambiguity for the caller to report. The fallback
+    /// is never consulted to break it.
+    pub fn resolve_scoped_in(&self, owned_files: &BTreeSet<String>, sym: &str) -> Vec<&SymbolSpan> {
+        let code = |s: &SymbolSpan| !s.uses_canonical_names() || s.is_production();
+        if owned_files.is_empty() {
+            return self.spans.resolve_where(sym, code);
+        }
+        let owned = self.spans.resolve_where(sym, |span| {
+            code(span) && owned_files.contains(span.file.as_str())
+        });
+        if !owned.is_empty() {
+            return owned;
+        }
+        self.spans.resolve_where(sym, SymbolSpan::is_production)
     }
 
     pub fn import_type_only_origin(&self, span: &SymbolSpan) -> TypeOnlyOrigin {
@@ -1742,7 +1709,7 @@ impl<'a> FilesView<'a> {
 }
 
 /// Resolve an anchor among eligible spans. Package aliases only participate if no module name matches.
-pub fn matching_anchor<'a>(
+fn matching_anchor<'a>(
     spans: impl IntoIterator<Item = &'a SymbolSpan>,
     anchor: &str,
 ) -> Vec<&'a SymbolSpan> {

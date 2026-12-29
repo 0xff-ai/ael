@@ -3,23 +3,23 @@ import { useQuery } from '@tanstack/react-query';
 import { Fragment, type ReactNode } from 'react';
 import { z } from 'zod';
 import { historyQuery } from '../ael/api';
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import { type EntityKey, keyOf } from '../ael/keys';
 import {
-  Bound,
   bodyOf,
   ComponentForbid,
   ComponentUse,
-  ConfigGate,
-  EffectSpec,
   forbidTarget,
+  guaranteeAnswers,
+  isExplained,
+  Regime,
   type ShowEntityDetail,
+  StateGuarantees,
   useTarget,
 } from '../ael/schema';
 import {
   Anchor,
-  BoundExpr,
   ForbidIcon,
-  Gate,
+  HoldsIn,
   isForbidRel,
   Mono,
   Note,
@@ -30,9 +30,9 @@ import {
 import { BlastRadius, FlowLine, StateRail, TradeoffBeam } from '../diagrams';
 import { FieldValue, RefValue, Scalar } from '../document/FieldValue';
 import { classifyFields, fieldLabel } from '../document/fields';
-import { EffectStamps } from '../document/layout';
 import { useCodeAnchors } from '../document/Margin';
 import { refText } from '../document/references';
+import { PhaseStatements } from '../document/SectionViews';
 import { ProvenanceLedger } from '../review/ProvenanceLedger';
 import { bodyLabel, type FieldId, fieldOfGroup } from './passage';
 import { activeVerb, relationGroups } from './relations';
@@ -43,7 +43,7 @@ const Named = z.record(z.string(), z.string());
 
 /** Fields that are one short value: they read as facts, several to a line. */
 export function isFact(d: ShowEntityDetail, field: FieldId): boolean {
-  if (!field.startsWith('body.') || field === 'body.when' || field === 'body.bounds') return false;
+  if (!field.startsWith('body.') || field === 'body.holds_in') return false;
   const value = bodyValue(d, field.slice(5));
   if (!Scalar.safeParse(value).success) return false;
   return !classifyFields(d.entity).prose.some((p) => p.field === field.slice(5));
@@ -94,17 +94,15 @@ function Labelled({
 }
 
 function RefsField({
-  d,
   name,
   keys,
   tone,
 }: {
-  d: ShowEntityDetail;
   name: string;
   keys: readonly EntityKey[];
   tone?: 'forbid';
 }) {
-  const verb = cap(activeLabel(name, d.entity.key.kind));
+  const verb = cap(activeLabel(name));
   return (
     <p className="t-body">
       {tone === 'forbid' && (
@@ -145,8 +143,8 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   if (name === 'uses') {
     const uses = z.array(ComponentUse).safeParse(value);
     if (uses.success) {
-      if (uses.data.every((u) => !('target' in u))) {
-        return <RefsField d={d} name={name} keys={uses.data.map(useTarget)} />;
+      if (uses.data.every((u) => u.purpose === undefined)) {
+        return <RefsField name={name} keys={uses.data.map(useTarget)} />;
       }
       return (
         <Labelled label={label} inline={false}>
@@ -158,9 +156,9 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   if (name === 'forbids') {
     const forbids = z.array(ComponentForbid).safeParse(value);
     if (forbids.success) {
-      if (forbids.data.every((f) => !('target' in f))) {
+      if (!forbids.data.some(isExplained)) {
         const keys = forbids.data.map(forbidTarget);
-        return <RefsField d={d} name={name} keys={keys} tone="forbid" />;
+        return <RefsField name={name} keys={keys} tone="forbid" />;
       }
       return (
         <Labelled label={label} inline={false}>
@@ -169,26 +167,27 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
       );
     }
   }
+  if (name === 'guarantees') {
+    const guarantees = StateGuarantees.safeParse(value);
+    if (guarantees.success) {
+      return guaranteeAnswers(guarantees.data).map(([field, answer]) => (
+        <Labelled key={field} label={field}>
+          <Prose text={answer} />
+        </Labelled>
+      ));
+    }
+  }
   const refs = Refs.safeParse(value);
   const one = RefValue.safeParse(value);
   if (refs.success || one.success) {
     const keys = refs.success ? refs.data : one.success ? [one.data] : [];
-    return <RefsField d={d} name={name} keys={keys} />;
+    return <RefsField name={name} keys={keys} />;
   }
   const strings = Strings.safeParse(value);
   if (strings.success) {
-    const mono = name === 'values' || name === 'phases';
     return (
       <Labelled label={label} inline={false}>
-        {mono ? (
-          <span className="flex flex-wrap gap-x-3">
-            {strings.data.map((s) => (
-              <Mono key={s}>{s}</Mono>
-            ))}
-          </span>
-        ) : (
-          <Bullets items={strings.data.map((s) => <Prose key={s} text={s} />)} />
-        )}
+        <Bullets items={strings.data.map((s) => <Prose key={s} text={s} />)} />
       </Labelled>
     );
   }
@@ -211,41 +210,9 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
       </Labelled>
     );
   }
-  if (name === 'effects') {
-    const effects = EffectSpec.safeParse(value);
-    if (effects.success) {
-      return (
-        <Labelled label="effects">
-          <span className="inline-flex translate-y-[-1px] align-middle">
-            <EffectStamps effects={effects.data} />
-          </span>
-        </Labelled>
-      );
-    }
-  }
-  if (name === 'when') {
-    const gates = z.array(ConfigGate).safeParse(value);
-    if (gates.success) {
-      return (
-        <div className="flex flex-col gap-0.5">
-          {gates.data.map((g) => (
-            <Gate key={g.config.id} gate={g} />
-          ))}
-        </div>
-      );
-    }
-  }
-  if (name === 'bounds') {
-    const bounds = z.array(Bound).safeParse(value);
-    if (bounds.success) {
-      return (
-        <div className="flex flex-col gap-0.5">
-          {bounds.data.map((b) => (
-            <BoundExpr key={`${b.measure.id}${b.op}${b.limit}`} bound={b} />
-          ))}
-        </div>
-      );
-    }
+  if (name === 'holds_in') {
+    const regimes = z.array(Regime).safeParse(value);
+    if (regimes.success) return <HoldsIn regimes={regimes.data} />;
   }
   return (
     <Labelled label={label} inline={false}>
@@ -257,9 +224,8 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
 /** Fields that read differently from the relation of the same name. */
 const FIELD_VERB: Readonly<Record<string, string>> = { scope: 'scoped to' };
 
-/** "reads", "runs in": the verb a reference field reads with. */
-const activeLabel = (name: string, kind: EntityKind): string =>
-  FIELD_VERB[name] ?? activeVerb(name, kind);
+/** "reads", "owned by": the verb a reference field reads with. */
+const activeLabel = (name: string): string => FIELD_VERB[name] ?? activeVerb(name);
 
 /** Facts: several one-value fields on one line, label then value. */
 export function Facts({ d, fields }: { d: ShowEntityDetail; fields: readonly FieldId[] }) {
@@ -278,7 +244,12 @@ export function Facts({ d, fields }: { d: ShowEntityDetail; fields: readonly Fie
 function Diagram({ d }: { d: ShowEntityDetail }) {
   switch (d.entity.key.kind) {
     case 'state':
-      return <StateRail state={d} header={false} />;
+      return (
+        <>
+          <StateRail state={d} header={false} />
+          <PhaseStatements detail={d} />
+        </>
+      );
     case 'flow':
       return <FlowLine flow={d} header={false} />;
     case 'operation':

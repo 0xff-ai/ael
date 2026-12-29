@@ -1,15 +1,13 @@
 //! Static model, architecture, and lint rules evaluated over a compiled semantic graph.
 
 mod call;
-mod config_gate;
-mod effect;
 mod forbidden;
 mod invariant;
 mod lint;
 mod model;
 mod state_access;
 pub(crate) mod taint;
-mod visibility;
+mod transition;
 
 use std::collections::BTreeSet;
 
@@ -20,16 +18,15 @@ use crate::rule::Rule;
 
 /// Depth-first expansion of flow steps and their recovery handlers.
 #[derive(Debug, Default)]
-pub struct FlowTraversal {
+struct FlowTraversal {
     /// Each referenced flow is visited once, including the root and unresolved flows.
-    pub visited_flows: BTreeSet<EntityKey>,
+    visited_flows: BTreeSet<EntityKey>,
     /// Operation and component references in declaration order, including repeats and unresolved targets.
-    pub targets: Vec<EntityKey>,
+    targets: Vec<EntityKey>,
 }
 
 impl FlowTraversal {
-    #[must_use]
-    pub fn from_flow(graph: &Graph, root: &EntityKey) -> Self {
+    fn from_flow(graph: &Graph, root: &EntityKey) -> Self {
         let mut traversal = Self::default();
         traversal.visit(graph, root);
         traversal
@@ -44,7 +41,7 @@ impl FlowTraversal {
         };
         for step in &flow.steps {
             for target in [
-                step.target.entity_key(),
+                step.run.as_ref().map(super::entity::StepTarget::key),
                 step.on_error
                     .as_ref()
                     .map(super::entity::OnErrorTarget::entity_key),
@@ -78,15 +75,13 @@ impl<'a> RuleRunner<'a> {
     /// Run all static model, architecture, and lint rules against the compiled graph.
     pub(crate) fn run_all(&mut self) {
         self.check_component_dependencies();
-        self.check_config_gates();
-        self.check_visibility();
         self.check_forbidden_deps();
         self.check_undeclared_calls();
         self.check_state_access();
+        self.check_undeclared_writes();
         if self.graph.enabled_packs.contains(&PackId::Security) {
             self.check_taint();
         }
-        self.check_forbidden_effects();
         self.check_invariant_coverage();
         self.check_lint();
     }
@@ -146,11 +141,11 @@ impl<'a> InvariantScope<'a> {
     /// In scope means any of:
     /// - `enforcer` is a scope target, or its owning component lies in a scoped component's
     ///   subtree;
-    /// - a component that implements a scoped interface, or whose subtree owns a scoped state,
-    ///   config or operation;
-    /// - an interface implemented by a component in a scoped subtree, or used by an operation
+    /// - a component that implements a scoped interface, or whose subtree owns a scoped state
+    ///   or operation;
+    /// - an interface implemented by a component in a scoped subtree, or exposing an operation
     ///   that is a scope target, belongs to a scoped subtree, or reads or writes a scoped state;
-    /// - an operation that reads or writes a scoped state, or whose interface is scoped;
+    /// - an operation that reads or writes a scoped state, or is exposed on a scoped interface;
     /// - a flow with an in-scope operation or component among its expanded steps.
     #[must_use]
     pub(crate) fn contains_enforcer(&self, graph: &Graph, enforcer: &EntityKey) -> bool {
@@ -178,23 +173,19 @@ impl<'a> InvariantScope<'a> {
                 {
                     return true;
                 }
-                let has_owned_scope_target = self.scope_targets.iter().any(|target| {
-                    matches!(
-                        target.kind,
-                        EntityKind::State | EntityKind::Config | EntityKind::Operation
-                    )
-                });
+                let has_owned_scope_target = self
+                    .scope_targets
+                    .iter()
+                    .any(|target| matches!(target.kind, EntityKind::State | EntityKind::Operation));
                 if !has_owned_scope_target {
                     return false;
                 }
                 let enforcer_subtree = graph.component_subtree(enforcer);
                 self.scope_targets.iter().any(|target| {
-                    matches!(
-                        target.kind,
-                        EntityKind::State | EntityKind::Config | EntityKind::Operation
-                    ) && graph
-                        .owning_component(target)
-                        .is_some_and(|owner| enforcer_subtree.contains(&owner))
+                    matches!(target.kind, EntityKind::State | EntityKind::Operation)
+                        && graph
+                            .owning_component(target)
+                            .is_some_and(|owner| enforcer_subtree.contains(&owner))
                 })
             }
             EntityBody::Interface(_) => {
@@ -206,7 +197,7 @@ impl<'a> InvariantScope<'a> {
                     return true;
                 }
                 graph.incoming(enforcer).iter().any(|e| {
-                    e.rel == EdgeRel::Interface
+                    e.rel == EdgeRel::ExposedOn
                         && e.src.kind == EntityKind::Operation
                         && (self.scope_targets.contains(&e.src)
                             || graph
@@ -230,7 +221,7 @@ impl<'a> InvariantScope<'a> {
                     .chain(op.writes.iter())
                     .any(|st| self.scope_targets.contains(&st.key()))
                     || op
-                        .interface
+                        .exposed_on
                         .as_ref()
                         .is_some_and(|iface| self.scope_targets.contains(&iface.key()))
             }

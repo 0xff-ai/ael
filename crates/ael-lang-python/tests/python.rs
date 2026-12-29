@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::signature_compat::CompatClass::{self, Breaking, Compatible, Review};
@@ -29,7 +28,7 @@ fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
 }
 
 #[test]
-fn python_declarations_labels_and_pyproject_roots() {
+fn python_declarations_and_pyproject_roots() {
     let fixture = fixture!("pyproject_billing");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
@@ -40,13 +39,6 @@ fn python_declarations_labels_and_pyproject_roots() {
     let post = index.resolve("Ledger.post").next().unwrap();
     assert_eq!(post.kind(), SymbolKind::Method);
     assert!(post.is_public());
-    let labels = REGISTRY.extract_labels(
-        Path::new("src/billing/ledger.py"),
-        "def post(x):\n    # @ael-label audit\n    return x\n",
-    );
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].tag, "audit");
-    assert!(labels[0].scope_hash.is_some());
 }
 
 mod suite {
@@ -533,19 +525,7 @@ mod suite {
     }
 
     #[test]
-    fn python_labels_and_body_hash_track_tokens() {
-        REGISTRY.assert_labels(
-            "app/auth.py",
-            "# @ael-label py.auth\ns = '# @ael-label fake'\n",
-            &[("py.auth", 1)],
-        );
-        REGISTRY.assert_label_hash_tracks_tokens(
-            "app/batch.py",
-            |body, n| format!("def commit(skip):\n    {body}\ndef other():\n    return {n}"),
-            "# @ael-label guard\n    write_wal()\n",
-            "# @ael-label guard\n    # harmless\n    write_wal()\n",
-            "if not skip:\n        # @ael-label guard\n        write_wal()\n",
-        );
+    fn python_body_hash_tracks_tokens() {
         REGISTRY.assert_body_hash_tracks_tokens(
             "app/lib.py",
             "def compute(x):\n    y = x + 1\n    return y * 2\n",

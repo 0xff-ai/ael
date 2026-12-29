@@ -1,6 +1,6 @@
 // The Explorer's rows: an order's sections as a tree whose nodes are groups (a facet, a kind, a
 // file) or entities. In component order a component *is* its node: what it hosts (interfaces,
-// states, operations, configs) and its child components hang under it, and it never repeats as
+// states, operations) and its child components hang under it, and it never repeats as
 // a row of its own. Pure, so every order on every workspace can be checked to place each entity
 // exactly once, in the document's own sequence.
 import { type EntityKind, keyOf, type Layer } from '../ael/keys';

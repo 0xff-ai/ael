@@ -60,7 +60,7 @@
 
 ---
 
-AEL is versioned alongside the code itself, living under `.ael/`. You can think of it as a typed [KCL](https://kcl-lang.io) overlay where components, boundaries, invariants, and design decisions bind directly to code via file globs, AST symbols, `@ael-label` sections, and test verifiers.
+AEL is versioned alongside the code itself, living under `.ael/`. You can think of it as a typed [KCL](https://kcl-lang.io) overlay where components, boundaries, invariants, and design decisions bind directly to code via file globs, AST symbols, and test verifiers.
 
 - **Explore the system.** Open the Workbench (`ael serve`) to see the system map, forbidden dependencies, health checks, and spec side by side. Read decision history with `ael history` and review contract changes with `ael diff`.
 - **Check for drift.** `ael check` compares the spec with syntax trees using zero LLM calls. It reports broken boundaries, changed signatures, missing anchors, and changes to bound tests.
@@ -147,14 +147,16 @@ ael.Component("event_loop") {
     title = "AE event loop"
     statement = "Portable epoll/kqueue/select reactor driving all file and timer events."
     forbids = [
-        ael.Forbid(ref.component("networking")) { per = [ref.decision("threaded_io_not_execution")] }
+        ref.Component("networking", per = ref.Decision("threaded_io_not_execution"))
     ]
+    binds = [impl.Bind {code = [impl.Glob("src/ae*")]}]
 }
 
 ael.Component("networking") {
     title = "Networking & I/O threads"
     statement = "Owns client lifecycle, RESP parsing, reply buffering, and I/O-thread barriers."
-    uses = [ael.Use(ref.component("event_loop")) { purpose = "Registers read/write callbacks on the reactor." }]
+    uses = [ref.Component("event_loop", purpose = "Registers read/write callbacks on the reactor.")]
+    binds = [impl.Bind {code = [impl.Glob("src/networking.c"), impl.Glob("src/connection.*")]}]
 }
 
 ael.Decision("threaded_io_not_execution") {
@@ -164,11 +166,8 @@ ael.Decision("threaded_io_not_execution") {
     rejected_alternatives = {
         per_thread_event_loops = "Separate loops per thread would require cross-thread command handoff and locks on the client list."
     }
-    affects = [ref.component("event_loop"), ref.component("networking")]
+    affects = [ref.Component("event_loop"), ref.Component("networking")]
 }
-
-impl.Bind(ref.component("event_loop")) { code = [impl.glob("src/ae*")] }
-impl.Bind(ref.component("networking")) { code = [impl.glob("src/networking.c"), impl.glob("src/connection.*")] }
 ```
 
 An edit in `src/ae.c` pulls in the networking layer:
@@ -244,25 +243,25 @@ Layers import strictly downward, keeping the core small while letting any reposi
 ┌───────────────────────┐ ┌───────────────────────┐ ┌────────────────────────┐
 │  Packs                │ │  Bindings             │ │  Change                │
 │  packs.security       │ │  ael.impl             │ │  ael.change            │
-│  Opt-in domain        │ │  Globs, AST symbols,  │ │  Multi-PR migrations,  │
-│  modules in kcl.mod   │ │  labels & verifiers   │ │  deprecations, waivers │
+│  Opt-in domain        │ │  Globs, files, AST    │ │  Multi-PR migrations,  │
+│  modules in kcl.mod   │ │  symbols & verifiers  │ │  deprecations, waivers │
 └───────────────────────┘ └───────────────────────┘ └────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Core   ael                                                                │
-│  Context (`System`, `Term`) + 13 core kinds across the four facets         │
+│  Context (`System`, `Term`) + 11 core kinds across the four facets         │
 └────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Base   ael.base                                                           │
-│  Shared fields (Documented, Entity), typed Refs, ConfigGate, and Bound     │
+│  Shared fields (Documented, Entity) and typed Refs                         │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Layer | Primitives | Role |
 | --- | --- | --- |
 | **Context** | `System`, `Term` | Optional, anonymous system identity, scope, and canonical domain terms preceding the four facets. |
-| **Intent** | `Requirement`, `Constraint`, `Invariant`, `Measure` | What the system delivers, external limits, invariants, measured bounds. |
-| **Architecture** | `Component`, `Interface`, `State` | Subsystems, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
-| **Behavior** | `Operation`, `Flow`, `Config` | Entry points, `pre`/`post`/`errors`, runtime effects, flows, feature gates. |
+| **Intent** | `Requirement`, `Invariant` | What users, platforms and policies demand, the properties the system maintains, and the regimes they hold in. |
+| **Architecture** | `Component`, `Extern`, `Interface`, `State` | Subsystems, dependencies outside the repository, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
+| **Behavior** | `Operation`, `Flow` | Entry points, `pre`/`post`/`errors`, flows. |
 | **Reasoning** | `Decision`, `Tradeoff`, `Assumption` | Why the design exists, rejected alternatives, tensions, premises. |
 
 See `ael doc overview` for `.ael/` directory layout and multi-file subsystem splitting.
@@ -279,13 +278,13 @@ AEL checks only what is declared, bound, and statically observable:
 
 - **Does not run tests.** AEL resolves and hashes bound verifiers; your test runner still executes them.
 - **Does not prove prose.** `statement`, `pre`, and `post` are reviewed by people and agents, not formally proved.
-- **AEL pins function signatures.** Editing the body alone passes unless covered by `@ael-label` or a bound test.
+- **AEL pins function signatures.** Editing the body alone passes unless covered by a bound test.
 - **Static imports only.** Dependencies passed dynamically at runtime are not seen.
 - **Anything unbound is unchecked.** An invariant with no `verifiers` binding is a sentence.
 
 ## Language support
 
-Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
+Architecture modeling (`.ael/`), file-level bindings (`impl.File`, `impl.Glob`), and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
 
 | Language | Status | Coverage | Notes |
 | --- | --- | --- | --- |

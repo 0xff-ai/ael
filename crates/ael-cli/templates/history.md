@@ -1,3 +1,4 @@
+{% import "rules.md" as facts -%}
 {% macro rejected(items) -%}
 {%- if !items.is_empty() %}
 - **Rejected alternatives:**
@@ -22,6 +23,7 @@
 {%- if let Some(stmt) = report.headline %}
 - **Statement:** {{ stmt }}
 {%- endif %}
+{{- facts::holds_in(report.holds_in) }}
 {%- if let Some(desc) = report.description %}
 - **Description:** {{ desc }}
 {%- endif %}
@@ -49,13 +51,6 @@ _No live governing `Decision` entities._
 {%- endfor %}
 {%- endif %}
 {%- endif %}
-{%- if !bounds.is_empty() %}
-
-## Quantitative bounds
-{% for b in bounds %}
-- {{ b }}
-{%- endfor %}
-{%- endif %}
 {%- if !tradeoff_blocks.is_empty() %}
 
 ## Structural tradeoffs
@@ -67,7 +62,7 @@ _No live governing `Decision` entities._
 
 ## Linked assumptions
 {% for asm in report.assumptions %}
-- `{{ asm.key }}` [{{ asm.status }}]: {{ asm.statement }} _(if broken: {{ asm.if_broken }})_
+- `{{ asm.key }}`: {{ asm.statement }} _(if broken: {{ asm.if_broken }})_
 {%- endfor %}
 {%- endif %}
 {%- if !active_changes.is_empty() %}

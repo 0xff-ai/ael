@@ -4,15 +4,19 @@ use ael_model::{Diagnostic, Graph, Rule, SourceLoc};
 use ael_testkit::{TestRepo, kcl};
 
 const CORE: &str = r#"ael.Component("core") { title = "Core", statement = "Core." }"#;
+const GAP: &str = r#"gaps = [impl.Gap { reason = "Recovery pending" }]"#;
+const FILE: &str = r#"verifiers = [impl.File("proof.txt")]"#;
+
 const REQUIREMENT: &str =
     r#"ael.Requirement("safe") { title = "Durability", statement = "Keep records." }"#;
-const GAP: &str = r#"gaps = [impl.Gap { reason = "Recovery pending" }]"#;
-const FILE: &str = r#"verifiers = [impl.file("proof.txt")]"#;
 
+/// `REQUIREMENT` with `binding` in its `impl.Bind`.
 fn evidence(binding: &str) -> String {
     format!(
-        r#"{REQUIREMENT}
-impl.Bind(ref.requirement("safe")) {{ {binding} }}"#
+        r#"ael.Requirement("safe") {{
+    title = "Durability", statement = "Keep records."
+    binds = [impl.Bind {{{binding}}}]
+}}"#
     )
 }
 
@@ -24,8 +28,11 @@ fn fixture(path: &str, spec: &str) -> TestRepo {
 
 #[test]
 fn routine_diff_is_silent() {
-    let owns = r#"impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }"#;
-    let mut repo = fixture("owner.k", &format!("{CORE}\n{owns}"));
+    let owner = r#"ael.Component("core") {
+    title = "Core", statement = "Core."
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+}"#;
+    let mut repo = fixture("owner.k", owner);
     repo.write("src/lib.rs", "fn run() {}");
     repo.commit("baseline");
     repo.write("src/lib.rs", r#"fn run() { println!("ok"); }"#)
@@ -104,9 +111,12 @@ fn verification_file_modified() {
 #[test]
 fn promise_and_proof_changes() {
     let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
-ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
-impl.Bind(ref.requirement("safe")) { verifiers = [impl.symbol("check_records"), impl.symbol("check_backup")] }
+ael.Operation("save") { owner = ref.Component("core"), title = "Save records", statement = "Save.", post = ["Persisted"] }
+ael.Requirement("safe") {
+    title = "Durability"
+    statement = "Keep records."
+    binds = [impl.Bind {verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")]}]
+}
 "#;
     let mut repo = fixture("system.k", spec);
     let old = r#"ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }"#;
@@ -120,7 +130,7 @@ impl.Bind(ref.requirement("safe")) { verifiers = [impl.symbol("check_records"), 
             &kcl(spec)
                 .replace("Persisted", "Queued")
                 .replace("Keep records.", "Retain records.")
-                .replace(r#", impl.symbol("check_backup")"#, ""),
+                .replace(r#", impl.Symbol("check_backup")"#, ""),
         )
         .write("tests/check.rs", "#[test]\nfn check_records() {}\n");
     engine(&repo).pin().unwrap();
@@ -150,14 +160,16 @@ fn new_gap_and_waiver() {
     let mut repo = fixture("system.k", CORE);
     repo.commit("baseline");
     repo.spec("gap.k", &kcl(&evidence(GAP)));
-    repo.spec("changes/migrate.k", r#"import ael.change
-import ael.ref
-change.Change("migrate") {
-    title = "Migration", statement = "Move core.", base = "HEAD"
-    rationale = "In stages."
-    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("core")], reason = "Temporary dependency" }]
-}
-"#);
+    repo.write_fixture(
+        r#"
+            //- .ael/changes/migrate.k
+            change.Change("migrate") {
+                title = "Migration", statement = "Move core.", base = "HEAD"
+                rationale = "In stages."
+                waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("core")], reason = "Temporary dependency" }]
+            }
+        "#,
+    );
     let comment = comment_for(&repo);
     includes(
         &comment,

@@ -6,7 +6,7 @@ This repository dogfoods AEL. Use `ael` itself rather than relying on prose for 
 
 ## How to work here
 
-1. **Orient:** Run `ael map` to see the repository's components, forbidden dependencies, constraints, and invariants.
+1. **Orient:** Run `ael map` to see the repository's components, forbidden dependencies, and invariants.
 2. **Before editing a file:** Run `ael contract <file>` to see its owner, forbidden imports, governing decisions, and bound tests. Use `ael inspect <id>` or `ael history <id>` when you need more detail.
 3. **After editing:** Run `ael check`.
 4. **Do not edit `.ael/` or bound tests to silence a failure.** Committed specs and bound verifiers are read-only during routine edits (`ael check` exits `3`). Never pass `--allow-spec-edit` yourself; if a task requires a spec or verifier change, stop and ask.
@@ -40,6 +40,7 @@ Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once;
 
 - **Test public APIs and end-to-end flows**, not private helpers; assert typed data, structural invariants, and exit codes rather than brittle strings.
 - **Keep Rust tests hermetic:** never compile checked-in `.ael/` fixtures in place—copy them to a `TempDir` first.
+- **Write small test repositories inline** with `TestRepo::from_fixture`: one string for all files, indented with the test, and `# error: <rule> <text>` on the line where an error is expected.
 - **Set `AEL_NO_DAEMON=1`** in tests and scripts that invoke `ael` against temporary repositories (except daemon lifecycle tests).
 
 ## Campaigns

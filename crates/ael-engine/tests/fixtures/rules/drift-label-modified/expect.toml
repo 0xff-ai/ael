@@ -1,4 +1,0 @@
-rule = "drift/label-modified"
-pin_base = true
-file = "src/lib.rs"
-entity = "operation.a::check"

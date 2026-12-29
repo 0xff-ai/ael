@@ -3,13 +3,7 @@
 
 **Operations**
 {%- for (id, operation) in section.operations.iter() %}
-- `{{ id }}`{{ self.cue(id) }} — {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
-    {%- for gate in operation.when %}
-  - when {{ gate.config }}={{ gate.any_of.join("|") }}
-    {%- endfor %}
-    {%- if !operation.direct_effects.is_empty() %}
-  - effects {{ operation.direct_effects|join(", ") }}
-    {%- endif %}
+- `{{ id }}` [{{ operation.owner }}]{{ self.cue(id) }} — {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
     {{- facts::references("satisfies", operation.satisfies) }}
     {{- facts::references("preserves", operation.preserves) }}
     {%- if let Some(description) = operation.description %}

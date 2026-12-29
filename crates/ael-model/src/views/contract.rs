@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::reference_ids;
-use crate::entity::{ConfigGate, Effect, EntityKey, EntityKind};
-use crate::graph::{EdgeRel, Graph, ParsedBound};
+use crate::entity::{EntityKey, Regime};
+use crate::graph::Graph;
 use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
 use crate::views::map::CorpusStatus;
@@ -131,21 +131,19 @@ pub struct EditContract {
     pub ownership: OwnershipOutcome,
     pub exists: bool,
     pub owners: Vec<OwnerRef>,
-    /// Per-symbol ownership for files with explicit `impl.symbol(...)` claims.
+    /// Per-symbol ownership for files with explicit `impl.Symbol(...)` claims.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbol_owners: Vec<SymbolOwnerDto>,
     pub boundaries_enforced: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forbids: Vec<ForbidRuleDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forbidden_effects: Vec<EffectForbidDto>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<DependencyDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchoredSymbolDto>,
-    /// Code attached to the whole file or a labeled section, independent of symbol ownership.
+    /// Code attached to the whole file, independent of symbol ownership.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_bindings: Vec<CodeBindingDto>,
     /// One body per operation, keyed by the IDs in `anchors` and `code_bindings`.
@@ -153,8 +151,6 @@ pub struct EditContract {
     pub operations: BTreeMap<String, OperationContractDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<ScopedRuleDto>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<ScopedRuleDto>,
     /// One definition for each resolved assumption referenced by the file's invariants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<HistoryAssumption>,
@@ -264,9 +260,9 @@ pub struct AlsoInScopeDto {
     /// Invariants that scope, or are preserved by, anything in scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<String>,
-    /// Constraints that scope, or are preserved by, anything in scope.
+    /// Requirements satisfied by anything in scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<String>,
+    pub requirements: Vec<String>,
     /// Decisions that govern anything in scope or are motivated by its rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<String>,
@@ -283,7 +279,7 @@ impl AlsoInScopeDto {
         [
             ("Operations", &self.operations),
             ("Invariants", &self.invariants),
-            ("Constraints", &self.constraints),
+            ("Requirements", &self.requirements),
             ("Decisions", &self.decisions),
         ]
     }
@@ -330,10 +326,10 @@ pub struct OwnerRef {
     /// Explicit claim precedence when it is not a matching glob.
     #[serde(default, skip_serializing_if = "OwnerClaim::is_glob")]
     pub claim: OwnerClaim,
-    /// Exact `impl.file(...)` path when this component claims the file directly.
+    /// Exact `impl.File(...)` path when this component claims the file directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// Declarations in this file explicitly claimed via `impl.symbol(...)`.
+    /// Declarations in this file explicitly claimed via `impl.Symbol(...)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbols: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,7 +365,7 @@ impl OwnerRef {
     }
 }
 
-/// Ownership of one declaration in a file with explicit `impl.symbol(...)` claims.
+/// Ownership of one declaration in a file with explicit `impl.Symbol(...)` claims.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SymbolOwnerDto {
@@ -384,87 +380,20 @@ pub struct SymbolOwnerDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ForbidRuleDto {
-    #[serde(default, skip_serializing_if = "crate::entity::is_false")]
-    pub allow_explicit_type_only_imports: bool,
     pub target: String,
     pub declared_by: String,
     pub reason: Option<String>,
-    pub per: Vec<String>,
+    /// Requirement, invariant or decision the prohibition follows from.
+    pub per: Option<String>,
 }
 
-/// Forbidden runtime effects projected onto a file's edit contract.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EffectForbidDto {
-    pub entity: String,
-    pub title: String,
-    pub effects: Vec<Effect>,
-}
-
-impl EffectForbidDto {
-    /// Include callers whose restrictions extend to a local operation or flow.
-    /// Incoming step edges include error handlers.
-    #[must_use]
-    pub fn for_file(graph: &Graph, local: &BTreeSet<&EntityKey>) -> Vec<Self> {
-        let mut reachable = BTreeSet::new();
-        let mut pending: Vec<_> = local
-            .iter()
-            .copied()
-            .filter(|key| matches!(key.kind, EntityKind::Operation | EntityKind::Flow))
-            .collect();
-        while let Some(key) = pending.pop() {
-            if reachable.insert(key) {
-                pending.extend(
-                    graph
-                        .incoming(key)
-                        .iter()
-                        .filter(|edge| {
-                            matches!(
-                                (&edge.rel, edge.src.kind),
-                                (EdgeRel::Steps, EntityKind::Flow)
-                                    | (EdgeRel::Calls, EntityKind::Operation)
-                            )
-                        })
-                        .map(|edge| &edge.src),
-                );
-            }
-        }
-
-        reachable
-            .into_iter()
-            .filter_map(|key| {
-                let entity = graph.entities.get(key)?;
-                let effects = if let Some(op) = entity.as_operation() {
-                    &op.effects
-                } else {
-                    &entity.as_flow()?.effects
-                };
-                (!effects.forbids.is_empty()).then(|| Self {
-                    entity: key.to_string(),
-                    title: entity.title.clone(),
-                    effects: effects.forbids.iter().copied().collect(),
-                })
-            })
-            .collect()
-    }
-}
-
-/// A whole-file binding has no label and carries no implied signature or line number.
+/// A whole-file binding carries no implied signature or line number.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CodeBindingDto {
     pub entity: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<CodeLabelDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct CodeLabelDto {
-    pub tag: String,
-    pub line: usize,
 }
 
 /// Keep typed keys for graph traversal alongside the binding sites used by the reader.
@@ -475,16 +404,10 @@ pub struct FileBindings<'a> {
 }
 
 impl<'a> FileBindings<'a> {
-    pub fn bind(
-        &mut self,
-        entity: &'a EntityKey,
-        label: Option<CodeLabelDto>,
-        purpose: Option<&str>,
-    ) {
+    pub fn bind(&mut self, entity: &'a EntityKey, purpose: Option<&str>) {
         self.entities.insert(entity);
         self.sites.push(CodeBindingDto {
             entity: entity.to_string(),
-            label,
             purpose: purpose.map(str::to_owned),
         });
     }
@@ -590,16 +513,13 @@ impl PinState {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OperationContractDto {
     pub title: String,
+    /// Id of the component that owns the operation.
+    pub owner: String,
     pub statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGate>,
-    /// Effects declared here. Restrictions inherited from callers apply to the file separately.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub direct_effects: BTreeSet<Effect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub satisfies: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -627,11 +547,10 @@ impl OperationContractDto {
                     key.to_string(),
                     Self {
                         title: entity.title.clone(),
+                        owner: operation.owner.key().id.to_string(),
                         statement: entity.statement.clone(),
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),
-                        when: operation.when.clone(),
-                        direct_effects: operation.effects.has.clone(),
                         satisfies: reference_ids(&operation.satisfies),
                         preserves: reference_ids(&operation.preserves),
                         pre: operation.pre.clone(),
@@ -645,7 +564,7 @@ impl OperationContractDto {
     }
 }
 
-/// Invariant or constraint scoped to bound code, the owning component, or an ancestor.
+/// Requirement or invariant that applies to bound code, the owning component, or an ancestor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScopedRuleDto {
@@ -659,12 +578,11 @@ pub struct ScopedRuleDto {
     pub rationale: Option<String>,
     pub scope: ScopeLevel,
     pub via: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGate>,
+    /// Regimes in which the rule holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
 }
 
 /// Specificity level at which a rule applies to a file.
@@ -673,7 +591,7 @@ pub struct ScopedRuleDto {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ScopeLevel {
     Symbol,
-    /// Local code identified by a whole-file or label binding.
+    /// Local code identified by a whole-file binding.
     Binding,
     Component,
     Ancestor,

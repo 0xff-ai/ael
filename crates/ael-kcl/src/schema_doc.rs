@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::codegen::{ONTOLOGY_FILES, PACK_FILES};
 
+/// Doc of an auto-set field that neither its schema nor an ancestor documents.
+const CONSTRUCTOR_ARG_DOC: &str = "Auto-set from constructor.";
+
 /// Complete extracted schema reference across all embedded AEL ontology and pack modules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OntologyReference {
@@ -44,8 +47,7 @@ pub struct TypeAliasDoc {
     pub doc: Option<String>,
 }
 
-/// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.component`,
-/// `impl.symbol`).
+/// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.Component`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionDoc {
     pub name: String,
@@ -104,6 +106,9 @@ pub struct FieldDoc {
     pub requirement: FieldRequirement,
     pub default: Option<String>,
     pub doc: Option<String>,
+    /// Fields of a block typed by a private schema, whose name `ty` leaves out. Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldDoc>,
 }
 
 /// Documentation for a field inherited from an ancestor KCL schema (and not overridden here).
@@ -175,9 +180,9 @@ fn build_ontology_reference() -> OntologyReference {
 impl OntologyReference {
     /// Filter this reference by a case-insensitive query matching:
     /// - a schema name (e.g. `"Component"`, `"Bind"`, `"Waiver"`),
-    /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Label"`,
-    ///   `"impl.Bind"`, `"packs.security.Label"`, `"ael.Component"`),
-    /// - a type alias name (e.g. `"Privilege"`, `"Visibility"`), or
+    /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Bind"`,
+    ///   `"impl.Bind"`, `"packs.security.Bind"`, `"ael.Component"`),
+    /// - a type alias name (e.g. `"Privilege"`, `"Mechanism"`), or
     /// - a module/pack name (e.g. `"security"`, `"packs.security"`, `"impl"`, `"change"`,
     ///   `"arch"`, `"ael.arch"`, `"ael"`).
     ///
@@ -192,7 +197,7 @@ impl OntologyReference {
         let dotted = query.rsplit_once('.');
 
         // Tier 1: exact case-sensitive item matches (unqualified `Ref`/`Change`, or qualified
-        // `ael.Ref`/`security.Label`/`ref.component`/`impl.symbol`) take precedence over
+        // `ael.Ref`/`security.Bind`/`ref.Component`/`impl.Symbol`) take precedence over
         // case-insensitive module collisions (e.g. `ael.Ref` vs module `ael.ref`).
         let mut exact_item_modules = Vec::new();
         for module in &self.modules {
@@ -361,7 +366,7 @@ impl OntologyReference {
 
     /// Render a compact, deterministic Markdown index (< 8 KB) listing every module, its schemas
     /// (name, constructor args, and first sentence of doc), type aliases (name and first sentence),
-    /// and helper functions (`ref.*`, `impl.*`).
+    /// and helper functions (`ref.*`).
     #[must_use]
     pub fn render_compact_index(&self) -> String {
         let mut out = String::new();
@@ -434,7 +439,6 @@ impl OntologyReference {
                     let qualified = format!("{prefix}.{}{}", func.name, func.signature);
                     let _ = writeln!(out, "- {}", inline_code(&qualified));
                 }
-                module.render_component_builders(&mut out);
             }
         }
 
@@ -477,7 +481,6 @@ impl OntologyReference {
                     let desc = md_text_cell(func.doc.as_deref());
                     let _ = writeln!(out, "| {name} | {sig} | {desc} |");
                 }
-                module.render_component_builders(&mut out);
             }
 
             if !module.schemas.is_empty() {
@@ -493,15 +496,11 @@ impl OntologyReference {
                         out.push_str("\n| Field | Type | Required | Default | Description |\n");
                         out.push_str("| --- | --- | --- | --- | --- |\n");
                         for field in &schema.fields {
-                            let name = md_code_cell(&field.name);
-                            let ty = md_code_cell(&field.ty);
-                            let req = field.requirement.as_markdown();
-                            let default = field
-                                .default
-                                .as_deref()
-                                .map_or_else(|| "—".to_owned(), md_code_cell);
-                            let desc = md_text_cell(field.doc.as_deref());
-                            let _ = writeln!(out, "| {name} | {ty} | {req} | {default} | {desc} |");
+                            let _ = writeln!(out, "{}", field.markdown_row(&field.name));
+                            for nested in &field.fields {
+                                let path = format!("{}.{}", field.name, nested.name);
+                                let _ = writeln!(out, "{}", nested.markdown_row(&path));
+                            }
                         }
                     }
 
@@ -645,6 +644,10 @@ impl OntologyReference {
                     );
                 }
 
+                for (arg, doc) in schema.documented_args() {
+                    let _ = writeln!(out, "    # {arg}: {}", one_line(doc));
+                }
+
                 let auto_fields: Vec<String> = schema
                     .fields
                     .iter()
@@ -676,11 +679,21 @@ impl OntologyReference {
                 if schema
                     .inherited_fields
                     .iter()
+                    .any(|inh| inh.field.name == "binds")
+                {
+                    out.push_str(
+                        "    # binds, last: binds = [impl.Bind {verifiers = [...]}], one `Bind` per pack\n",
+                    );
+                }
+                if schema
+                    .inherited_fields
+                    .iter()
                     .any(|inh| inh.from == "Documented")
                 {
                     out.push_str(concat!(
                         "    # title: 2-6 words in sentence case | statement: one active present-tense sentence (10-25 words)\n",
                         "    # State the outcome, property, choice, responsibility, or effect; put mechanism in description.\n",
+                        "    # State a numeric limit in statement, with its unit or percentile and the load it applies to.\n",
                         "    # description: ordering, mechanism, failures or edge cases | rationale: why this design\n",
                     ));
                 }
@@ -690,15 +703,20 @@ impl OntologyReference {
                     .iter()
                     .filter(|f| f.requirement != FieldRequirement::Auto)
                 {
-                    let _ = writeln!(out, "    {}", field.compact_with_doc());
+                    if field.fields.is_empty() {
+                        let _ = writeln!(out, "    {}", field.compact_with_doc());
+                    } else {
+                        let doc = field.doc.as_deref().map(one_line).unwrap_or_default();
+                        let _ = writeln!(out, "    {}: {{ # {doc}", field.name);
+                        for nested in &field.fields {
+                            let _ = writeln!(out, "        {}", nested.compact_with_doc());
+                        }
+                        out.push_str("    }\n");
+                    }
                 }
 
-                if let Some(summary) = schema.edge_check() {
-                    let _ = writeln!(out, "    # check: {summary}");
-                } else {
-                    for check in &schema.checks {
-                        let _ = writeln!(out, "    # check: {}", one_line(check));
-                    }
+                for check in &schema.checks {
+                    let _ = writeln!(out, "    # check: {}", one_line(check));
                 }
 
                 out.push_str("}\n```\n");
@@ -778,21 +796,6 @@ impl OntologyReference {
     }
 }
 
-impl ModuleDoc {
-    fn render_component_builders(&self, out: &mut String) {
-        if self.module == "ael.ref" && self.functions.iter().any(|f| f.name == "component") {
-            out.push_str("\n**Component-scoped references:**\n");
-            for kind in ["Operation", "State", "Config"] {
-                let method = kind.to_ascii_lowercase();
-                let _ = writeln!(
-                    out,
-                    "- `ref.component(slug).{method}(slug) -> ael.{kind}Ref`"
-                );
-            }
-        }
-    }
-}
-
 /// Deduplication state shared across variadic compact KCL template lookups.
 #[derive(Debug, Default)]
 pub struct CompactTemplateState {
@@ -815,14 +818,6 @@ fn module_import_prefix(module: &str) -> &str {
 }
 
 impl SchemaDoc {
-    fn edge_check(&self) -> Option<&'static str> {
-        match self.name.as_str() {
-            "Use" => Some("requires a nonblank purpose, via, or parts. Omit purpose if blank"),
-            "Forbid" => Some("requires nonempty per or reason. Omit reason if blank"),
-            _ => None,
-        }
-    }
-
     fn is_inlineable_helper(&self) -> bool {
         if matches!(self.name.as_str(), "Ref" | "Entity" | "Documented")
             || self.name.ends_with("Ref")
@@ -847,6 +842,19 @@ impl SchemaDoc {
         sig
     }
 
+    /// Names of the constructor arguments that a field stores unchanged, with the doc of that field.
+    fn documented_args(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.args.iter().filter_map(|arg| {
+            let name = arg.split(':').next().unwrap_or(arg).trim();
+            let field = self
+                .fields
+                .iter()
+                .find(|field| field.default.as_deref() == Some(name))?;
+            let doc = field.doc.as_deref()?;
+            (doc != CONSTRUCTOR_ARG_DOC).then_some((name, doc))
+        })
+    }
+
     fn signature(&self) -> String {
         let mut sig = self.compact_signature();
         if let Some(parent) = &self.parent {
@@ -864,6 +872,21 @@ impl FieldDoc {
             }
             _ => self.name.clone(),
         }
+    }
+
+    /// `ael doc --full` table row for this field, with `path` in the first column.
+    fn markdown_row(&self, path: &str) -> String {
+        let default = self
+            .default
+            .as_deref()
+            .map_or_else(|| "—".to_owned(), md_code_cell);
+        format!(
+            "| {} | {} | {} | {default} | {} |",
+            md_code_cell(path),
+            md_code_cell(&self.ty),
+            self.requirement.as_markdown(),
+            md_text_cell(self.doc.as_deref()),
+        )
     }
 
     fn compact_inherited_name(&self) -> String {
@@ -932,17 +955,20 @@ fn collect_type_identifiers(ty: &str, out: &mut Vec<String>) {
 
 fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> String {
     let prefix = module_import_prefix(&module.module);
-    // Prefer the matching helper constructor function when one exists (e.g. `impl.glob`,
-    // `impl.symbol`, `impl.file`, `impl.label`).
-    if let Some(func) = module
-        .functions
-        .iter()
-        .find(|f| f.name.eq_ignore_ascii_case(&schema.name))
-    {
-        let qualified = format!("{prefix}.{}{}", func.name, func.signature);
+    if !schema.args.is_empty() {
+        let fields: Vec<String> = schema
+            .fields
+            .iter()
+            .filter(|f| f.requirement != FieldRequirement::Auto)
+            .map(FieldDoc::compact_line)
+            .collect();
+        let mut constructor = format!("{prefix}.{}({})", schema.name, schema.args.join(", "));
+        if !fields.is_empty() {
+            let _ = write!(constructor, " {{{}}}", fields.join(", "));
+        }
         return match schema.doc.as_deref().and_then(first_sentence) {
-            Some(summary) => format!("{} — {summary}", inline_code(&qualified)),
-            None => inline_code(&qualified),
+            Some(summary) => format!("{} — {summary}", inline_code(&constructor)),
+            None => inline_code(&constructor),
         };
     }
 
@@ -958,9 +984,7 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
     if !fields.is_empty() {
         let _ = write!(rendered, " — {}", fields.join(", "));
     }
-    if let Some(summary) = schema.edge_check() {
-        let _ = write!(rendered, " ({summary})");
-    } else if !schema.checks.is_empty() {
+    if !schema.checks.is_empty() {
         let check_blocks = schema
             .checks
             .iter()
@@ -1073,6 +1097,8 @@ fn extract_module_doc(file: &ParsedSourceFile) -> ModuleDoc {
         }
     }
 
+    inline_private_blocks(&mut schemas, &file.ast, &lines);
+
     ModuleDoc {
         module: file.module_name.clone(),
         source_path: file.source_path.clone(),
@@ -1080,6 +1106,46 @@ fn extract_module_doc(file: &ParsedSourceFile) -> ModuleDoc {
         type_aliases,
         functions,
         schemas,
+    }
+}
+
+/// Moves each private schema (`_Name`) into the fields it types and drops it from `schemas`, because
+/// authors write a plain block and KCL does not let them name the schema.
+///
+/// A nested field is required if an unconditional check of the enclosing schema tests it. The private
+/// schema declares it optional so that the check, which reports the author's entity, runs at all.
+fn inline_private_blocks(schemas: &mut Vec<SchemaDoc>, ast: &Module, lines: &[&str]) {
+    let (private, public): (Vec<_>, Vec<_>) = std::mem::take(schemas)
+        .into_iter()
+        .partition(|schema| schema.name.starts_with('_'));
+    *schemas = public;
+
+    for schema in schemas {
+        let unconditional: Vec<String> = ast
+            .body
+            .iter()
+            .filter_map(|stmt| match &stmt.node {
+                Stmt::Schema(node) if node.name.node == schema.name => Some(&node.checks),
+                _ => None,
+            })
+            .flatten()
+            .filter(|check| check.node.if_cond.is_none())
+            .filter_map(|check| extract_node_source(&check.node.test, lines))
+            .collect();
+        for field in &mut schema.fields {
+            let Some(block) = private.iter().find(|block| block.name == field.ty) else {
+                continue;
+            };
+            field.fields.clone_from(&block.fields);
+            for nested in &mut field.fields {
+                let path = format!("{}?.{}", field.name, nested.name);
+                if unconditional.iter().any(|test| test.contains(&path)) {
+                    nested.requirement = FieldRequirement::Required;
+                }
+            }
+            let types = field.fields.iter().map(FieldDoc::compact_line).join(", ");
+            field.ty = format!("{{{types}}}");
+        }
     }
 }
 
@@ -1116,7 +1182,7 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
             }
 
             // Resolve inherited types and fill missing docs on auto-populated fields
-            // (`kind = "..."`, `id = slug`, `component = comp`, `target = ...`) from parent docs
+            // (`kind = "..."`, `id = _id`, `component = comp`, `target = ...`) from parent docs
             // or concise defaults so rendered tables stay complete without repeating boilerplate.
             for field in &mut schema.fields {
                 if field.ty.is_empty() {
@@ -1143,7 +1209,7 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
                     }) {
                         field.doc = Some(inherited_doc);
                     } else {
-                        field.doc = Some("Auto-set from constructor.".to_owned());
+                        field.doc = Some(CONSTRUCTOR_ARG_DOC.to_owned());
                     }
                 }
             }
@@ -1241,6 +1307,7 @@ fn extract_schema_doc(
                     requirement,
                     default,
                     doc: attr_doc,
+                    fields: Vec::new(),
                 });
             }
             Stmt::Assign(assign) => {
@@ -1259,6 +1326,7 @@ fn extract_schema_doc(
                         requirement: FieldRequirement::Auto,
                         default: default.clone(),
                         doc: field_doc.clone(),
+                        fields: Vec::new(),
                     });
                 }
             }
@@ -1822,6 +1890,7 @@ mod tests {
                         requirement: FieldRequirement::Required,
                         default: None,
                         doc: Some("Base tag.".to_owned()),
+                        fields: Vec::new(),
                     }],
                     inherited_fields: Vec::new(),
                     checks: Vec::new(),
@@ -1839,6 +1908,7 @@ mod tests {
                         requirement: FieldRequirement::Auto,
                         default: Some("\"mid\"".to_owned()),
                         doc: None,
+                        fields: Vec::new(),
                     }],
                     inherited_fields: Vec::new(),
                     checks: Vec::new(),

@@ -285,7 +285,6 @@ mod tests {
             accepts_dot_anchor_separator: false,
             accepts_source_roots: roots,
             collapse_build_variants: false,
-            label_comment_forms: &[],
             notes: &[],
             capabilities: LanguageCapabilities {
                 imports: crate::ImportSupport::File,

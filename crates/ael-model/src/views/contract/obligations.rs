@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     AnchoredSymbolDto, BoundVerifierDto, ContractNoteDto, DecisionRefDto, EditContract,
-    EffectForbidDto, FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef,
-    OwnerScope, OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
+    FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef, OwnerScope,
+    OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
 };
-use crate::entity::{ComponentForbid, EntityKey};
+use crate::entity::{ComponentForbid, EntityKey, EntityKind};
 use crate::graph::Graph;
 use crate::views::context::ForbiddenOrigins;
 use crate::views::dependency::DependencyDto;
@@ -46,7 +46,6 @@ pub struct ContractObligations<'a> {
     pub scope: OwnerScope<'a>,
     pub rules: ScopedRules<'a>,
     pub forbids: Vec<ForbidRuleDto>,
-    pub forbidden_effects: Vec<EffectForbidDto>,
     pub uses: Vec<String>,
     pub dependencies: Vec<DependencyDto>,
     pub operations: BTreeMap<String, OperationContractDto>,
@@ -92,7 +91,12 @@ impl<'a> ContractObligations<'a> {
             && !dependencies.is_empty()
         {
             let observed = observed_imports();
-            for dep in &mut dependencies {
+            // Imports resolve to components, never to interfaces.
+            for dep in dependencies.iter_mut().filter(|dep| {
+                dep.to
+                    .parse()
+                    .is_ok_and(|key: EntityKey| key.kind == EntityKind::Component)
+            }) {
                 dep.observed_import_lines =
                     Some(observed.get(&dep.to).cloned().unwrap_or_default());
             }
@@ -112,7 +116,6 @@ impl<'a> ContractObligations<'a> {
             dependencies,
             decisions,
             unverified_gaps,
-            forbidden_effects: EffectForbidDto::for_file(graph, &local.entities),
             operations: OperationContractDto::for_entities(graph, local.entities.iter().copied()),
             forbids,
             graph,
@@ -152,15 +155,10 @@ impl<'a> ContractObligations<'a> {
         declarations
             .into_iter()
             .map(|((target, declared_by), entry)| ForbidRuleDto {
-                allow_explicit_type_only_imports: entry.allow_explicit_type_only_imports,
                 target: target.to_string(),
                 declared_by: declared_by.to_string(),
                 reason: entry.reason.clone(),
-                per: entry
-                    .per
-                    .iter()
-                    .map(|rule| rule.key().to_string())
-                    .collect(),
+                per: entry.per.as_ref().map(ToString::to_string),
             })
             .collect()
     }
@@ -198,14 +196,12 @@ impl<'a> ContractObligations<'a> {
             under_test: frame.under_test,
             notes: frame.notes,
             forbids: self.forbids,
-            forbidden_effects: self.forbidden_effects,
             uses: self.uses,
             dependencies: self.dependencies,
             operations: self.operations,
             decisions: self.decisions,
             unverified_gaps: self.unverified_gaps,
             invariants: self.rules.invariants.into_values().collect(),
-            constraints: self.rules.constraints.into_values().collect(),
             assumptions: self.rules.assumptions,
             also_in_scope: super::AlsoInScopeDto::default(),
             target_symbol: None,

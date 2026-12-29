@@ -5,10 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{
-    ComponentForbid, ComponentUse, Effect, Entity, EntityKey, MergedImplBinding,
-    MergedSecurityBinding,
+    ComponentForbid, ComponentUse, Entity, EntityKey, MergedImplBinding, MergedSecurityBinding,
 };
-use crate::graph::{ConfigGateSpec, ParsedBound, ParsedTradeoff};
+use crate::graph::ParsedTradeoff;
 use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
 
 /// Which entities to return around the requested roots.
@@ -20,7 +19,7 @@ pub enum ContextScope {
     /// The complete semantic neighborhood, including transitive operation dependencies.
     #[default]
     Full,
-    /// Roots, their direct invariants and constraints, and decisions governing the roots.
+    /// Roots, their direct invariants, and decisions governing the roots.
     Essential,
 }
 
@@ -28,7 +27,7 @@ pub enum ContextScope {
 pub struct ContextNeighborhood {
     pub direct_invariants: BTreeSet<EntityKey>,
     pub entity_distance: BTreeMap<EntityKey, u8>,
-    pub closures: BTreeMap<EntityKey, OpTransitiveClosure>,
+    closures: BTreeMap<EntityKey, OpTransitiveClosure>,
     roots: BTreeSet<EntityKey>,
     included: BTreeSet<EntityKey>,
     essential: BTreeSet<EntityKey>,
@@ -56,7 +55,6 @@ impl ContextNeighborhood {
             scope,
         );
         for entity in &envelope.entities {
-            let mut gates = graph.entity_config_gates(&entity.key);
             if entity.key.kind == EntityKind::Operation {
                 let calls: BTreeSet<EntityKey> = graph
                     .outgoing(&entity.key)
@@ -68,9 +66,6 @@ impl ContextNeighborhood {
                     .closures
                     .remove(&entity.key)
                     .unwrap_or_else(|| graph.transitive_closure_for_op(&entity.key));
-                gates.extend(closure.config_gates.iter().cloned());
-                gates.sort();
-                gates.dedup();
                 envelope.operation_footprints.push(OperationFootprint {
                     operation: entity.key.clone(),
                     calls,
@@ -79,15 +74,6 @@ impl ContextNeighborhood {
                     transitive_reads: closure.reads,
                     direct_writes: closure.direct_writes,
                     transitive_writes: closure.writes,
-                    direct_effects: closure.direct_effects,
-                    transitive_effects: closure.effects,
-                    config_gates: closure.config_gates.into_iter().collect(),
-                });
-            }
-            if !gates.is_empty() {
-                envelope.config_gates.push(EntityConfigGate {
-                    entity: entity.key.clone(),
-                    gates,
                 });
             }
         }
@@ -112,16 +98,16 @@ impl ContextNeighborhood {
             record_dist(&mut entity_distance, root, 0);
         }
 
-        // Direct invariants & constraints applicable to roots (queried, preserved by a root, or
+        // Direct invariants applicable to roots (queried, preserved by a root, or
         // scoping one).
         let mut direct_invariants: BTreeSet<EntityKey> = BTreeSet::new();
         for root in &root_keys {
-            if matches!(root.kind, EntityKind::Invariant | EntityKind::Constraint) {
+            if root.kind == EntityKind::Invariant {
                 direct_invariants.insert(root.clone());
             }
         }
 
-        // 1-hop semantic neighborhood + config dependents. `Forbids` / `ForbidsPer` edges stay
+        // 1-hop semantic neighborhood. `Forbids` / `ForbidsPer` edges stay
         // out of the expansion: effective forbids come from `graph.forbidden_component_origins()`.
         let mut included: BTreeSet<EntityKey> = root_keys.clone();
         let mut non_peer_entities: BTreeSet<EntityKey> = root_keys.clone();
@@ -129,41 +115,29 @@ impl ContextNeighborhood {
             let neighbors = graph
                 .outgoing(root)
                 .iter()
-                .map(|edge| (&edge.rel, &edge.dst))
-                .chain(
-                    graph
-                        .incoming(root)
-                        .iter()
-                        .map(|edge| (&edge.rel, &edge.src)),
-                );
-            for (rel, other) in neighbors {
+                .map(|edge| (edge, &edge.dst))
+                .chain(graph.incoming(root).iter().map(|edge| (edge, &edge.src)));
+            for (edge, other) in neighbors {
+                let rel = &edge.rel;
                 if matches!(rel, EdgeRel::Forbids | EdgeRel::ForbidsPer) {
                     continue;
                 }
                 included.insert(other.clone());
-                if matches!(other.kind, EntityKind::Invariant | EntityKind::Constraint) {
+                if other.kind == EntityKind::Invariant {
                     direct_invariants.insert(other.clone());
                     record_dist(&mut entity_distance, other, 1);
                     non_peer_entities.insert(other.clone());
-                } else if matches!(rel, EdgeRel::Uses | EdgeRel::UsesPart) {
+                } else if *rel == EdgeRel::Uses && edge.dst.kind == EntityKind::Component {
                     record_dist(&mut entity_distance, other, 2);
                 } else {
                     non_peer_entities.insert(other.clone());
                     record_dist(&mut entity_distance, other, 1);
                 }
             }
-
-            if root.kind == EntityKind::Config {
-                let dependents = graph.config_dependents_of(root);
-                for dep in &dependents {
-                    record_dist(&mut entity_distance, dep, 1);
-                }
-                included.extend(dependents.iter().cloned());
-                non_peer_entities.extend(dependents);
-            }
         }
 
-        // Peer components reached only through uses do not contribute their internals.
+        // Components reached only by using them, or by their using a root, do not contribute their
+        // internals. An interface and the components that use it are not such peers.
         let first_hop: Vec<_> = non_peer_entities.iter().cloned().collect();
         for key in &first_hop {
             if matches!(
@@ -181,9 +155,7 @@ impl ContextNeighborhood {
                 let hop_dist = if is_locus { 1 } else { 2 };
 
                 let mut include = |other: &EntityKey| {
-                    if is_locus
-                        && matches!(other.kind, EntityKind::Invariant | EntityKind::Constraint)
-                    {
+                    if is_locus && other.kind == EntityKind::Invariant {
                         direct_invariants.insert(other.clone());
                     }
                     non_peer_entities.insert(other.clone());
@@ -195,7 +167,7 @@ impl ContextNeighborhood {
                     if !matches!(edge.rel, EdgeRel::Forbids | EdgeRel::ForbidsPer)
                         && matches!(
                             edge.dst.kind,
-                            EntityKind::Invariant | EntityKind::Assumption | EntityKind::Constraint
+                            EntityKind::Invariant | EntityKind::Assumption
                         )
                     {
                         include(&edge.dst);
@@ -205,10 +177,7 @@ impl ContextNeighborhood {
                     if !matches!(edge.rel, EdgeRel::Forbids | EdgeRel::ForbidsPer)
                         && matches!(
                             edge.src.kind,
-                            EntityKind::Invariant
-                                | EntityKind::Constraint
-                                | EntityKind::Decision
-                                | EntityKind::Flow
+                            EntityKind::Invariant | EntityKind::Decision | EntityKind::Flow
                         )
                     {
                         include(&edge.src);
@@ -217,11 +186,7 @@ impl ContextNeighborhood {
             }
             if matches!(
                 key.kind,
-                EntityKind::Requirement
-                    | EntityKind::Constraint
-                    | EntityKind::Invariant
-                    | EntityKind::Config
-                    | EntityKind::Component
+                EntityKind::Requirement | EntityKind::Invariant | EntityKind::Component
             ) {
                 let neighbors = graph
                     .incoming(key)
@@ -229,7 +194,7 @@ impl ContextNeighborhood {
                     .map(|edge| &edge.src)
                     .chain(graph.outgoing(key).iter().map(|edge| &edge.dst));
                 for other in neighbors {
-                    if matches!(other.kind, EntityKind::Measure | EntityKind::Tradeoff) {
+                    if other.kind == EntityKind::Tradeoff {
                         non_peer_entities.insert(other.clone());
                         record_dist(&mut entity_distance, other, 2);
                         included.insert(other.clone());
@@ -254,10 +219,7 @@ impl ContextNeighborhood {
                 non_peer_entities.insert(state_key.clone());
                 record_dist(&mut entity_distance, state_key, state_dist);
                 for edge in graph.incoming(state_key) {
-                    if matches!(
-                        edge.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint
-                    ) {
+                    if edge.src.kind == EntityKind::Invariant {
                         if is_local_state {
                             direct_invariants.insert(edge.src.clone());
                         }
@@ -267,19 +229,13 @@ impl ContextNeighborhood {
                     }
                 }
             }
-            for gate in &closure.config_gates {
-                let cfg_key: EntityKey = gate.gate.config.clone().into();
-                included.insert(cfg_key.clone());
-                non_peer_entities.insert(cfg_key.clone());
-                record_dist(&mut entity_distance, &cfg_key, 1);
-            }
             for callee in closure.called_ops.iter().chain(std::iter::once(op_key)) {
                 let is_self_op = callee == op_key;
                 let callee_dist = if is_self_op { 1 } else { 2 };
                 for edge in graph.outgoing(callee) {
                     if matches!(
                         edge.dst.kind,
-                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Assumption
+                        EntityKind::Invariant | EntityKind::Assumption
                     ) {
                         included.insert(edge.dst.clone());
                         non_peer_entities.insert(edge.dst.clone());
@@ -287,10 +243,7 @@ impl ContextNeighborhood {
                     }
                 }
                 for edge in graph.incoming(callee) {
-                    if matches!(
-                        edge.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint
-                    ) {
+                    if edge.src.kind == EntityKind::Invariant {
                         included.insert(edge.src.clone());
                         non_peer_entities.insert(edge.src.clone());
                         record_dist(&mut entity_distance, &edge.src, callee_dist);
@@ -305,11 +258,10 @@ impl ContextNeighborhood {
             closure_cache.insert(op_key.clone(), closure);
         }
 
-        // Governing decisions, gated configs, invariant assumptions, and tradeoff internals.
+        // Governing decisions, invariant assumptions, and tradeoff internals.
         let mut essential = direct_invariants.clone();
         let entity_snapshot: Vec<EntityKey> = included.iter().cloned().collect();
         for key in &entity_snapshot {
-            let key_dist = entity_distance.get(key).copied().unwrap_or(2);
             if non_peer_entities.contains(key) {
                 for dec in graph.decisions_for(key) {
                     if root_keys.contains(key) {
@@ -323,11 +275,6 @@ impl ContextNeighborhood {
                     included.insert(dec.key.clone());
                     record_dist(&mut entity_distance, &dec.key, dec_dist);
                 }
-            }
-            for gate in graph.entity_config_gates(key) {
-                let cfg_key: EntityKey = gate.gate.config.into();
-                included.insert(cfg_key.clone());
-                record_dist(&mut entity_distance, &cfg_key, key_dist.min(2));
             }
             if key.kind == EntityKind::Invariant {
                 for edge in graph.outgoing(key) {
@@ -347,9 +294,7 @@ impl ContextNeighborhood {
             }
             if key.kind == EntityKind::Tradeoff {
                 for edge in graph.outgoing(key) {
-                    if matches!(edge.rel, EdgeRel::Via | EdgeRel::Assumes)
-                        || (edge.rel == EdgeRel::Sides && edge.dst.kind == EntityKind::Measure)
-                    {
+                    if matches!(edge.rel, EdgeRel::Via | EdgeRel::Assumes) {
                         included.insert(edge.dst.clone());
                         record_dist(&mut entity_distance, &edge.dst, 2);
                     }
@@ -392,20 +337,6 @@ pub struct OperationFootprint {
     pub direct_writes: BTreeSet<EntityKey>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub transitive_writes: BTreeSet<EntityKey>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub direct_effects: BTreeSet<Effect>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub transitive_effects: BTreeSet<Effect>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub config_gates: Vec<ConfigGateSpec>,
-}
-
-/// Active `when` config gates associated with an entity in a [`ContextEnvelope`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EntityConfigGate {
-    pub entity: EntityKey,
-    pub gates: Vec<ConfigGateSpec>,
 }
 
 /// Bounded source code excerpt resolved for an anchor in a [`ContextEnvelope`].
@@ -421,7 +352,7 @@ pub struct CodeSnippet {
     pub body: String,
 }
 
-/// What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.
+/// What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature or a verifier.
 #[derive(
     Debug,
     Clone,
@@ -443,10 +374,9 @@ pub struct CodeSnippet {
 pub enum AnchorPinKind {
     Signature,
     Verifier,
-    Label,
 }
 
-/// Live code location for a declared component, operation, check, or label anchor.
+/// Live code location for a declared component, operation, check, or symbol anchor.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ResolvedAnchor {
@@ -462,6 +392,11 @@ pub struct ResolvedAnchor {
     pub pinned: Option<AnchorPinKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    /// Primary owners of `file` when a `code` symbol resolved outside the files of the entity's
+    /// own component. Empty for every other anchor. The anchor changes neither ownership nor
+    /// boundaries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_owners: Vec<EntityKey>,
 }
 
 /// A declared symbol anchor with no matching live code location.
@@ -486,8 +421,6 @@ pub struct ComponentDeps {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EffectiveForbid {
-    #[serde(default, skip_serializing_if = "crate::entity::is_false")]
-    pub allow_explicit_type_only_imports: bool,
     pub target: EntityKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
@@ -509,28 +442,6 @@ pub struct ContextEnvelope {
     pub snippets: Vec<CodeSnippet>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operation_footprints: Vec<OperationFootprint>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub config_gates: Vec<EntityConfigGate>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
-    )]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "BTreeMap<String, Vec<ParsedBound>>")
-    )]
-    pub entity_bounds: BTreeMap<EntityKey, Vec<ParsedBound>>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
-    )]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "BTreeMap<String, Vec<ParsedBound>>")
-    )]
-    pub measure_bounds: BTreeMap<EntityKey, Vec<ParsedBound>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tradeoffs: Vec<ParsedTradeoff>,
     #[serde(
@@ -580,7 +491,7 @@ pub type ForbiddenOrigins = BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOri
 
 impl ContextEnvelope {
     /// Project graph metadata for the selected entities. Callers supply their own
-    /// operation footprints, config gates, and source information.
+    /// operation footprints, and source information.
     pub fn from_entities(
         graph: &Graph,
         forbidden_origins: &ForbiddenOrigins,
@@ -588,8 +499,6 @@ impl ContextEnvelope {
         entities: Vec<Entity>,
         scope: ContextScope,
     ) -> Self {
-        let mut entity_bounds = BTreeMap::new();
-        let mut measure_bounds = BTreeMap::new();
         let mut tradeoffs = Vec::new();
         let mut component_deps = BTreeMap::new();
         let mut effective_forbids: BTreeMap<EntityKey, Vec<EffectiveForbid>> = BTreeMap::new();
@@ -604,18 +513,6 @@ impl ContextEnvelope {
                 security_bindings.insert(entity.key.clone(), b.clone());
             }
             match entity.key.kind {
-                EntityKind::Requirement | EntityKind::Invariant | EntityKind::Constraint => {
-                    let bounds = graph.bounds_for_entity(&entity.key);
-                    if !bounds.is_empty() {
-                        entity_bounds.insert(entity.key.clone(), bounds);
-                    }
-                }
-                EntityKind::Measure => {
-                    let bounds = graph.bounds_for_measure(&entity.key);
-                    if !bounds.is_empty() {
-                        measure_bounds.insert(entity.key.clone(), bounds);
-                    }
-                }
                 EntityKind::Tradeoff => {
                     if let Some(trd) = graph.tradeoff(&entity.key) {
                         tradeoffs.push(trd);
@@ -642,9 +539,6 @@ impl ContextEnvelope {
                                 let declared_by = (origin.declared_by != entity.key)
                                     .then(|| origin.declared_by.clone());
                                 eff_list.push(EffectiveForbid {
-                                    allow_explicit_type_only_imports: origin
-                                        .entry
-                                        .allow_explicit_type_only_imports,
                                     target: declared_target,
                                     declared_by,
                                     reason: origin.entry.reason.clone(),
@@ -665,15 +559,12 @@ impl ContextEnvelope {
             roots,
             entities,
             scope,
-            entity_bounds,
-            measure_bounds,
             tradeoffs,
             component_deps,
             effective_forbids,
             impl_bindings,
             security_bindings,
             operation_footprints: Vec::new(),
-            config_gates: Vec::new(),
             resolved_anchors: Vec::new(),
             unresolved_anchors: Vec::new(),
             snippets: Vec::new(),

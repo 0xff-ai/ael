@@ -18,17 +18,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::pin::{
-    LabelKey, LabelPinDiff, PinnedInFile, SignaturePinDiff, VerifierFilePinDiff,
-    VerifierSymbolPinDiff, ast_pin_scheme, diff_pinned_file, diff_pinned_label,
-    diff_pinned_signature, diff_pinned_verifier_symbol, find_bound_pin, pin_file, pin_targets,
-    symbol_pin_key,
+    PinnedInFile, SignaturePinDiff, VerifierFilePinDiff, VerifierSymbolPinDiff, ast_pin_scheme,
+    diff_pinned_file, diff_pinned_signature, diff_pinned_verifier_symbol, find_bound_pin, pin_file,
+    pin_targets, symbol_pin_key,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
 use crate::git::{DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::{PINS_REL_PATH, SpecDir};
 
-/// Kind of pinned item (signature, verifier or label) tracked across revisions.
+/// Kind of pinned item (signature or verifier) tracked across revisions.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -37,7 +36,6 @@ pub enum PinnedChangeKind {
     Signature,
     VerifierSymbol,
     VerifierFile,
-    Label,
 }
 
 impl PinnedChangeKind {
@@ -46,7 +44,6 @@ impl PinnedChangeKind {
             Self::Signature => "signature of",
             Self::VerifierSymbol => "verifier symbol",
             Self::VerifierFile => "verifier file",
-            Self::Label => "label",
         }
     }
 }
@@ -57,11 +54,11 @@ impl PinnedChangeKind {
 pub enum PinnedChangeStatus {
     /// The item changed and was repinned in `.ael/ael.pins` to match the live head source.
     Repinned,
-    /// A base-pinned verifier or label binding was removed or repointed in `.ael/`.
+    /// A base-pinned verifier binding was removed or repointed in `.ael/`.
     RemovedOrRepointed,
 }
 
-/// Advisory change to a pinned signature, verifier or label surfaced in `ael diff`
+/// Advisory change to a pinned signature or verifier surfaced in `ael diff`
 /// (`review required`, non-blocking).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PinnedChange {
@@ -283,19 +280,6 @@ fn resolve_base_to_head_entities(
     map
 }
 
-fn matches_spelling(sym: &SymbolRef, canonical: &str, pinned_file: &str) -> bool {
-    if let Some(file) = sym.file.as_deref()
-        && file != pinned_file
-    {
-        return false;
-    }
-    let normalized = sym.name.replace('.', "::");
-    canonical == normalized
-        || canonical
-            .strip_suffix(normalized.as_str())
-            .is_some_and(|prefix| prefix.ends_with("::"))
-}
-
 enum PinBinding<'a> {
     Live {
         span: &'a SymbolSpan,
@@ -356,10 +340,7 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                     AnchorResolution::Unique(span) => original_pin(span),
                     _ => None,
                 };
-                if !previous.map_or_else(
-                    || matches_spelling(sym, key, saved.pinned_file()),
-                    |p| p == key,
-                ) {
+                if !previous.map_or_else(|| sym.matches_canonical(key), |p| p == key) {
                     return None;
                 }
                 // A shortened binding can now select a survivor that has its own pin.
@@ -397,7 +378,6 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
         (key, saved, binding)
     })
 }
-
 struct BaseEntityReview<'a> {
     comparer: &'a CodeDriftComparer<'a>,
     before: &'a BoundWorkspace<'a>,
@@ -700,76 +680,6 @@ impl<'a> BaseEntityReview<'a> {
         }
         Ok(())
     }
-
-    fn check_labels(&self, out: &mut DiffDriftResult, covered: &mut BTreeSet<LabelKey>) {
-        let after_bound = self.comparer.after;
-        let after_graph = after_bound.graph();
-        for (tag, base_label) in &self.base_entry.labels {
-            let Some(hk) = self
-                .head_key
-                .filter(|hk| after_graph.label_refs(hk).iter().any(|lr| lr.tag == *tag))
-            else {
-                self.push_change(
-                    out,
-                    PinnedChangeKind::Label,
-                    PinnedChangeStatus::RemovedOrRepointed,
-                    tag,
-                    None,
-                    self.removed_detail(&format!("base label `@ael-label {tag}`")),
-                );
-                continue;
-            };
-
-            covered.insert(LabelKey::new(hk.clone(), tag.clone()));
-
-            let scoped = after_bound.verifier_scoped_files(hk);
-            let all_live = after_bound.index().resolve_label(&scoped, tag);
-            if matches!(
-                diff_pinned_label(base_label, &all_live),
-                LabelPinDiff::Match
-            ) {
-                continue;
-            }
-
-            let verified_repin = !all_live.is_empty()
-                && self
-                    .head_pinned_entry
-                    .and_then(|e| e.labels.get(tag))
-                    .is_some_and(|hl| {
-                        matches!(diff_pinned_label(hl, &all_live), LabelPinDiff::Match)
-                    });
-
-            if verified_repin {
-                self.push_change(
-                    out,
-                    PinnedChangeKind::Label,
-                    PinnedChangeStatus::Repinned,
-                    tag,
-                    all_live.first().map(|l| l.file.as_str().to_string()),
-                    format!("label `@ael-label {tag}` modified and repinned in `{PINS_REL_PATH}`"),
-                );
-            } else {
-                let loc = all_live
-                    .iter()
-                    .find(|l| l.scope_hash.is_none())
-                    .or_else(|| all_live.first())
-                    .map(|l| SourceLoc {
-                        file: PathBuf::from(l.file.as_str()),
-                        line: l.line as u64,
-                    })
-                    .or_else(|| after_graph.entities.get(hk).and_then(|e| e.loc.clone()));
-                self.push_error(
-                    out,
-                    Rule::DriftLabelModified,
-                    format!(
-                        "labeled critical section `@ael-label {tag}` for {} modified vs base `{PINS_REL_PATH}` without a matching repin",
-                        self.display_key
-                    ),
-                    loc,
-                );
-            }
-        }
-    }
 }
 
 impl CodeDriftComparer<'_> {
@@ -780,11 +690,10 @@ impl CodeDriftComparer<'_> {
         base_pin: &Pinfile,
         head_pin: Option<&Pinfile>,
         out: &mut DiffDriftResult,
-    ) -> Result<BTreeSet<LabelKey>> {
+    ) -> Result<()> {
         let after_graph = self.after.graph();
         let git = GitRepo::new(self.repo_root);
         let base_to_head = resolve_base_to_head_entities(before.graph(), after_graph);
-        let mut covered_head_labels = BTreeSet::new();
 
         for (base_key, base_entry) in &base_pin.entities {
             let head_key = base_to_head.get(base_key).or_else(|| {
@@ -811,16 +720,15 @@ impl CodeDriftComparer<'_> {
             review.check_signatures(out);
             review.check_verifier_symbols(out);
             review.check_verifier_files(out)?;
-            review.check_labels(out, &mut covered_head_labels);
         }
 
-        Ok(covered_head_labels)
+        Ok(())
     }
 }
 
 pub(crate) struct RevisionPins {
-    base: Option<Pinfile>,
-    head: Option<Pinfile>,
+    pub(crate) base: Option<Pinfile>,
+    pub(crate) head: Option<Pinfile>,
 }
 
 impl RevisionPins {
@@ -892,7 +800,6 @@ fn review_migration(base: &Pinfile, head: &Pinfile, changes: &mut Vec<PinnedChan
                     Some(entry.verifier_symbols.get(target)?.file.clone())
                 }
                 PinnedChangeKind::VerifierFile => Some(target.to_owned()),
-                PinnedChangeKind::Label => None,
             }
         });
         changes.push(PinnedChange {
@@ -963,17 +870,18 @@ impl CodeDriftComparer<'_> {
             None
         };
         let base_pin = projection.as_ref().or(pins.base.as_ref());
-        let covered_head_labels = if let Some(base_pin) = base_pin {
-            self.evaluate_base_pinned_items(head, before_bound, base_pin, head_pin, &mut result)?
-        } else {
-            BTreeSet::new()
-        };
+        if let Some(base_pin) = base_pin {
+            self.evaluate_base_pinned_items(head, before_bound, base_pin, head_pin, &mut result)?;
+        }
 
         let evidence =
             ChangeEvidence::for_revisions(git, self.base, before_bound, self.after, ignore, head)?;
-        evidence
-            .semantic_changes(&covered_head_labels)
-            .apply_diff_policy(evidence.base, self.after, head_pin, &mut result);
+        evidence.semantic_changes().apply_diff_policy(
+            evidence.base,
+            self.after,
+            head_pin,
+            &mut result,
+        );
         // The base projection and changed lines can identify the same signature.
         let mut signatures = BTreeSet::new();
         result.pinned_changes.retain(|change| {

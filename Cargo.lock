@@ -126,6 +126,7 @@ dependencies = [
  "kcl-error",
  "kcl-parser",
  "kcl-runner",
+ "rstest",
  "rustix",
  "serde",
  "serde_json",
@@ -355,6 +356,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unindent",
 ]
 
 [[package]]
@@ -6320,6 +6322,12 @@ name = "unicode_names2"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87d6678d7916394abad0d4b19df4d3802e1fd84abd7d701f39b75ee71b9e8cf1"
+
+[[package]]
+name = "unindent"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2734a9ebeb5b6c72e53d2d1ef57ad41d1a4a9940fc87439f194d6f007da1bc34"
 
 [[package]]
 name = "unit-prefix"

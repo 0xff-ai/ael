@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entity::{
-    Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey, FlowSpec, FlowTrigger,
-    InvariantCategory, OnErrorTarget, OperationSpec, Privilege, Step, StepTarget, TypedRef,
+    Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey, FlowSpec, InvariantCategory,
+    OnErrorTarget, OperationSpec, Privilege, Step, StepTarget, TriggerSource, TypedRef,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -94,7 +94,7 @@ impl<'a> TaintSolver<'a> {
         flows
     }
 
-    /// Flows that participate in an unconditional `target`-edge cycle (`Flow` can reach itself via >= 1
+    /// Flows that participate in an unconditional `run`-edge cycle (`Flow` can reach itself via >= 1
     /// flow step). Because AEL has no conditional branch syntax on steps, these flows conservatively
     /// preserve incoming taint (`out_taint(flow, Tainted)` seeded at `Tainted`) so steps following a
     /// recursive `FlowRef` remain checked rather than treated as unreachable or sanitized.
@@ -105,7 +105,7 @@ impl<'a> TaintSolver<'a> {
             let mut stack: Vec<EntityKey> = Vec::new();
             if let Some(steps) = flows.get(start) {
                 for step in *steps {
-                    if let Some(target) = step.target.flow_key()
+                    if let Some(target) = step.flow_key()
                         && flows.contains_key(&target)
                     {
                         stack.push(target);
@@ -122,7 +122,7 @@ impl<'a> TaintSolver<'a> {
                 }
                 if let Some(steps) = flows.get(&cur) {
                     for step in *steps {
-                        if let Some(target) = step.target.flow_key()
+                        if let Some(target) = step.flow_key()
                             && flows.contains_key(&target)
                             && !visited.contains(&target)
                         {
@@ -172,7 +172,7 @@ impl<'a> TaintSolver<'a> {
         if self.op_component_privilege(op_key) == Privilege::Untrusted {
             return true;
         }
-        if let Some(iface_ref) = &op.interface {
+        if let Some(iface_ref) = &op.exposed_on {
             let iface_key = iface_ref.key();
             if self.graph.entities.contains_key(&iface_key)
                 && self.graph.data_integrity(&iface_key) == DataIntegrity::Untrusted
@@ -225,7 +225,7 @@ impl<'a> TaintSolver<'a> {
         }) {
             return Some(st_key);
         }
-        op.interface
+        op.exposed_on
             .as_ref()
             .map(TypedRef::key)
             .filter(|iface_key| {
@@ -243,11 +243,13 @@ impl<'a> TaintSolver<'a> {
     }
 
     fn flow_root_taint(&self, flow: &FlowSpec) -> Taint {
-        match &flow.trigger {
-            Some(FlowTrigger::Operation(op_ref)) if self.op_introduces_taint(&op_ref.key()) => {
-                Taint::Tainted
-            }
-            _ => Taint::Clean,
+        let tainted = flow.triggered_by.iter().any(|trigger| {
+            matches!(&trigger.source, TriggerSource::Operation(op) if self.op_introduces_taint(&op.key()))
+        });
+        if tainted {
+            Taint::Tainted
+        } else {
+            Taint::Clean
         }
     }
 
@@ -364,7 +366,7 @@ impl<'a> TaintSolver<'a> {
                     Taint::Clean
                 }
             }
-            StepTarget::Flow(_) | StepTarget::Prose(_) => in_taint,
+            StepTarget::Flow(_) => in_taint,
         }
     }
 
@@ -401,7 +403,7 @@ impl<'a> TaintSolver<'a> {
                 (self.graph.component_privilege(&cmp_key) == Privilege::Privileged)
                     .then_some(FlowViolation::PrivilegedSink(cmp_key))
             }
-            StepTarget::Flow(_) | StepTarget::Prose(_) => None,
+            StepTarget::Flow(_) => None,
         }
     }
 
@@ -435,8 +437,8 @@ impl<'a> TaintSolver<'a> {
     }
 
     fn eval_phase1_step(&mut self, state: &FlowState, step: &Step, step_in: Taint) -> Taint {
-        let run_out = match &step.target {
-            StepTarget::Flow(f_ref) if self.flows.contains_key(&f_ref.key()) => {
+        let run_out = match &step.run {
+            Some(StepTarget::Flow(f_ref)) if self.flows.contains_key(&f_ref.key()) => {
                 let target = f_ref.key();
                 let callee_clean = FlowState::new(target.clone(), Taint::Clean);
                 self.discover(callee_clean.clone());
@@ -454,7 +456,8 @@ impl<'a> TaintSolver<'a> {
                 }
                 self.read_joined_flow_out(&target, step_in)
             }
-            other => self.eval_non_flow_out_taint(other, step_in),
+            Some(target) => self.eval_non_flow_out_taint(target, step_in),
+            None => step_in,
         };
 
         // Recovery branches do not alter the caller's success-path `out_taint`, but we
@@ -474,7 +477,7 @@ impl<'a> TaintSolver<'a> {
     }
 
     /// Phase 1: monotone worklist converging `out_taint` for all reachable `(Flow, incoming_taint)`
-    /// states (discovering states across both `target` and `on_error` edges).
+    /// states (discovering states across both `run` and `on_error` edges).
     /// Phase 2: iterative multi-source backward sink propagation over the converged state graph.
     pub(crate) fn solve(
         mut self,
@@ -524,8 +527,8 @@ impl<'a> TaintSolver<'a> {
 
             let mut step_in = state.incoming;
             for step in steps {
-                let run_out = match &step.target {
-                    StepTarget::Flow(f_ref) if self.flows.contains_key(&f_ref.key()) => {
+                let run_out = match &step.run {
+                    Some(StepTarget::Flow(f_ref)) if self.flows.contains_key(&f_ref.key()) => {
                         let target = f_ref.key();
                         rev_edges
                             .entry(FlowState::new(target.clone(), step_in))
@@ -533,12 +536,13 @@ impl<'a> TaintSolver<'a> {
                             .insert(state.clone());
                         self.read_joined_flow_out(&target, step_in)
                     }
-                    other => {
-                        if let Some(sink) = self.direct_non_flow_violation(other, step_in) {
+                    Some(target) => {
+                        if let Some(sink) = self.direct_non_flow_violation(target, step_in) {
                             direct_violations.entry(state.clone()).or_insert(sink);
                         }
-                        self.eval_non_flow_out_taint(other, step_in)
+                        self.eval_non_flow_out_taint(target, step_in)
                     }
+                    None => step_in,
                 };
 
                 if let Some(err_target) = &step.on_error {
@@ -587,16 +591,26 @@ impl<'a> TaintSolver<'a> {
     }
 }
 
+/// `key`, followed by the owning component in parentheses for an operation or state.
+fn with_owner(graph: &Graph, key: &EntityKey) -> String {
+    match graph.entities.get(key).and_then(Entity::owner) {
+        Some(owner) => format!("{key} ({owner})"),
+        None => key.to_string(),
+    }
+}
+
 impl RuleRunner<'_> {
     /// Check privilege, integrity, and confidentiality boundaries across operations and flows (`security/taint`).
     pub(crate) fn check_taint(&mut self) {
-        let solver = TaintSolver::new(self.graph);
+        let graph = self.graph;
+        let solver = TaintSolver::new(graph);
         let mut flow_entities: Vec<(&EntityKey, &Entity, &FlowSpec)> = Vec::new();
 
         for (key, entity) in &self.graph.entities {
             match &entity.body {
                 EntityBody::Operation(op) => {
                     let privilege = solver.op_component_privilege(key);
+                    let owner = op.owner.key();
                     let sanitized = solver.is_sanitizer_gate(key);
                     let untrusted_in = solver.ingests_untrusted(key);
                     let introduces_taint = !sanitized && solver.op_introduces_taint(key);
@@ -606,7 +620,7 @@ impl RuleRunner<'_> {
                         self.emit(
                             Rule::SecurityTaint,
                             format!(
-                                "{key} in privileged component ingests untrusted input without sanitizing a scoped security/safety invariant"
+                                "{key} in privileged {owner} ingests untrusted input without sanitizing a scoped security/safety invariant"
                             ),
                             entity,
                         );
@@ -620,7 +634,8 @@ impl RuleRunner<'_> {
                         self.emit(
                             Rule::SecurityTaint,
                             format!(
-                                "{key} propagates untrusted input to privileged {priv_op} without an intermediate sanitizer gate (`sanitizes`)"
+                                "{key} propagates untrusted input to privileged {} without an intermediate sanitizer gate (`sanitizes`)",
+                                with_owner(graph, &priv_op)
                             ),
                             entity,
                         );
@@ -651,13 +666,14 @@ impl RuleRunner<'_> {
                         self.emit(
                             Rule::SecurityTaint,
                             format!(
-                                "{key} launders untrusted input via {callee_op} into `{st_integrity}` state {st_key} without an intermediate sanitizer gate (`sanitizes`)"
+                                "{key} launders untrusted input via {} into `{st_integrity}` state {st_key} without an intermediate sanitizer gate (`sanitizes`)",
+                                with_owner(graph, &callee_op)
                             ),
                             entity,
                         );
                     }
 
-                    // Clause 3b: Secret confidentiality exposure (direct reads/interface or via unguarded callees).
+                    // Clause 3b: Secret confidentiality exposure (direct reads/exposed_on or via unguarded callees).
                     if privilege == Privilege::Untrusted && !sanitized {
                         for st_ref in &op.reads {
                             let st_key = st_ref.key();
@@ -668,13 +684,13 @@ impl RuleRunner<'_> {
                                 self.emit(
                                     Rule::SecurityTaint,
                                     format!(
-                                        "{key} in untrusted component reads `secret` state {st_key} without sanitizing a scoped security/safety invariant"
+                                        "{key} in untrusted {owner} reads `secret` state {st_key} without sanitizing a scoped security/safety invariant"
                                     ),
                                     entity,
                                 );
                             }
                         }
-                        if let Some(iface_ref) = &op.interface {
+                        if let Some(iface_ref) = &op.exposed_on {
                             let iface_key = iface_ref.key();
                             if self.graph.entities.contains_key(&iface_key)
                                 && self.graph.data_confidentiality(&iface_key)
@@ -683,7 +699,7 @@ impl RuleRunner<'_> {
                                 self.emit(
                                     Rule::SecurityTaint,
                                     format!(
-                                        "{key} in untrusted component accesses `secret` interface {iface_key} without sanitizing a scoped security/safety invariant"
+                                        "{key} in untrusted {owner} accesses `secret` interface {iface_key} without sanitizing a scoped security/safety invariant"
                                     ),
                                     entity,
                                 );
@@ -695,7 +711,8 @@ impl RuleRunner<'_> {
                             self.emit(
                                 Rule::SecurityTaint,
                                 format!(
-                                    "{key} in untrusted component accesses `secret` {secret_target} via {callee_op} without an intermediate sanitizer gate (`sanitizes`)"
+                                    "{key} in untrusted {owner} accesses `secret` {secret_target} via {} without an intermediate sanitizer gate (`sanitizes`)",
+                                    with_owner(graph, &callee_op)
                                 ),
                                 entity,
                             );
@@ -713,7 +730,7 @@ impl RuleRunner<'_> {
             return;
         }
 
-        // Clause 2 & 3a (Flow.trigger + Flow.steps): two-phase iterative fixed-point analysis over
+        // Clause 2 & 3a (Flow.triggered_by + Flow.steps): two-phase iterative fixed-point analysis over
         // `(Flow, incoming_taint)` states, supporting sequential step propagation, isolated `on_error`
         // recovery branches, and cycle-safe recursive subflows without exponential blowup.
         let flow_roots: Vec<(&EntityKey, &Entity, FlowState)> = flow_entities
@@ -731,7 +748,8 @@ impl RuleRunner<'_> {
                     FlowViolation::PrivilegedSink(priv_target) => self.emit(
                         Rule::SecurityTaint,
                         format!(
-                            "{key} propagates untrusted input across steps into privileged {priv_target} without an intermediate sanitizer gate (`sanitizes`)"
+                            "{key} propagates untrusted input across steps into privileged {} without an intermediate sanitizer gate (`sanitizes`)",
+                            with_owner(graph, priv_target)
                         ),
                         entity,
                     ),
@@ -742,7 +760,8 @@ impl RuleRunner<'_> {
                     } => self.emit(
                         Rule::SecurityTaint,
                         format!(
-                            "{key} propagates untrusted input across steps into {op}, laundering it into `{integrity}` state {state} without an intermediate sanitizer gate (`sanitizes`)"
+                            "{key} propagates untrusted input across steps into {}, laundering it into `{integrity}` state {state} without an intermediate sanitizer gate (`sanitizes`)",
+                            with_owner(graph, op)
                         ),
                         entity,
                     ),

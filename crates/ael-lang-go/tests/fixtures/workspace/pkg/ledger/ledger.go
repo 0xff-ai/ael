@@ -5,7 +5,6 @@ type Account struct {
 }
 
 func (a *Account) Credit(amount int) int {
-	// @ael-label credit
 	a.Balance += amount
 	return a.Balance
 }

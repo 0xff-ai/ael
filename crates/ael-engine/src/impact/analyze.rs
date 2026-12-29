@@ -475,7 +475,7 @@ impl<'a> ImpactSnapshot<'a> {
             .unwrap_or(&empty);
         let file_verifiers = side
             .has_spec
-            .then(|| bound.verifier_entities_for_file_or_label(file, None))
+            .then(|| bound.verifier_entities_for_file(file))
             .flatten()
             .unwrap_or(&empty);
         let direct_entities: BTreeSet<_> = code_entities
@@ -528,12 +528,7 @@ impl<'a> ImpactSnapshot<'a> {
         for component in &components {
             component_chains.push(ImpactEvidenceChain::scoped(graph, component, None));
             for rule in graph.incoming(component) {
-                if rule.rel != EdgeRel::Scope
-                    || !matches!(
-                        rule.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint
-                    )
-                {
+                if rule.rel != EdgeRel::Scope || rule.src.kind != EntityKind::Invariant {
                     continue;
                 }
                 component_chains.push(ImpactEvidenceChain::scoped(
@@ -772,23 +767,18 @@ impl RawFileChange {
         rows
     }
 
-    // Labels and whole-file proofs can change without a declaration hash changing.
+    // Whole-file proofs can change without a declaration hash changing.
     fn verifier_change(
         &self,
         before: &ImpactSnapshot<'_>,
         after: &ImpactSnapshot<'_>,
-        tag: Option<&str>,
     ) -> Option<ImpactSymbolChange> {
         let (old, new) = self.paths();
         let mut entities: BTreeSet<&EntityKey> = BTreeSet::new();
         for (snapshot, path) in [(before, old), (after, new)] {
             if snapshot.side.has_spec
-                && let Some(found) = path.and_then(|file| {
-                    snapshot
-                        .side
-                        .bound
-                        .verifier_entities_for_file_or_label(file, tag)
-                })
+                && let Some(found) =
+                    path.and_then(|file| snapshot.side.bound.verifier_entities_for_file(file))
             {
                 entities.extend(found);
             }
@@ -803,18 +793,11 @@ impl RawFileChange {
         };
         let graph = side.bound.graph();
         let file = &self.path;
-        let (kind, symbol, detail) = match tag {
-            Some(tag) => (
-                "label",
-                format!("@ael-label {tag}"),
-                format!("verifier label `@ael-label {tag}`"),
-            ),
-            None => (
-                "file",
-                file.clone(),
-                format!("whole-file verifier (kind: file) `{file}`"),
-            ),
-        };
+        let (kind, symbol, detail) = (
+            "file",
+            file.clone(),
+            format!("whole-file verifier (kind: file) `{file}`"),
+        );
         let change_kind = match self.status {
             ImpactChangeStatus::Added => ImpactSymbolChangeKind::Added,
             ImpactChangeStatus::Deleted => ImpactSymbolChangeKind::Deleted,
@@ -853,38 +836,6 @@ impl RawFileChange {
             observed_importers: None,
         })
     }
-}
-
-fn label_hashes<'a>(
-    index: &'a SymbolIndex,
-    file: Option<&str>,
-) -> BTreeMap<&'a str, Vec<Option<&'a str>>> {
-    let mut out: BTreeMap<&'a str, Vec<Option<&'a str>>> = BTreeMap::new();
-    for label in file.into_iter().flat_map(|f| index.file_labels(f)) {
-        out.entry(label.tag.as_str())
-            .or_default()
-            .push(label.scope_hash.as_deref());
-    }
-    for hashes in out.values_mut() {
-        hashes.sort_unstable();
-    }
-    out
-}
-
-fn changed_label_tags(
-    before_index: &SymbolIndex,
-    old_file: Option<&str>,
-    after_index: &SymbolIndex,
-    new_file: Option<&str>,
-) -> BTreeSet<String> {
-    let before = label_hashes(before_index, old_file);
-    let after = label_hashes(after_index, new_file);
-    before
-        .keys()
-        .chain(after.keys())
-        .filter(|&tag| before.get(tag) != after.get(tag))
-        .map(|&tag| tag.to_owned())
-        .collect()
 }
 
 type ImportEdges = BTreeMap<(String, String), BTreeSet<SourceLoc>>;
@@ -1095,20 +1046,13 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
     let head_snapshot = ImpactSnapshot::new(after, &after_paths);
 
     let mut symbols = Vec::new();
-    let mut changed_labels = Vec::with_capacity(changes.len());
     for change in &changes {
         let class = file_classes[&change.path];
         let mut rows = change.changed_symbols(class, &base_snapshot, &head_snapshot);
-        let (old_file, new_file) = change.paths();
-        let tags = changed_label_tags(before.index, old_file, after.index, new_file);
-        for tag in &tags {
-            rows.extend(change.verifier_change(&base_snapshot, &head_snapshot, Some(tag)));
-        }
         if rows.is_empty() {
-            rows.extend(change.verifier_change(&base_snapshot, &head_snapshot, None));
+            rows.extend(change.verifier_change(&base_snapshot, &head_snapshot));
         }
         symbols.extend(rows);
-        changed_labels.push(tags);
     }
     symbols.sort_by(|a, b| {
         (&a.file, &a.symbol, a.lines, a.change).cmp(&(&b.file, &b.symbol, b.lines, b.change))
@@ -1128,10 +1072,9 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
     let unmodeled = collect_unmodeled_changes(&file_rows, &file_classes, &symbols, after, partial);
 
     let changed_obligations = if after.has_spec && !partial {
-        let touched =
-            collect_touched_entities(&changes, &changed_labels, before, after, |change| {
-                change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes)
-            });
+        let touched = collect_touched_entities(&changes, before, after, |change| {
+            change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes)
+        });
         Some(head_snapshot.bindings.summarize_obligations(
             after.bound.graph(),
             &touched,
@@ -1245,7 +1188,6 @@ fn span_intersects_lines(span: &SymbolSpan, lines: &BTreeSet<usize>) -> bool {
 
 fn collect_touched_entities(
     raw_changes: &[RawFileChange],
-    changed_labels: &[BTreeSet<String>],
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
     mut changed_lines: impl FnMut(&RawFileChange) -> ChangedLines,
@@ -1284,7 +1226,7 @@ fn collect_touched_entities(
         }
     }
 
-    for (change, tags) in raw_changes.iter().zip(changed_labels) {
+    for change in raw_changes {
         if change.is_spec() {
             continue;
         }
@@ -1307,28 +1249,10 @@ fn collect_touched_entities(
                     seeds.extend(found.iter().cloned());
                 }
             }
-            // Resolved sites constrain repeated label names to the binding's ownership scope.
-            if let Some(file_bindings) = side.bound.file_bindings(file) {
-                for site in &file_bindings.sites {
-                    if site.label.as_ref().is_none_or(|label| {
-                        edited.contains(&label.line) || tags.contains(&label.tag)
-                    }) {
-                        seeds.insert(site.entity.parse().expect("binding site has an entity key"));
-                    }
-                }
-            }
-            if side.has_spec {
-                if let Some(found) = side.bound.verifier_entities_for_file_or_label(file, None) {
-                    seeds.extend(found.iter().cloned());
-                }
-                for tag in tags {
-                    if let Some(found) = side
-                        .bound
-                        .verifier_entities_for_file_or_label(file, Some(tag))
-                    {
-                        seeds.extend(found.iter().cloned());
-                    }
-                }
+            if side.has_spec
+                && let Some(found) = side.bound.verifier_entities_for_file(file)
+            {
+                seeds.extend(found.iter().cloned());
             }
         }
     }
@@ -1355,7 +1279,7 @@ fn collect_touched_entities(
                     | EdgeRel::Satisfies
                     | EdgeRel::Preserves
                     | EdgeRel::Sanitizes
-                    | EdgeRel::Component
+                    | EdgeRel::Owner
             ) {
                 queue.push(edge.dst.clone());
             }
@@ -1469,44 +1393,6 @@ mod tests {
     }
 
     #[test]
-    fn seeds_only_the_edited_label_body_in_a_shared_file() {
-        let mut repo = TestRepo::new();
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"labels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        )
-        .with_kcl_mod("labels", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Alpha." }
-ael.Operation(ref.component("core"), "beta") { title = "Beta", statement = "Beta." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("alpha")) { code = [impl.label("alpha")] }
-impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")] }
-"#,
-            ),
-        );
-        let source = "pub fn first() -> i32 {\n    // @ael-label alpha\n    1\n}\npub fn second() -> i32 {\n    // @ael-label beta\n    2\n}\n";
-        repo.write("src/lib.rs", source);
-        repo.commit("two labeled bodies");
-        repo.write("src/lib.rs", &source.replace("    1", "    3"));
-
-        let report = diff_impact(&repo);
-        let ids: Vec<_> = report
-            .changed_obligations
-            .unwrap()
-            .touched
-            .into_iter()
-            .map(|r| r.entity.id.to_string())
-            .collect();
-        assert!(ids.iter().any(|id| id == "core::alpha"), "{ids:?}");
-        assert!(!ids.iter().any(|id| id == "core::beta"), "{ids:?}");
-    }
-
-    #[test]
     fn propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits() {
         let mut repo = TestRepo::new();
         repo.write(
@@ -1514,29 +1400,41 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")]
             "[package]\nname = \"owner_shift\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("owner_shift", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.component("providers")] }
-ael.Component("providers") { title = "Providers", statement = "Providers." }
-ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
-impl.Bind(ref.component("providers")) { code = [impl.glob("src/providers/**")] }
-impl.Bind(ref.component("special")) { code = [impl.symbol("special_hook")] }
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub mod caller;\npub mod providers;\n")
-        .write("src/providers/mod.rs", "pub mod a;\npub mod b;\n")
-        .write(
-            "src/providers/a.rs",
-            "pub fn helper_a() {}\npub fn special_hook() {}\n",
-        )
-        .write("src/providers/b.rs", "pub fn helper_b() {}\n")
-        .write(
-            "src/caller.rs",
-            "use crate::providers::b::*;\npub fn call() { helper_b(); }\n",
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("caller") {
+                    title = "Caller"
+                    statement = "Caller."
+                    uses = [ref.Component("providers")]
+                    binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
+                }
+                ael.Component("providers") { title = "Providers", statement = "Providers.", binds = [impl.Bind {code = [impl.Glob("src/providers/**")]}] }
+                ael.Component("special") {
+                    title = "Special"
+                    statement = "Symbol-claimed component."
+                    binds = [impl.Bind {code = [impl.Symbol("special_hook")]}]
+                }
+
+                //- src/lib.rs
+                pub mod caller;
+                pub mod providers;
+
+                //- src/providers/mod.rs
+                pub mod a;
+                pub mod b;
+
+                //- src/providers/a.rs
+                pub fn helper_a() {}
+                pub fn special_hook() {}
+
+                //- src/providers/b.rs
+                pub fn helper_b() {}
+
+                //- src/caller.rs
+                use crate::providers::b::*;
+                pub fn call() { helper_b(); }
+            "#,
         );
         repo.commit("baseline");
 

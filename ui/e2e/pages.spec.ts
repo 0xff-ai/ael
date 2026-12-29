@@ -88,7 +88,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   await expect(sheet.locator('pre code span[style]').first()).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('redis-persistence.png') });
 
-  await page.goto('./w/redis/e/operation.persistence%3A%3Aaof_flush');
+  await page.goto('./w/redis/e/operation.aof_flush');
   await doc.getByRole('button', { name: /^code/i }).click();
   await doc.getByRole('button', { name: 'Source', exact: true }).first().click();
   await expect(doc.locator('pre code span[style]').first()).toBeVisible();
@@ -242,10 +242,10 @@ test('the source pane stays where the reader put it', async ({ page }) => {
   expect(Math.abs((await pane.evaluate((el) => el.scrollTop)) - kept)).toBeLessThan(40);
 });
 
-test('findings and label anchors sit on their lines; the tree marks the file and opens by keyboard', async ({
+test('findings sit on their lines; the tree marks the file and opens by keyboard', async ({
   page,
 }) => {
-  // The snapshots carry no located finding and no label anchor: give pager.c one of each.
+  // The snapshots carry no located finding: give pager.c one.
   await page.route('**/demo-data/w/sqlite/check.json', async (route) => {
     const json = await (await route.fetch()).json();
     json.diagnostics = [
@@ -261,21 +261,6 @@ test('findings and label anchors sit on their lines; the tree marks the file and
     ];
     await route.fulfill({ json });
   });
-  await page.route('**/demo-data/w/sqlite/anchors.json', async (route) => {
-    const json = await (await route.fetch()).json();
-    json.push({
-      anchor: '@ael-label hot_journal',
-      dirty: true,
-      start_line: 640,
-      end_line: 640,
-      entity: { kind: 'component', id: 'pager' },
-      file: 'src/pager.c',
-      pinned: 'label',
-      purpose: 'Hot-journal rollback on open.',
-      qualified: '@ael-label hot_journal',
-    });
-    await route.fulfill({ json });
-  });
   await page.goto('./w/sqlite/file/src/pager.c?theme=light&order=file&marks=health#L619-L706');
   const pane = page.getByTestId('source-pane');
   const finding = pane.locator('[data-finding="error"]');
@@ -286,12 +271,7 @@ test('findings and label anchors sit on their lines; the tree marks the file and
   const flagged = await pane.locator('[data-line="625"]').boundingBox();
   const box = await finding.boundingBox();
   expect(box !== null && flagged !== null && box.y >= flagged.y + flagged.height - 1).toBe(true);
-  const label = pane.locator('[data-anchor-kind="label"]');
-  await expect(label).toBeVisible();
-  await expect(label).toContainText('@ael-label hot_journal');
-  await expect(label).toContainText('Hot-journal rollback on open.');
-  await expect(label).toContainText('dirty');
-  await page.screenshot({ path: test.info().outputPath('findings-and-labels.png') });
+  await page.screenshot({ path: test.info().outputPath('findings.png') });
 
   // The tree marks the file with the hazard; arrows move, Enter opens.
   const files = page.getByRole('navigation', { name: 'Files' });

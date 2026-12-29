@@ -3,11 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::path::PathBuf;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_with::{DefaultOnNull, DeserializeFromStr, SerializeDisplay, serde_as};
+use serde_with::{DefaultOnNull, DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
 
 use crate::context::WorkspaceContext;
 use crate::diagnostics::{Diagnostic, Severity, SourceLoc};
@@ -23,7 +22,7 @@ fn deserialize_null_base<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::E
     Ok(Option::<String>::deserialize(d)?.unwrap_or_else(default_base))
 }
 
-/// Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.
+/// Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] ID.
 ///
 /// Unrecognized strings (including category names like `"drift"` or wildcards like `"*"`) are
 /// preserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`
@@ -64,7 +63,7 @@ impl WaiverRule {
                 Diagnostic::new(
                     Rule::SpecInvalidWaiver,
                     format!(
-                        "{change_id} declares waiver for unknown or overly broad rule `{raw}` (waivers must name a single explicit waivable rule slug)"
+                        "{change_id} declares waiver for unknown or overly broad rule `{raw}` (waivers must name a single explicit waivable rule ID)"
                     ),
                 )
                 .with_loc(loc),
@@ -98,7 +97,7 @@ pub struct Waiver {
     pub reason: String,
 }
 
-/// Active multi-PR migration envelope loaded from `.ael/changes/<slug>.k`.
+/// Active multi-PR migration envelope loaded from `.ael/changes/<id>.k`.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -125,8 +124,50 @@ pub struct Change {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub waivers: Vec<Waiver>,
+    /// Provenance only: no wire format has it.
     #[serde(skip)]
-    pub source_file: Option<PathBuf>,
+    pub locs: ChangeLocs,
+}
+
+/// Authored lines of one [`Change`], for diagnostics.
+///
+/// A reference without an entry falls back to the declaration.
+#[serde_as]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeLocs {
+    pub declaration: Option<SourceLoc>,
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub motivated_by: BTreeMap<EntityKey, SourceLoc>,
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub deprecates: BTreeMap<EntityKey, SourceLoc>,
+    /// Parallel to [`Change::waivers`], or empty.
+    pub waivers: Vec<WaiverLocs>,
+}
+
+/// Authored lines of one [`Waiver`], for diagnostics.
+#[serde_as]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaiverLocs {
+    pub declaration: Option<SourceLoc>,
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub scope: BTreeMap<EntityKey, SourceLoc>,
+}
+
+impl ChangeLocs {
+    /// Every recorded location, for path rewriting.
+    pub fn locs_mut(&mut self) -> impl Iterator<Item = &mut SourceLoc> {
+        let waivers = self.waivers.iter_mut().flat_map(|waiver| {
+            waiver
+                .declaration
+                .iter_mut()
+                .chain(waiver.scope.values_mut())
+        });
+        self.declaration
+            .iter_mut()
+            .chain(self.motivated_by.values_mut())
+            .chain(self.deprecates.values_mut())
+            .chain(waivers)
+    }
 }
 
 /// Portable, unvalidated indexing settings parsed from `.ael/kcl.mod`.
@@ -167,7 +208,7 @@ pub struct Workspace {
 
 impl Workspace {
     /// Assemble a compiled [`Workspace`] and run canonical workspace-level static validation
-    /// (`Change` reference/waiver validation and change-aware `lint/challenged-assumption`).
+    /// (`Change` reference/waiver validation).
     #[must_use]
     pub fn new(context: WorkspaceContext, graph: Graph, active_changes: Vec<Change>) -> Self {
         let mut ws = Self {
@@ -180,12 +221,11 @@ impl Workspace {
         ws
     }
 
-    /// Append workspace-level static diagnostics (`Change` reference/waiver validation and
-    /// change-aware `lint/challenged-assumption` tracking) to `self.graph.diagnostics`.
+    /// Append workspace-level static diagnostics (`Change` reference/waiver validation) to
+    /// `self.graph.diagnostics`.
     pub fn validate_static(&mut self) {
-        let mut extra = self.validate_changes();
-        extra.extend(self.evaluate_challenged_assumptions());
-        self.graph.diagnostics.extend(extra);
+        let diagnostics = self.validate_changes();
+        self.graph.diagnostics.extend(diagnostics);
     }
 
     /// True when the workspace declares at least one entity or Context declaration (`ael.System`
@@ -265,7 +305,7 @@ mod tests {
     fn compile_errors_filters_schema_and_import_isolation_errors_only() {
         let diags = vec![
             Diagnostic::new(Rule::SpecSchema, "bad schema").with_loc(Some(SourceLoc {
-                file: PathBuf::from(".ael/broken/bad.k"),
+                file: ".ael/broken/bad.k".into(),
                 line: 12,
             })),
             Diagnostic::new(Rule::SpecImportIsolation, "disallowed import"),

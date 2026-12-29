@@ -33,6 +33,14 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Invariants can state when they hold. Declare the settings that
+  matter by extending `ael.Regime` in `.ael/ext/`, then list the combinations in
+  `holds_in`; any one is enough. `ael inspect`, `ael contract`, `ael map`,
+  `ael vet` and the Workbench show the condition with the statement.
+- `ael diff` reports a guarantee that now holds in fewer regimes as breaking, and
+  one that holds in more as a change.
+- `ael check` warns about a regime field that no `holds_in` uses
+  (`lint/unused-regime-field`).
 - `ael diff --fail-on=review-required` exits 1 on verifier re-pins and every
   other change that needs review, so CI can block them. `--fail-on=breaking` is
   the new spelling of `--fail-on-breaking`, which still works
@@ -51,9 +59,215 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** the bindings of an entity move into the entity, as one list `binds`
+  with one `Bind` per pack: `binds = [impl.Bind {code = [impl.Symbol("auth::verify")]}]`.
+  Standalone `impl.Bind(ref.Component("gateway")) {...}` blocks no longer compile,
+  and `security.Bind` in the same list replaces `security.Label`. The fields of both
+  stay the same. Move each block into the entity it names and drop the reference.
+  Join several blocks of one entity into one, because a second `Bind` of a pack is
+  an error. `ael check` rejects a leftover block at its line, and points to the
+  anchor or the `Bind` in every finding about one. A field that the kind of entity
+  cannot have, such as `gaps` on a component, is now `spec/invalid-bind` instead of
+  `spec/schema`. `ael diff` cannot compare against a revision that still uses the
+  old blocks.
+- **Breaking:** `triggered_by` on `ael.Flow` replaces `trigger` and `watches`. It
+  lists the operations, states and externs that start the flow, each with an
+  optional `condition`:
+  `triggered_by = [ref.State("wal", condition = "It exceeds 1,000 frames.")]`. It
+  accepts no text: describe a timer or a person in `statement`. JSON reports use
+  `triggered_by` for the field and for the relation.
+- **Breaking:** every entry of `Flow.steps` is an `ael.Step`. It has `run`, the operation,
+  flow, component or extern that the step runs, `action`, a description, or both:
+  `ael.Step {run = ref.Operation("append"), action = "Adds the entry."}` replaces
+  `ael.Step(ref.Operation("append")) {action = "Adds the entry."}`,
+  `ael.Step {run = ref.Operation("append")}` replaces a bare reference, and
+  `ael.Step {action = "Adds the entry."}` replaces a text. A step that only has an
+  `action` can now have `on_error`. `ael check` rejects each old step at its line and
+  shows the new form. JSON reports write every step as an object with these fields.
+- **Breaking:** `ael check` reports an operation in `Transition.via` that does not list the
+  state in its `writes` (`arch/undeclared-write`). Until now such an operation could
+  change a state that belongs to another component without an error from
+  `arch/state-access`. Add the state to `writes`.
+- **Breaking:** AEL uses one word, ID, for what identifies an entity or a rule. The argument
+  of a declaration is called `_id`, and that of a `ref` function `id` (`_name` and `name`
+  for a phase). Positional arguments such as `ref.Component("wal")` work as before, and
+  `ael check` rejects the old keyword at its line. Rules in `ael doc rules --json` have an `id`.
+- **Breaking:** an `ael.Operation` or `ael.State` has its own ID and names its
+  component in the new required field `owner`:
+  `ael.Operation("append") {owner = ref.Component("wal"), ...}` replaces
+  `ael.Operation(ref.component("wal"), "append")`, and `ref.Operation("append")` and
+  `ref.State("wal_file")` replace `ref.component("wal").operation("append")` and
+  `ref.component("wal").state("wal_file")`. The entity is `operation.append` instead
+  of `operation.wal::append`, so its name must be unique among the operations of
+  the whole spec. `ael check` rejects the old notation at its line and reports a
+  duplicate name with both locations. An extension of either kind takes
+  `[_id: str]` and sets `id = _id`. Run `ael pin` after the change: it renames the entries
+  of `.ael/ael.pins`, keeps their hashes, and lists any that differ. Until
+  then `ael check` warns that it does not compare the old entries with the code.
+  `ael history` follows an entity across the change. Moving an operation to another component
+  no longer changes its ID, and `ael diff` lists it as a breaking change of `owner`.
+  JSON reports use `owner` for the field and the relation, and operations in
+  `ael contract` and added or removed entities in `ael diff` name it too. `ael diff`
+  cannot compare against a revision with the old notation.
+- **Breaking:** a reference is spelled like the declaration it refers to, with `ael`
+  replaced by `ref`: `ref.Component("wal")` for `ael.Component("wal")`,
+  `ref.Decision("log_first")`, `ref.Phase("open")`. The lowercase constructors, such
+  as `ref.component`, are gone, and `ael check` reports each leftover at its line.
+  `ref.Extern("etcd")` is new and refers to `ael.Extern("etcd")`. It takes the same
+  `purpose`, `per` and `reason` as `ref.Component`. `ael check` rejects
+  `ref.Component` for an extern and `ref.Extern` for a component, and names the one
+  to write. An extern can no longer be the `parent` of a component or own an
+  operation or a state. IDs, JSON reports, URLs and pins do not change:
+  `component.etcd` stays. `ael diff` cannot compare against a revision that still
+  uses the lowercase constructors.
+- **Breaking:** the anchors of `ael.impl` are written like every other declaration:
+  `impl.Symbol("wal::append")`, `impl.Glob`, `impl.File` and
+  `impl.Package`. The name, pattern or path is the only argument, and a purpose
+  goes in the block: `impl.File("Cargo.toml") {purpose = "Pins the format version."}`.
+  The functions `impl.symbol`, `impl.glob`, `impl.file` and
+  `impl.package` are gone, and `ael check` reports each leftover at its line. An
+  empty `purpose`, which used to be dropped, is now an error. `ael check` reports an
+  empty name at the line of the anchor instead of line 1. JSON reports do not
+  change, but `ael diff` cannot compare against a revision that still uses the
+  functions.
+- **Breaking:** the phases of an `ael.State` are declarations, and transitions refer
+  to them: `phases = [ael.Phase("open"), ael.Phase("sealed")]` and
+  `ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), ...}`. Plain
+  strings no longer compile. A phase can have a `statement` that says what is
+  allowed or guaranteed in it, which `ael inspect` and the Workbench show and
+  `ael diff` lists for review when it is reworded. `ael check` now rejects a
+  duplicate phase, and reports an undeclared one at the line of the transition with
+  the phases the state declares. In JSON reports, a phase is an object with a
+  `name` and an optional `statement`, and `from` and `to` are objects with a `name`.
+  `ael diff` cannot compare against a revision that still uses strings.
+- **Breaking:** every `ael.State` needs a `guarantees` block that says what a
+  reader can count on: `durability` (what survives a failure), `isolation` (what
+  a reader sees while someone else accesses the data) and, only with
+  `derived_from`, `freshness` (how far behind its source a copy can be). It
+  replaces `form`, `persistence`, `concurrency`, `consistency` and `invalidation`,
+  which no longer compile. Move a mechanism worth keeping to `description`, and
+  write ordering or retention as an `Invariant` that the state `preserves`. See
+  "What a state guarantees" in `ael doc authoring`. `ael inspect` and
+  the Workbench show the answers. `ael diff` lists a reworded answer for review
+  and cannot compare against a revision that still uses the removed fields.
+- **Breaking:** `exposed_on` replaces `interface` on `ael.Operation` and names the
+  interface through which callers reach the operation:
+  `exposed_on = ref.Interface("command_line")`. Rename the field. Its type and every
+  rule stay the same, and `ael check` rejects a leftover `interface` at its line.
+  JSON reports use `exposed_on` for the field and the relation, and an interface
+  "exposes" its operations in `ael inspect` and the Workbench. `ael diff` cannot
+  compare against a revision that still sets `interface`
+  ([#254](https://github.com/0xff-ai/ael/issues/254)).
+- `ael diff --json` names the edited `field` of each contract text change, and the
+  text output shows it.
+- `ael map` lists the ID of every requirement, decision and flow, instead of the
+  first 12 of each in alphabetical order. `ael map --json` no longer has an
+  `omitted` count beside `ids`.
+- **Breaking:** `ael.Extern("etcd")` declares a dependency outside the repository
+  and replaces `external = True` on `ael.Component`, which no longer compiles. It
+  accepts `implements` besides the shared entity fields. Refer to
+  it with `ref.Extern("etcd")`. `ael diff` refuses a base revision that still uses
+  `external = True`.
+- A `forbids` entry can name a requirement as the reason for a boundary, besides
+  an invariant or a decision.
+- An `impl.Symbol` of an operation, state, interface or flow now also finds code
+  in files that another component owns: `ael check` looks in the component's own
+  files first, and in all production code when nothing matches there. Ownership
+  and boundaries do not change, and `ael inspect` names the owner next to the
+  location.
+- `ael check` and `ael scan --anchors` suggest the shortest name that is unique,
+  such as `impl.Symbol("wal::init")`. This now works in C too. For an ambiguous
+  name, `ael check` lists each candidate with its longer name and location, and
+  no longer presents the first one as the fix.
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).
+
+### Removed
+
+- **Breaking:** `mode` on `ael.Flow` and `FlowMode` are gone. Delete it. The
+  check that `recovery` requires `recovers` is gone; `recovers` stays optional.
+- **Breaking:** `impl.label`, `@ael-label` comments, label pins and the rule
+  `drift/label-modified` are gone. Bind a test that fails without the marked
+  code. To keep a hash of the code itself, list its function in `verifiers`.
+- **Breaking:** `status` on `ael.Assumption`, `AssumptionStatus` and the rule
+  `lint/challenged-assumption` are gone. Delete the field, and list the assumption
+  in `motivated_by` of a `Change`.
+- **Breaking:** `delivery` on `ael.Interface` is gone. Delete it and write an
+  `ael.Invariant` that the interface lists in `preserves`.
+- **Breaking:** `runtime` on `ael.Component` and `ael.Extern` is gone. Delete
+  it; a rule about where code runs is an `ael.Invariant`.
+- **Breaking:** `effects` on operations and flows, `ael.EffectSpec` and the rule
+  `arch/forbidden-effect` are gone. Delete the field, and write an `ael.Invariant`
+  with a test where an operation or flow must not block. `ael check` rejects a
+  leftover `effects` at its line, and JSON reports no longer include `effects`,
+  `forbidden_effects` or `direct_effects`.
+- **Breaking:** `ael.Use` and `consumes` on `ael.Component` are gone, and `uses`
+  takes over both. It lists components and interfaces, each with an optional
+  `purpose`: `ref.Extern("etcd", purpose = "Stores cluster objects.")` or
+  `ref.Interface("cni", purpose = "Configures pod networking.")`. Move the
+  entries of `consumes` and `via` to `uses`, and drop `parts`. `ael check`
+  rejects leftovers at their line and `purpose` outside `uses`, but no longer
+  checks that the used component implements the interface. An interface in `uses`
+  does not permit an import of the component that implements it. In JSON reports,
+  an entry is the reference itself with `purpose` beside its `id`, and the
+  `consumes` and `uses_part` relations are gone. `ael diff` cannot compare
+  against a revision that still declares either.
+- **Breaking:** `visibility` on `ael.Component`, with the `arch/visibility` rule.
+  AEL checked it only between declarations in the spec, never against imports.
+  Delete the field and any waiver of the rule. `ael check` rejects a leftover
+  `visibility` at its line, and `ael diff` cannot compare against a revision that
+  still sets it. `parent` stays, and children still inherit its `forbids`.
+  Nothing protects a formerly internal component by default: a new component can
+  use it until you forbid that, in the component or in a parent it shares with
+  others. Unlike `visibility`, `forbids` is also checked against imports:
+  `forbids = [ref.Extern("etcd", reason = "Only the API server talks to etcd.")]`.
+- **Breaking:** a symbol anchor no longer takes a `file`. Delete the argument, and
+  add the qualifiers that `ael check` lists if it then reports an ambiguity.
+  `ael check` rejects a leftover `file` at its line. When no name is unique,
+  such as for the same function in `view.ts` and `view.tsx`, bind `impl.File`.
+  JSON reports name the symbol without `file#`. The Workbench
+  in the browser locates symbols from `.ael/ael.pins`, so it leaves out unpinned
+  ones. `ael diff` cannot compare against a revision that still passes a `file`.
+- **Breaking:** `ael.Forbid` is gone. `forbids` is a list of references, and
+  the explanation is an argument: `ref.Component("api", per = ref.Decision("log_first"))`
+  or `ref.Component("ui", reason = "...")`. `per` takes one reference, not a
+  list. `ael check` reports either argument outside `forbids`. In JSON reports,
+  a `forbids` entry is the reference itself with `per` and `reason` beside its
+  `id`, and `per` is one value. `ael diff` cannot compare against a revision
+  that still declares a `Forbid`.
+- **Breaking:** `allow_explicit_type_only_imports` is gone, and one rule replaces
+  it. `forbids` covers dependencies that exist when the program runs, so
+  `import type`, `export type` and `import("x").T` in TypeScript never count, as
+  imports under `if TYPE_CHECKING:` in Python already did not. A spec can no
+  longer forbid a type-only import; give shared types their own component
+  instead. An inline `import { type T }` can still load its module, so it now
+  counts for external packages as it does for files in the repository. Write
+  `import type { T }` to avoid the finding. `ael vet` no longer lists an
+  undeclared edge that has only type-only imports.
+- **Breaking:** the `Config` kind, `ConfigGate` and the `when` gates on
+  constraints, invariants, operations and flows are gone, along with
+  `spec/config-gate` and `vet/unconditioned-config-ref`. State the condition
+  with `holds_in` on the guarantee, drop gates on operations and flows, and
+  delete `config.*` entries from `.ael/ael.pins` before running `ael pin`.
+  `ael diff` cannot compare against a revision that still declares a `Config`.
+- **Breaking:** `ael.Measure`, `ael.Bound`, `ref.measure`, the `bounds` field of
+  requirements, constraints and invariants, and `measures` on tradeoff sides,
+  with the `lint/unverified-measure` rule. Write the limit in the `statement`,
+  such as "completes within 400 ms at p99 under peak load", and bind the
+  benchmark to that entity. Delete `measure.*` entries from `.ael/ael.pins`
+  before running `ael pin`. `ael diff` cannot compare against a revision that
+  still declares a `Measure` or a `Bound`, lists a changed limit as reworded text
+  for review, and no longer reports a loosened one as breaking.
+- **Breaking:** `ael.Constraint`, `ref.constraint` and the constraint categories
+  are gone, along with the constraint sections of `ael map`, `ael contract` and
+  the Workbench. Make a property that one state or step of the running system
+  could break an `ael.Invariant`, with an entity that `preserves` it. Make
+  anything else that is imposed an `ael.Requirement`, with an entity that
+  `satisfies` it. Move a fact about an external system to its `statement`.
+  `ael diff` cannot compare against a revision that still declares a
+  `Constraint`, and a forbidden import that cites no rule in `per` no
+  longer names a decision.
 
 ### Fixed
 
@@ -75,6 +289,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Python standard library import such as `import io` no longer gets a
   `source_roots` warning when a first-party module shares its name
   ([#210](https://github.com/0xff-ai/ael/issues/210)).
+- `ael check` reports a reference to an entity that does not exist at the line of
+  the reference, not at the start of the declaration. Errors in a `change.Change`
+  point to the reference, the waiver or the Change, instead of line 1 of the file.
+- `ael check` and `ael pin` accept a pin file with entries for a kind of entity
+  that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
+  `ael pin` removes and lists them. Before, both stopped with an error, and the
+  entries had to be deleted by hand.
 
 ## [0.3.0] - 2026-12-16
 

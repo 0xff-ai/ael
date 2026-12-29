@@ -12,7 +12,6 @@ import {
   type OperationFootprint,
   type ParsedTradeoff,
   type StateSpec,
-  stepMeta,
   useTarget,
 } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
@@ -53,14 +52,9 @@ function layouts<C extends { name: string }, G extends Drawing>(
 
 it('draws the fixtures’ hard instances, under every measurer', () => {
   expect(stateCases.map((c) => c.name)).toEqual(
-    expect.arrayContaining(['redis state.rdb::rdb_child', 'sqlite state.pager::file_lock']),
+    expect.arrayContaining(['redis state.rdb_child', 'sqlite state.file_lock']),
   );
-  expect(new Set(flowCases.map((c) => c.spec.mode))).toEqual(
-    new Set(['pipeline', 'loop', 'reconcile', 'recovery']),
-  );
-  expect(
-    flowCases.some((c) => stepsOf(c.spec).some((s) => stepMeta(s).on_error !== undefined)),
-  ).toBe(true);
+  expect(flowCases.some((c) => stepsOf(c.spec).some((s) => s.on_error !== undefined))).toBe(true);
   expect(beamCases.length).toBeGreaterThan(0);
   expect(blastCases.filter((c) => c.footprint !== undefined).length).toBeGreaterThan(1);
   expect(GRAPH_WORKSPACES).toEqual(
@@ -102,7 +96,7 @@ describe('layoutStateRail', () => {
       expect(tally(notes)).toEqual(tally(conditions(c.spec)));
       // Every declared state once, on the line or off it.
       expect(tally([...g.stations, ...g.offLine].map((s) => s.state))).toEqual(
-        tally(c.spec.phases ?? []),
+        tally((c.spec.phases ?? []).map((p) => p.name)),
       );
       expect(g.width).toBeGreaterThanOrEqual(RAIL_WIDTH);
     },
@@ -111,8 +105,7 @@ describe('layoutStateRail', () => {
 
 // ---------------------------------------------------------------- FlowLine
 
-// The workspaces declare no on_error step; the flow-on-error scenario adds one. No captured flow
-// declares the effects it has, only ones it forbids; one case turns a forbid into a has.
+// The workspaces declare no on_error step; the flow-on-error scenario adds one.
 const flowCases = [...WORKSPACES, 'scenarios/flow-on-error'].flatMap((ws) => {
   const graph = fixtureGraph(ws);
   const flows = graph.byKind('flow');
@@ -127,15 +120,6 @@ const flowCases = [...WORKSPACES, 'scenarios/flow-on-error'].flatMap((ws) => {
       : [];
   });
 });
-const forbidding = flowCases.find((c) => (c.spec.effects?.forbids ?? []).length > 0);
-if (forbidding !== undefined) {
-  flowCases.push({
-    ...forbidding,
-    name: `${forbidding.name} (forbids as has)`,
-    spec: { ...forbidding.spec, effects: { has: forbidding.spec.effects?.forbids ?? [] } },
-  });
-}
-
 const stepsOf = (spec: FlowSpec) => spec.steps ?? [];
 
 describe('layoutFlowLine', () => {
@@ -146,21 +130,17 @@ describe('layoutFlowLine', () => {
       const steps = stepsOf(c.spec);
       expect(g.rows.map((r) => r.step)).toEqual(steps.map((_, i) => i));
       for (const row of g.rows) {
-        const raw = steps[row.step];
-        const run = raw === undefined ? undefined : stepMeta(raw).target;
+        const step = steps[row.step];
         const shown = row.content.content;
-        if (typeof run === 'string') {
-          expect(shown.kind === 'text' && shown.lines.join(' ')).toBe(stepText(run));
+        if (step?.run === undefined) {
+          expect(shown.kind === 'text' && shown.lines.join(' ')).toBe(stepText(step?.action ?? ''));
         } else {
-          expect(shown.kind === 'ref' && keyOf(shown.key)).toBe(run && keyOf(run));
+          expect(shown.kind === 'ref' && keyOf(shown.key)).toBe(keyOf(step.run));
         }
         expect(g.labels).toContain(row.content);
       }
-      // Each on_error branch once, naming its handler; the declared and forbidden effects once.
-      const handlers = steps.flatMap((s) => {
-        const onError = stepMeta(s).on_error;
-        return onError === undefined ? [] : [onError];
-      });
+      // Each on_error branch once, naming its handler.
+      const handlers = steps.flatMap((s) => (s.on_error === undefined ? [] : [s.on_error]));
       const branches = g.labels.filter(
         (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
       );
@@ -169,10 +149,6 @@ describe('layoutFlowLine', () => {
         l.content.kind === 'ref' ? [keyOf(l.content.key)] : [],
       );
       for (const h of handlers) expect(handlerRefs).toContain(keyOf(h));
-      const effects = c.spec.effects;
-      expect(
-        g.labels.flatMap((l) => (l.content.kind === 'stamp' ? [l.content.text] : [])).sort(),
-      ).toEqual([...(effects?.has ?? []), ...(effects?.forbids ?? [])].sort());
       // Within the declared width, the steps stacked top to bottom.
       expect(g.width).toBe(FLOW_WIDTH);
       const ys = g.rows.map((r) => r.y);
@@ -212,11 +188,6 @@ describe('layoutTradeoffBeam', () => {
         } else {
           expect(s.box.x).toBeGreaterThanOrEqual(g.fulcrum.x + g.fulcrum.w);
         }
-        expect(
-          tally(
-            s.measures.flatMap((l) => (l.content.kind === 'ref' ? [keyOf(l.content.key)] : [])),
-          ),
-        ).toEqual(tally((side?.measures ?? []).map(keyOf)));
       }
       expect(g.width).toBeGreaterThanOrEqual(BEAM_WIDTH);
       if (measurer !== 'wide') expect(g.width).toBe(BEAM_WIDTH);
@@ -228,10 +199,10 @@ describe('layoutTradeoffBeam', () => {
 
 const footprints = new Map<string, OperationFootprint>(
   [
-    'redis/context/operation.rdb.bgsave_cmd.json',
-    'self/context/operation.ael_engine.run_check.json',
+    'redis/context/operation.bgsave_cmd.json',
+    'self/context/operation.run_check.json',
     'self/context/component.ael_engine.json',
-    'self/context/state.ael_engine.engine_session.json',
+    'self/context/state.engine_session.json',
   ].flatMap((path) =>
     (fixture(path, ContextEnvelope).operation_footprints ?? []).map(
       (f) => [`${path.split('/')[0]} ${keyOf(f.operation)}`, f] as const,
@@ -254,12 +225,6 @@ const blastCases = WORKSPACES.flatMap((ws) => {
   });
 });
 
-const stamps = (labels: readonly Label[], tone: string) =>
-  tally(
-    labels.flatMap((l) =>
-      l.content.kind === 'stamp' && l.content.tone === tone ? [l.content.text] : [],
-    ),
-  );
 /** `a` without the entities `b` already names, by key. */
 const minus = (a: readonly EntityKey[] = [], b: readonly EntityKey[] = []) =>
   a.filter((x) => !b.some((y) => keyOf(y) === keyOf(x)));
@@ -275,26 +240,19 @@ describe('layoutBlastRadius', () => {
     (c, g) => {
       const s = g.sections;
       const f = c.footprint;
-      const direct = c.spec.effects?.has ?? [];
-      // Every read, write, effect, call and transitive extra shown exactly once.
+      // Every read, write, call and transitive extra shown exactly once.
       expect({
         reads: refs(s.reads),
         writes: refs(s.writes),
         calls: refs(s.calls),
-        direct: stamps(s.effects, 'direct'),
-        forbidden: stamps(s.effects, 'forbidden'),
         viaReads: refs(s.viaReads),
         viaWrites: refs(s.viaWrites),
-        inherited: stamps(s.viaEffects, 'inherited'),
       }).toEqual({
         reads: tally((c.spec.reads ?? []).map(keyOf)),
         writes: tally((c.spec.writes ?? []).map(keyOf)),
         calls: tally(union(c.spec.calls, f?.transitive_calls).map(keyOf)),
-        direct: tally(direct),
-        forbidden: tally(c.spec.effects?.forbids ?? []),
         viaReads: tally(minus(f?.transitive_reads, c.spec.reads).map(keyOf)),
         viaWrites: tally(minus(f?.transitive_writes, c.spec.writes).map(keyOf)),
-        inherited: tally((f?.transitive_effects ?? []).filter((e) => !direct.includes(e))),
       });
       for (const l of Object.values(s).flat()) {
         expect(g.labels.filter((x) => x === l)).toHaveLength(1);
@@ -327,7 +285,9 @@ const componentSpecs = (ws: string) =>
 
 const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
   [...specs].flatMap(([src, spec]) => [
-    ...(spec.uses ?? []).map((d) => `${src} uses ${keyOf(useTarget(d))}`),
+    ...(spec.uses ?? [])
+      .filter((d) => d.kind === 'component')
+      .map((d) => `${src} uses ${keyOf(useTarget(d))}`),
     ...(spec.forbids ?? []).map((d) => `${src} forbids ${keyOf(forbidTarget(d))}`),
     ...(spec.parent === undefined ? [] : [`${keyOf(spec.parent)} contains ${src}`]),
   ]);
@@ -340,7 +300,7 @@ describe('layoutBoundaryMatrix', () => {
       const specs = componentSpecs(c.ws);
       const order = g.rows.map((r) => keyOf(r.key));
       expect([...order].sort()).toEqual([...specs.keys()].sort());
-      // Every uses/forbids/contains relation exactly once, and nothing else.
+      // Every uses/forbids/contains relation between components exactly once, and nothing else.
       expect(g.marks.map((m) => `${order[m.row]} ${m.kind} ${order[m.col]}`).sort()).toEqual(
         expectedMarks(specs).sort(),
       );

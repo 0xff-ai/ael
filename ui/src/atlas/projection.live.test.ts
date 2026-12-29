@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { keyOf } from '../ael/keys';
+import { buildGraph } from '../ael/graph';
+import { type EntityKey, keyOf } from '../ael/keys';
+import type { Edge } from '../ael/schema';
 import { GRAPH_WORKSPACES } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
 import { type AtlasNode, interiorOf, levelOf, project, systemView } from './projection';
@@ -74,7 +76,43 @@ describe('atlas projection', () => {
   it('rolls an operation up to its component at the system level', () => {
     const graph = fixtureGraph('self');
     const system = project(graph, { kind: 'system' });
-    expect(system.standsFor.get('operation.ael_engine::run_check')).toBe('component.ael_engine');
+    expect(system.standsFor.get('operation.run_check')).toBe('component.ael_engine');
+  });
+
+  it('draws the use of an interface to the interface, and never to its implementer', () => {
+    const caller: EntityKey = { kind: 'component', id: 'caller' };
+    const store: EntityKey = { kind: 'component', id: 'store' };
+    const jobs: EntityKey = { kind: 'interface', id: 'jobs' };
+    const edges: Edge[] = [
+      { src: caller, rel: 'uses', dst: jobs },
+      { src: store, rel: 'implements', dst: jobs },
+    ];
+    const graph = buildGraph({
+      view: 'query',
+      query: '',
+      matches: [caller, store, jobs].map((key) => ({
+        entity: {
+          key,
+          title: key.id,
+          statement: 'Fixture.',
+          body:
+            key.kind === 'interface'
+              ? { Interface: { mechanism: 'api' as const } }
+              : { Component: { external: false } },
+        },
+        outgoing: edges.filter((e) => e.src === key),
+        incoming: edges.filter((e) => e.dst === key),
+      })),
+    });
+    const drawn = (ports: boolean) =>
+      project(graph, { kind: 'system' }, systemView(graph, undefined, ports)).edges.map(
+        (e) => e.id,
+      );
+    expect(drawn(true).sort()).toEqual([
+      'component.caller uses_interface interface.jobs',
+      'component.store implements interface.jobs',
+    ]);
+    expect(drawn(false)).toEqual([]);
   });
 
   it('reads a scope only when it names a component', () => {
@@ -83,7 +121,7 @@ describe('atlas projection', () => {
       kind: 'scope',
       component: 'component.ael_engine',
     });
-    expect(levelOf(graph, 'operation.ael_engine::run_check')).toEqual({ kind: 'system' });
+    expect(levelOf(graph, 'operation.run_check')).toEqual({ kind: 'system' });
     expect(levelOf(graph, 'component.nope')).toEqual({ kind: 'system' });
     // Nothing inside to draw.
     expect(interiorOf(graph, 'component.gix')).toEqual([]);

@@ -33,36 +33,38 @@ fn forbidden_repo(ignore: Option<&str>, caller: &[&str], targets: &[(&str, Bindi
             repo
         }
     };
-    let ids: Vec<_> = targets.iter().map(|(id, _)| id).collect();
+    let schema = |binding: &Binding| match binding {
+        Local(_) => "Component",
+        External(_) => "Extern",
+    };
+    let forbids = targets
+        .iter()
+        .map(|(id, binding)| format!("ref.{}({id:?})", schema(binding)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut body = format!(
-        r#"ael.Component("caller") {{ title="Caller", statement="Caller.", forbids=[ref.component(n) for n in {ids:?}] }}
-impl.Bind(ref.component("caller")) {{ code = [impl.glob(g) for g in {caller:?}] }}
+        r#"ael.Component("caller") {{ title="Caller", statement="Caller.", forbids=[{forbids}], binds = [impl.Bind {{code = [impl.Glob(g) for g in {caller:?}]}}] }}
 "#
     );
     for &(id, ref binding) in targets {
-        let external = if matches!(binding, External(_)) {
-            ", external=True"
-        } else {
-            ""
-        };
-        writeln!(
-            body,
-            r#"ael.Component("{id}") {{ title="Fixture", statement="Dependency."{external} }}"#
-        )
-        .unwrap();
-        let value = match binding {
-            Local(glob) => format!("code = [impl.glob({glob:?})]"),
-            External([]) => continue,
+        let schema = schema(binding);
+        let binds = match binding {
+            Local(glob) => format!("impl.Bind {{code = [impl.Glob({glob:?})]}}"),
+            External([]) => String::new(),
             External(names) => format!(
-                "code = [{}]",
+                "impl.Bind {{code = [{}]}}",
                 names
                     .iter()
-                    .map(|name| format!("impl.package({name:?})"))
+                    .map(|name| format!("impl.Package({name:?})"))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
         };
-        writeln!(body, "impl.Bind(ref.component({id:?})) {{ {value} }}").unwrap();
+        writeln!(
+            body,
+            r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency.", binds=[{binds}] }}"#
+        )
+        .unwrap();
     }
     repo.spec("system.k", &kcl(&body));
     repo
@@ -105,85 +107,94 @@ fn assert_drift(findings: &[ael_model::Diagnostic], file: &str, line: u64, messa
     assert_eq!(loc.file, std::path::Path::new(file), "{finding:?}");
     assert_eq!(loc.line, line);
 }
+/// Every `arch/forbidden-dep` finding as `(file, line, target component)`, sorted.
+fn forbidden_imports(engine: &mut Engine) -> Vec<(String, u64, String)> {
+    let report = engine.check(&CheckOptions::default()).unwrap();
+    let mut findings: Vec<_> = report
+        .diagnostics()
+        .iter()
+        .map(|diag| {
+            assert_eq!(diag.rule, Rule::ArchForbiddenDep, "{report:?}");
+            let loc = diag.loc.as_ref().unwrap();
+            // "`file` (component.caller) imports `x` (component.target), which ..."
+            let target = diag.message.split("(component.").nth(2).unwrap();
+            let target = target.split([')', ',']).next().unwrap();
+            let file = loc.file.to_string_lossy().replace('\\', "/");
+            (file, loc.line, target.to_owned())
+        })
+        .collect();
+    findings.sort();
+    findings
+}
+/// `forbids` covers dependencies that exist when the program runs. An import that is certain to be
+/// erased never counts, whatever its language and wherever its target lives.
 #[test]
-fn internal_forbid_can_skip_explicit_type_only_import_export_declarations() {
-    let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ael.Forbid(ref.component("private")) {
-        reason = "Keep implementation details private."
-        allow_explicit_type_only_imports = True
-    }]
-}
-ael.Component("private") { title = "Fixture", statement = "Private implementation." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
-"#),
-        )
-        .write(
-            "private/private.ts",
-            "export type Secret = string; export const value = 'secret';",
-        )
-        .write(
-            "app/main.ts",
-            r#"import type { Secret } from '../private/private';
-import { type Secret } from '../private/private';
-export type { Secret } from '../private/private';
-import { value } from '../private/private';
-"#,
-        );
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert_forbidden_imports(
-        &mut engine,
-        "app/main.ts",
-        &[(2, "private", ""), (4, "private", "")],
-    );
-}
-
-#[test]
-fn internal_forbid_counts_type_only_imports_by_default() {
-    let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ael.Forbid(ref.component("private")) {
-        reason = "Keep implementation details private."
-    }]
-}
-ael.Component("private") { title = "Fixture", statement = "Private implementation." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
-"#),
-        )
-        .write(
-            "private/private.ts",
-            "export type Secret = string; export const value = 'secret';",
-        )
-        .write(
-            "app/main.ts",
-            r#"import type { Secret } from '../private/private';
-import { type Secret } from '../private/private';
-export type { Secret } from '../private/private';
-import { value } from '../private/private';
-"#,
-        );
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert_forbidden_imports(
-        &mut engine,
-        "app/main.ts",
+fn forbids_ignore_erased_imports_of_repo_files_and_external_packages() {
+    let repo = forbidden_repo(
+        None,
+        &["app/**"],
         &[
-            (1, "private", ""),
-            (2, "private", ""),
-            (3, "private", ""),
-            (4, "private", ""),
+            ("private", Local("private/**")),
+            ("fs", External(&["node:fs"])),
+            ("subprocess", External(&[])),
         ],
+    );
+    fixture!(repo,
+        "private/api.ts" => "export type Secret = string;\nexport class Vault {}\n",
+        "private/secret.py" => "class Task: ...\n",
+        // Lines 2 and 5 name a class, so only the syntax says that the import is erased.
+        "app/erased.ts" => "import type { Secret } from '../private/api';
+import type { Vault } from '../private/api';
+import type * as Api from '../private/api';
+export type { Secret } from '../private/api';
+export type { Vault } from '../private/api';
+type Q = typeof import('../private/api');
+type I = import('../private/api').Vault;
+import type { Stats } from 'node:fs';
+import type * as Fs from 'node:fs';
+export type { Stats } from 'node:fs';
+type F = typeof import('node:fs');
+type S = import('node:fs').Stats;
+import type Legacy = require('node:fs');
+",
+        "app/erased.py" => "from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from private.secret import Task
+    import subprocess
+",
+        // `import { type T }` is emitted as `import {}` under `verbatimModuleSyntax`.
+        "app/inline.ts" => "import { type Secret } from '../private/api';
+export { type Secret } from '../private/api';
+import { type Stats } from 'node:fs';
+export { type Stats } from 'node:fs';
+",
+        "app/value.ts" => "import { Vault } from '../private/api';
+import { readFile } from 'node:fs';
+const kind = typeof import('node:fs');
+",
+        "app/value.py" => "from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    pass
+else:
+    import subprocess
+from private.secret import Task
+",
+    );
+    let mut engine = open_engine(&repo);
+    assert_eq!(
+        forbidden_imports(&mut engine),
+        [
+            ("app/inline.ts", 1, "private"),
+            ("app/inline.ts", 2, "private"),
+            ("app/inline.ts", 3, "fs"),
+            ("app/inline.ts", 4, "fs"),
+            ("app/value.py", 5, "subprocess"),
+            ("app/value.py", 6, "private"),
+            ("app/value.ts", 1, "private"),
+            ("app/value.ts", 2, "fs"),
+            ("app/value.ts", 3, "fs"),
+        ]
+        .map(|(file, line, target)| (file.to_owned(), line, target.to_owned()))
     );
 }
 
@@ -251,6 +262,7 @@ import 'former_fs';
             (10, "@aws-sdk/client-s3", ""),
             (11, "@aws-sdk/client-s3", ""),
             (12, "express", ""),
+            (19, "node_fs", ""),
             (26, "secret", ""),
         ],
     );
@@ -300,8 +312,7 @@ fn barrel_repo(barrel: &str, caller: &[&str], targets: &[(&str, Binding)]) -> Te
     repo.spec(
         "barrel.k",
         &kcl(&format!(
-            r#"ael.Component("barrel") {{ title="Barrel", statement="Owned re-export barrel." }}
-impl.Bind(ref.component("barrel")) {{ code = [impl.glob({barrel:?})] }}"#
+            r#"ael.Component("barrel") {{ title="Barrel", statement="Owned re-export barrel.", binds = [impl.Bind {{code = [impl.Glob({barrel:?})]}}] }}"#
         )),
     );
     repo
@@ -408,12 +419,11 @@ fn python_forbids_match_from_import_submodules() {
             (3, "external", ""),
         ],
     );
-    repo.spec(
-        "urllib.k",
-        &kcl(
-            r#"ael.Component("local_urllib") { title="Override", statement="Local urllib package." }
-impl.Bind(ref.component("local_urllib")) { code = [impl.glob("urllib/**")] }"#,
-        ),
+    repo.write_fixture(
+        r#"
+            //- .ael/urllib.k
+            ael.Component("local_urllib") { title="Override", statement="Local urllib package.", binds = [impl.Bind {code = [impl.Glob("urllib/**")]}] }
+        "#,
     );
     fixture!(repo,
         "urllib/__init__.py" => "request = object()\n",
@@ -488,14 +498,15 @@ const GO_MAIN_MODULE: &str = "module example.com/new\n";
 fn go_replacement_repo(forbidden: &str) -> TestRepo {
     let repo = TestRepo::new();
     let body = format!(
-        r#"ael.Component("caller") {{ title="Fixture", statement="Caller.", forbids=[ref.component("{forbidden}"),ref.component("external")] }}
-ael.Component("secret") {{ title="Fixture", statement="Secret." }}
-ael.Component("provider") {{ title="Fixture", statement="Provider." }}
-ael.Component("external") {{ title="Fixture", statement="Remote dependency.", external=True }}
-impl.Bind(ref.component("external")) {{ code = [impl.package("example.com/new")] }}
-impl.Bind(ref.component("caller")) {{ code = [impl.glob("cmd/**")] }}
-impl.Bind(ref.component("secret")) {{ code = [impl.glob("private/**")] }}
-impl.Bind(ref.component("provider")) {{ code = [impl.glob("deps/provider/**")] }}"#
+        r#"ael.Component("caller") {{
+    title="Fixture"
+    statement="Caller."
+    forbids=[ref.Component("{forbidden}"),ref.Extern("external")]
+    binds = [impl.Bind {{code = [impl.Glob("cmd/**")]}}]
+}}
+ael.Component("secret") {{ title="Fixture", statement="Secret.", binds = [impl.Bind {{code = [impl.Glob("private/**")]}}] }}
+ael.Component("provider") {{ title="Fixture", statement="Provider.", binds = [impl.Bind {{code = [impl.Glob("deps/provider/**")]}}] }}
+ael.Extern("external") {{ title="Fixture", statement="Remote dependency.", binds = [impl.Bind {{code = [impl.Package("example.com/new")]}}] }}"#
     );
     spec(&repo, &body);
     fixture!(repo,
@@ -603,19 +614,17 @@ fn typescript_reexports_keep_external_origins_for_runtime_requests() {
     let repo = forwarding_repo("gateway/**", "node:fs");
     let mut engine = open_engine(&repo);
 
-    // A star re-export keeps every package origin, so the value import is forbidden.
+    // A star re-export keeps every package origin. An inline `type` specifier counts like any
+    // other, as it does when the barrel forwards a repo file.
     fixture!(repo,
         "gateway/index.ts" => "export * from 'node:path';\nexport * from 'node:fs';\nexport const local = 1;\n",
-        "app/main.ts" => "import { readFile } from '../gateway';\nimport { local, type Stats } from '../gateway';\n",
+        "app/main.ts" => "import { readFile } from '../gateway';\nimport { local, type Stats } from '../gateway';\nimport { local as other } from '../gateway';\n",
     );
+    let route = ", re-exported at `gateway/index.ts:2` from `node:fs`";
     assert_forwarded_forbids(
         &mut engine,
         "app/main.ts",
-        &[(
-            1,
-            "external",
-            ", re-exported at `gateway/index.ts:2` from `node:fs`",
-        )],
+        &[(1, "external", route), (2, "external", route)],
     );
 
     // Both requests are runtime imports, even though Stats is forwarded as a type.
@@ -635,12 +644,14 @@ fn python_forbidden_dep_message_names_the_dotted_module_path() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("root") { title="Root", statement="Package entry point." }
-ael.Component("web") { title="Web", statement="Target." }
-ael.Component("cli") { title="Cli", statement="Caller.", forbids=[ref.component("web"), ref.component("root")] }
-impl.Bind(ref.component("root")) { code = [impl.glob("app/__init__.py")] }
-impl.Bind(ref.component("web")) { code = [impl.glob("app/web/**")] }
-impl.Bind(ref.component("cli")) { code = [impl.glob("app/cli/**")] }"#,
+        r#"ael.Component("root") { title="Root", statement="Package entry point.", binds = [impl.Bind {code = [impl.Glob("app/__init__.py")]}] }
+ael.Component("web") { title="Web", statement="Target.", binds = [impl.Bind {code = [impl.Glob("app/web/**")]}] }
+ael.Component("cli") {
+    title="Cli"
+    statement="Caller."
+    forbids=[ref.Component("web"), ref.Component("root")]
+    binds = [impl.Bind {code = [impl.Glob("app/cli/**")]}]
+}"#,
     );
     fixture!(repo,
         "pyproject.toml" => "[project]\nname = \"app\"\n",
@@ -689,10 +700,13 @@ fn python_literal_runtime_imports_are_forbidden_like_static_ones() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("plugins") { title="Plugins", statement="Target." }
-ael.Component("core") { title="Core", statement="Caller.", forbids=[ref.component("plugins")] }
-impl.Bind(ref.component("plugins")) { code = [impl.glob("app/plugins/**")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("app/core/**")] }"#,
+        r#"ael.Component("plugins") { title="Plugins", statement="Target.", binds = [impl.Bind {code = [impl.Glob("app/plugins/**")]}] }
+ael.Component("core") {
+    title="Core"
+    statement="Caller."
+    forbids=[ref.Component("plugins")]
+    binds = [impl.Bind {code = [impl.Glob("app/core/**")]}]
+}"#,
     );
     fixture!(repo,
         "pyproject.toml" => "[project]\nname = \"app\"\n",
@@ -712,12 +726,19 @@ impl.Bind(ref.component("core")) { code = [impl.glob("app/core/**")] }"#,
 
 fn tools_repo() -> TestRepo {
     let repo = repo_ignoring("ignored/**");
-    repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.component("external")] }
-ael.Component("tools") { title="Fixture", statement="Tools." }
-ael.Component("external") { title="Fixture", statement="External dependency.", external=True }
-impl.Bind(ref.component("external")) { code = [impl.package("subprocess")] }
-impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("tools")) { code = [impl.glob("tools/**")] }"#));
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("caller") {
+                title="Fixture"
+                statement="Caller."
+                forbids=[ref.Extern("external")]
+                binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+            }
+            ael.Component("tools") { title="Fixture", statement="Tools.", binds = [impl.Bind {code = [impl.Glob("tools/**")]}] }
+            ael.Extern("external") { title="Fixture", statement="External dependency.", binds = [impl.Bind {code = [impl.Package("subprocess")]}] }
+        "#,
+    );
     fixture!(repo,
         "tools/__init__.py" => "",
         "tools/cli.py" => "import subprocess\ndef run(): pass\n",
@@ -783,7 +804,7 @@ fn python_type_checking_imports_are_not_runtime_forbidden_deps() {
 }
 
 fn python_project() -> TestRepo {
-    let repo = boundary("app/**", "code = [impl.glob('libs/**')]", "");
+    let repo = boundary("app/**", "code = [impl.Glob('libs/**')]", "");
     fixture!(repo,
         "libs/secret/src/vault/__init__.py" => "def hidden(): pass\n",
         "app/main.py" => "from vault import hidden\n",
@@ -819,7 +840,7 @@ fn live_manifest(
 }
 
 fn go_project() -> TestRepo {
-    let repo = boundary("app/**", "code = [impl.glob('lib/**')]", "");
+    let repo = boundary("app/**", "code = [impl.Glob('lib/**')]", "");
     fixture!(repo,
         "app/go.mod" => "module example.com/app\n",
         "app/main.go" => "package main\nimport \"example.com/lib/secret\"\n",
@@ -871,10 +892,17 @@ fn pnpm_workspace_package_import_triggers_forbidden_dep_and_not_external() {
     let repo = TestRepo::non_git();
     spec(
         &repo,
-        r#"ael.Component("engine") { title="Engine", statement="Simulation engine." }
-ael.Component("client") { title="Client", statement="Game client.", forbids=[ref.component("engine")] }
-impl.Bind(ref.component("engine")) { code = [impl.glob("packages/engine/src/**")] }
-impl.Bind(ref.component("client")) { code = [impl.glob("apps/game/src/**")] }"#,
+        r#"ael.Component("engine") {
+    title="Engine"
+    statement="Simulation engine."
+    binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}]
+}
+ael.Component("client") {
+    title="Client"
+    statement="Game client."
+    forbids=[ref.Component("engine")]
+    binds = [impl.Bind {code = [impl.Glob("apps/game/src/**")]}]
+}"#,
     );
     fixture!(repo,
         "pnpm-workspace.yaml" => "packages:\n  - 'packages/*'\n  - 'apps/*'\n  - 'models/*'\n",
@@ -919,14 +947,15 @@ fn cargo_registry_packages_take_precedence_over_siblings() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("app") { title="App", statement="Caller.", forbids=[ref.component("sibling"),ref.component("http"),ref.component("serialization")] }
-ael.Component("sibling") { title="Sibling", statement="Local client." }
-ael.Component("http") { title="HTTP", statement="Remote client.", external=True }
-ael.Component("serialization") { title="Serialization", statement="Encoding.", external=True }
-impl.Bind(ref.component("app")) { code = [impl.glob("crates/app/**")] }
-impl.Bind(ref.component("sibling")) { code = [impl.glob("crates/http_util/**")] }
-impl.Bind(ref.component("http")) { code = [impl.package("http_util")] }
-impl.Bind(ref.component("serialization")) { code = [impl.package("serde")] }"#,
+        r#"ael.Component("app") {
+    title="App"
+    statement="Caller."
+    forbids=[ref.Component("sibling"),ref.Extern("http"),ref.Extern("serialization")]
+    binds = [impl.Bind {code = [impl.Glob("crates/app/**")]}]
+}
+ael.Component("sibling") { title="Sibling", statement="Local client.", binds = [impl.Bind {code = [impl.Glob("crates/http_util/**")]}] }
+ael.Extern("http") { title="HTTP", statement="Remote client.", binds = [impl.Bind {code = [impl.Package("http_util")]}] }
+ael.Extern("serialization") { title="Serialization", statement="Encoding.", binds = [impl.Bind {code = [impl.Package("serde")]}] }"#,
     );
     fixture!(repo,
         "Cargo.toml" => "[workspace.dependencies]\nhttp_util = '1.0'",
@@ -991,14 +1020,20 @@ fn forwarded_type_export_cannot_hide_a_runtime_request() {
 fn workspace_forbids_follow_conditional_exports_and_mixed_cycles() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]);
-    repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.component("runtime"),ref.component("types")] }
-ael.Component("gateway") { title="Fixture", statement="Gateway." }
-ael.Component("runtime") { title="Fixture", statement="Runtime." }
-ael.Component("types") { title="Fixture", statement="Types." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway/**")] }
-impl.Bind(ref.component("runtime")) { code = [impl.glob("packages/pkg/runtime.ts")] }
-impl.Bind(ref.component("types")) { code = [impl.glob("packages/pkg/types.d.ts")] }"#));
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("caller") {
+                title="Fixture"
+                statement="Caller."
+                forbids=[ref.Component("runtime"),ref.Component("types")]
+                binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+            }
+            ael.Component("gateway") { title="Fixture", statement="Gateway.", binds = [impl.Bind {code = [impl.Glob("gateway/**")]}] }
+            ael.Component("runtime") { title="Fixture", statement="Runtime.", binds = [impl.Bind {code = [impl.Glob("packages/pkg/runtime.ts")]}] }
+            ael.Component("types") { title="Fixture", statement="Types.", binds = [impl.Bind {code = [impl.Glob("packages/pkg/types.d.ts")]}] }
+        "#,
+    );
     fixture!(repo,
         "package.json" => r#"{"workspaces":["packages/*"]}"#,
         "packages/pkg/package.json" => r#"{"name":"pkg","exports":{".":{"types":"./types.d.ts","default":"./runtime.ts"}}}"#,
@@ -1006,7 +1041,7 @@ impl.Bind(ref.component("types")) { code = [impl.glob("packages/pkg/types.d.ts")
         "packages/pkg/runtime.ts" => "export const T = 1;",
         "gateway/index.ts" => "export * from './next';",
         "gateway/next.ts" => "export * from './index';\nexport type { T } from '../packages/pkg/runtime';",
-        "app/main.ts" => "import type { T } from 'pkg';\n\
+        "app/main.ts" => "import { type T } from 'pkg';\n\
          import { T as Value } from 'pkg';\n\
          import { T as Forwarded } from '../gateway';",
     );
@@ -1031,12 +1066,19 @@ fn nested_primary_owner_imports_are_not_parent_forbidden_deps() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("modules") { title="Modules", statement="Optional features.", forbids=[ref.component("vault"),ref.component("external")] }
-ael.Component("vault") { title="Vault", statement="Holds the credential.", parent=ref.component("modules") }
-ael.Component("external") { title="External", statement="External dependency.", external=True }
-impl.Bind(ref.component("external")) { code = [impl.package("node:fs")] }
-impl.Bind(ref.component("modules")) { code = [impl.glob("src/modules/**")] }
-impl.Bind(ref.component("vault")) { code = [impl.glob("src/modules/vault/**")] }"#,
+        r#"ael.Component("modules") {
+    title="Modules"
+    statement="Optional features."
+    forbids=[ref.Component("vault"),ref.Extern("external")]
+    binds = [impl.Bind {code = [impl.Glob("src/modules/**")]}]
+}
+ael.Component("vault") {
+    title="Vault"
+    statement="Holds the credential."
+    parent=ref.Component("modules")
+    binds = [impl.Bind {code = [impl.Glob("src/modules/vault/**")]}]
+}
+ael.Extern("external") { title="External", statement="External dependency.", binds = [impl.Bind {code = [impl.Package("node:fs")]}] }"#,
     );
     fixture!(repo,
         "src/modules/vault/config.ts" => "export const key = \"k\";\n",
@@ -1064,25 +1106,56 @@ impl.Bind(ref.component("vault")) { code = [impl.glob("src/modules/vault/**")] }
 #[test]
 fn explicit_type_only_star_exports_and_mixed_barrel_chains_preserve_value_checks() {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(r#"
-ael.Component("caller") {
-    title = "Caller", statement = "Caller."
-    forbids = [ael.Forbid(ref.component("private")) {reason = "Rank", allow_explicit_type_only_imports = True}]
-}
-ael.Component("strict") {title = "Strict", statement = "Strict.", forbids = [ref.component("private")]}
-ael.Component("private") {title = "Private", statement = "Private."}
-ael.Component("allowed") {title = "Allowed", statement = "Allowed."}
-impl.Bind(ref.component("caller")) {code = [impl.glob("app/**")]}
-impl.Bind(ref.component("strict")) {code = [impl.glob("strict/**")]}
-impl.Bind(ref.component("private")) {code = [impl.glob("private/**")]}
-impl.Bind(ref.component("allowed")) {code = [impl.glob("allowed/**")]}
-"#)).write("private/api.ts", "export type Secret = string; export const value = 1;")
-    .write("allowed/api.ts", "export const safe = 1;")
-    .write("app/mixed.ts", "export type * from '../private/api';\nexport {safe} from '../allowed/api';")
-    .write("app/namespace.ts", "export type * as Types from '../private/api';")
-    .write("app/value-barrel.ts", "export {value} from '../private/api';")
-    .write("app/main.ts", "export type * from '../private/api';\nexport type * as Types from '../private/api';\nexport {type Secret} from '../private/api';\nconst pending = import('../private/api');\nimport type {Secret} from './mixed';\nimport {safe} from './mixed';\nimport {value} from './value-barrel';\nimport type {Types} from './namespace';")
-    .write("strict/main.ts", "export type * from '../private/api';\nexport type * as Types from '../private/api';\nimport type {Secret} from '../app/mixed';\nimport {safe} from '../app/mixed';");
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("caller") {
+                title = "Caller", statement = "Caller."
+                forbids = [ref.Component("private", reason = "Rank")]
+                binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+            }
+            ael.Component("strict") {
+                title = "Strict"
+                statement = "Strict."
+                forbids = [ref.Component("private")]
+                binds = [impl.Bind {code = [impl.Glob("strict/**")]}]
+            }
+            ael.Component("private") {title = "Private", statement = "Private.", binds = [impl.Bind {code = [impl.Glob("private/**")]}]}
+            ael.Component("allowed") {title = "Allowed", statement = "Allowed.", binds = [impl.Bind {code = [impl.Glob("allowed/**")]}]}
+
+            //- private/api.ts
+            export type Secret = string; export const value = 1;
+
+            //- allowed/api.ts
+            export const safe = 1;
+
+            //- app/mixed.ts
+            export type * from '../private/api';
+            export {safe} from '../allowed/api';
+
+            //- app/namespace.ts
+            export type * as Types from '../private/api';
+
+            //- app/value-barrel.ts
+            export {value} from '../private/api';
+
+            //- app/main.ts
+            export type * from '../private/api';
+            export type * as Types from '../private/api';
+            export {type Secret} from '../private/api';
+            const pending = import('../private/api');
+            import type {Secret} from './mixed';
+            import {safe} from './mixed';
+            import {value} from './value-barrel';
+            import type {Types} from './namespace';
+
+            //- strict/main.ts
+            export type * from '../private/api';
+            export type * as Types from '../private/api';
+            import type {Secret} from '../app/mixed';
+            import {safe} from '../app/mixed';
+        "#,
+    );
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&CheckOptions::default()).unwrap();
     let mut actual: Vec<_> = report
@@ -1100,9 +1173,6 @@ impl.Bind(ref.component("allowed")) {code = [impl.glob("allowed/**")]}
         ("app/main.ts", 4),
         ("app/main.ts", 7),
         ("app/value-barrel.ts", 1),
-        ("strict/main.ts", 1),
-        ("strict/main.ts", 2),
-        ("strict/main.ts", 3),
     ];
     assert_eq!(
         actual,
@@ -1112,7 +1182,7 @@ impl.Bind(ref.component("allowed")) {code = [impl.glob("allowed/**")]}
 }
 
 #[test]
-fn exempt_type_import_on_a_value_violation_line_is_not_a_precedent_request() {
+fn erased_import_on_a_value_violation_line_is_not_a_precedent_request() {
     use ael_engine::BoundWorkspace;
     let repo = TestRepo::new();
     repo.write(
@@ -1137,7 +1207,7 @@ fn exempt_type_import_on_a_value_violation_line_is_not_a_precedent_request() {
     let graph = super::graph(
         vec![
             entity(
-                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"target":{"kind":"component","id":"private"},"reason":"Rank","allow_explicit_type_only_imports":true}]}),
+                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"kind":"component","id":"private","reason":"Rank"}]}),
             ),
             super::entity(serde_json::json!({"kind":"component","id":"private"})),
             super::entity(serde_json::json!({"kind":"component","id":"allowed"})),

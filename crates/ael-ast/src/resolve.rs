@@ -2,7 +2,7 @@ pub use crate::core::Impact;
 use crate::model::*;
 /// Classification of a source path or symbol within the repository.
 ///
-/// `Production` code participates in ownership, dependency boundaries, drift, labels,
+/// `Production` code participates in ownership, dependency boundaries, drift,
 /// and public-symbol coverage. `Test` code (including benchmarks) is indexed for
 /// verifier anchors but exempt from production obligations. `Irrelevant` files are
 /// language-recognized non-production, non-test files whose classification is metadata

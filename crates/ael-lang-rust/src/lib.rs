@@ -42,11 +42,10 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: false,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Imports follow `pub use` re-exports through `lib.rs` and `mod.rs`.",
         "An inherent method and a trait method with the same name on one type are ambiguous. Anchor the type or a method with a unique name.",
-        "Macro-generated items and tests may need an `impl.file` anchor or an indexed helper symbol.",
+        "Macro-generated items and tests may need an `impl.File` anchor or an indexed helper symbol.",
         "Imports inside `#[cfg(test)]` code do not count for `arch/forbidden-dep`.",
     ],
     capabilities: LanguageCapabilities {
@@ -1299,8 +1298,6 @@ impl core::Language for RustLang {
     fn syntax(&self) -> &'static core::SyntaxRules {
         &core::SyntaxRules {
             comment_kinds: &["line_comment", "block_comment"],
-            label_scope_kinds: &["function_item"],
-            anonymous_scope_kinds: &["closure_expression"],
             signature_mode: |k| {
                 if k == DeclKind::Trait {
                     SignatureMode::Contract

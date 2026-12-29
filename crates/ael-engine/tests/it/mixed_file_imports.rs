@@ -142,27 +142,36 @@ fn blood_inline_paths_keep_the_exact_declaration_and_both_symbol_owners() {
     let repo = TestRepo::non_git();
     configure(&repo, "experimental=['lang:blood']");
     repo.spec("system.k", &ael_testkit::kcl(r#"
-ael.Component("studio") { title = "Studio", statement = "Render frames." }
-impl.Bind(ref.component("studio")) { code = [impl.glob("*.blood")] }
-ael.Operation(ref.component("studio"), "fade") { title = "Fade", statement = "Fade to black." }
-impl.Bind(ref.component("studio").operation("fade")) { code = [impl.label("gradient")] }
-ael.Component("curves") { title = "Curves", statement = "Define easing curves." }
-impl.Bind(ref.component("curves")) { code = [impl.symbol("scene.Ease")] }
-ael.Component("scores") { title = "Scores", statement = "Score individual items." }
-impl.Bind(ref.component("scores")) { code = [impl.symbol("scene.Score")] }
-ael.Component("shadow") { title = "Shadow", statement = "Draw shadows." }
-impl.Bind(ref.component("shadow")) { code = [impl.symbol("shadow.draw"), impl.symbol("shadow.fade")] }
-ael.Component("timing") { title = "Timing", statement = "Time transitions.", forbids = [ref.component("curves"), ref.component("shadow"), ref.component("scores")] }
-impl.Bind(ref.component("timing")) { code = [impl.symbol("scene.transition"), impl.symbol("scene.Live"), impl.symbol("scene.Score_for_Item.score")] }
+ael.Component("studio") {
+    title = "Studio", statement = "Render frames."
+    binds = [impl.Bind {code = [impl.Glob("*.blood")]}]
+}
+ael.Component("curves") {
+    title = "Curves", statement = "Define easing curves."
+    binds = [impl.Bind {code = [impl.Symbol("scene.Ease")]}]
+}
+ael.Component("scores") {
+    title = "Scores", statement = "Score individual items."
+    binds = [impl.Bind {code = [impl.Symbol("scene.Score")]}]
+}
+ael.Component("shadow") {
+    title = "Shadow", statement = "Draw shadows."
+    binds = [impl.Bind {code = [impl.Symbol("shadow.draw"), impl.Symbol("shadow.fade")]}]
+}
+ael.Component("timing") {
+    title = "Timing", statement = "Time transitions."
+    forbids = [ref.Component("curves"), ref.Component("shadow"), ref.Component("scores")]
+    binds = [impl.Bind {
+        code = [impl.Symbol("scene.transition"), impl.Symbol("scene.Live"), impl.Symbol("scene.Score_for_Item.score")]
+    }]
+}
 "#))
         .write("model.blood", r#"namespace scene; enum Ease { Out }
 fn Ease.first() {}
 fn Ease.other() {}
 trait Score { fn score() -> i32 }
 namespace light; fn draw() {}
-namespace shadow; fn draw() {} fn fade() { // @ael-label gradient
-    ()
-}
+namespace shadow; fn draw() {} fn fade() {}
 test "smoke" { assert true }
 namespace outer.shadow; test "smoke" { assert true }"#)
         .write("timing.blood", r#"namespace scene
@@ -198,7 +207,6 @@ test "mock" { Mock.go() }"#);
             &[
                 "timing.blood#scene.transition".into(),
                 "model.blood#shadow.draw".into(),
-                "model.blood#shadow.fade".into(),
             ],
             &[],
         )
@@ -208,7 +216,6 @@ test "mock" { Mock.go() }"#);
         EditContractItem::Ok {
             contract: shadow, ..
         },
-        EditContractItem::Ok { contract: fade, .. },
     ] = batch.items.as_slice()
     else {
         panic!("{:?}", batch.items);
@@ -226,8 +233,6 @@ test "mock" { Mock.go() }"#);
         0
     );
     assert_eq!(shadow.symbol_owners[0].symbol, "shadow::draw");
-    assert!(shadow.code_bindings.iter().all(|s| s.label.is_none()));
-    assert!(fade.code_bindings.iter().any(|s| s.label.is_some()));
     let exact = engine
         .scan_anchors_report(&AnchorScanOptions {
             targets: vec!["model.blood#shadow.smoke".into(), "scene.Mock".into()],
@@ -328,21 +333,39 @@ test "mock" { Mock.go() }"#);
 fn blood_empty_impl_headers_belong_to_the_file_not_a_shadowing_sibling() {
     let repo = TestRepo::non_git();
     configure(&repo, "experimental=['lang:blood']");
-    repo.spec("system.k", &ael_testkit::kcl(r#"
-ael.Component("model") { title="Model", statement="Define widgets.", forbids=[ref.component("constraints"), ref.component("marker")] }
-impl.Bind(ref.component("model")) { code=[impl.file("mixed.blood")] }
-ael.Component("helpers") { title="Helpers", statement="Echo values.", forbids=[ref.component("constraints"), ref.component("marker")] }
-impl.Bind(ref.component("helpers")) { code=[impl.symbol("echo")] }
-ael.Component("constraints") { title="Constraints", statement="Define traits.", external=True }
-impl.Bind(ref.component("constraints")) { code=[impl.package("std.Eq")] }
-ael.Component("marker") { title="Marker", statement="Mark widgets." }
-impl.Bind(ref.component("marker")) { code=[impl.file("marker.blood")] }
-"#))
+    repo.spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("model") {
+    title = "Model", statement = "Define widgets."
+    forbids = [ref.Extern("constraints"), ref.Component("marker")]
+    binds = [impl.Bind {code = [impl.File("mixed.blood")]}]
+}
+ael.Component("helpers") {
+    title = "Helpers", statement = "Echo values."
+    forbids = [ref.Extern("constraints"), ref.Component("marker")]
+    binds = [impl.Bind {code = [impl.Symbol("echo")]}]
+}
+ael.Extern("constraints") {
+    title = "Constraints", statement = "Define traits."
+    binds = [impl.Bind {code = [impl.Package("std.Eq")]}]
+}
+ael.Component("marker") {
+    title = "Marker", statement = "Mark widgets."
+    binds = [impl.Bind {code = [impl.File("marker.blood")]}]
+}
+"#,
+        ),
+    )
     .write("marker.blood", "pub trait Marker {}")
-    .write("mixed.blood", "pub struct Widget { n: u64 }
+    .write(
+        "mixed.blood",
+        "pub struct Widget { n: u64 }
 impl Marker for Widget {}
 @derive impl std.Eq for Widget;
-pub fn echo(Eq: u64, Marker: u64) -> u64 { Eq + Marker }");
+pub fn echo(Eq: u64, Marker: u64) -> u64 { Eq + Marker }",
+    );
     let hits = check_forbidden(&repo);
     assert_eq!(
         hits.iter()
@@ -376,7 +399,7 @@ fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
         row.resolution_status,
         ael_engine::AnchorResolutionStatus::Unique
     );
-    assert_eq!(row.recipe.as_deref(), Some(r#"impl.symbol("run")"#));
+    assert_eq!(row.recipe.as_deref(), Some(r#"impl.Symbol("run")"#));
 }
 
 #[test]
@@ -397,17 +420,22 @@ fn blood_qualified_pins_track_unique_moves_and_independent_verifiers() {
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("app") { title = "App", statement = "Read files." }
-impl.Bind(ref.component("app")) { code = [impl.glob("*.blood")] }
-ael.Operation(ref.component("app"), "read") { title = "Read", statement = "Read one file." }
-impl.Bind(ref.component("app").operation("read")) {
-    code = [impl.symbol("app.read"), impl.symbol("outer.app.read"), impl.symbol("cross.app.read")]
-    verifiers = [
-        impl.symbol("a.app.read_me"),
-        impl.symbol("outer.app.read_me"),
-        impl.symbol("b.app.read_me"),
-        impl.symbol("c.app.read_me")
-    ]
+ael.Component("app") {
+    title = "App", statement = "Read files."
+    binds = [impl.Bind {code = [impl.Glob("*.blood")]}]
+}
+ael.Operation("read") {
+    owner = ref.Component("app")
+    title = "Read", statement = "Read one file."
+    binds = [impl.Bind {
+        code = [impl.Symbol("app.read"), impl.Symbol("outer.app.read"), impl.Symbol("cross.app.read")]
+        verifiers = [
+            impl.Symbol("a.app.read_me"),
+            impl.Symbol("outer.app.read_me"),
+            impl.Symbol("b.app.read_me"),
+            impl.Symbol("c.app.read_me")
+        ]
+    }]
 }
 "#,
             ),
@@ -494,7 +522,7 @@ impl.Bind(ref.component("app").operation("read")) {
         .spec(
             "system.k",
             &spec
-                .replace(r#"impl.symbol("outer.app.read_me"),"#, "")
+                .replace(r#"impl.Symbol("outer.app.read_me"),"#, "")
                 .replace("a.app.read_me", spelling),
         );
         assert_eq!(open_engine(&repo).pin().unwrap().verifiers, 3);
@@ -516,10 +544,10 @@ impl.Bind(ref.component("app").operation("read")) {
     repo.spec(
         "system.k",
         &spec
-            .replace(r#", impl.symbol("outer.app.read")"#, "")
-            .replace(r#", impl.symbol("cross.app.read")"#, "")
-            .replace(r#"impl.symbol("b.app.read_me"),"#, "")
-            .replace(r#"impl.symbol("outer.app.read_me"),"#, ""),
+            .replace(r#", impl.Symbol("outer.app.read")"#, "")
+            .replace(r#", impl.Symbol("cross.app.read")"#, "")
+            .replace(r#"impl.Symbol("b.app.read_me"),"#, "")
+            .replace(r#"impl.Symbol("outer.app.read_me"),"#, ""),
     );
     let mut engine = open_engine(&repo);
     assert_eq!(engine.pin().unwrap().verifiers, 2);
@@ -550,11 +578,14 @@ fn blood_operations_repin_independently_across_packages(#[case] visibility: &str
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("app") { title = "App", statement = "Read from hosts." }
-impl.Bind(ref.component("app")) { code = [impl.glob("*/main.blood")] }
-ael.Operation(ref.component("app"), "read") { title = "Read", statement = "Read one value." }
-impl.Bind(ref.component("app").operation("read")) {
-    code = [impl.symbol("a.main.app.Host.read"), impl.symbol("b.main.app.Host.read")]
+ael.Component("app") {
+    title = "App", statement = "Read from hosts."
+    binds = [impl.Bind {code = [impl.Glob("*/main.blood")]}]
+}
+ael.Operation("read") {
+    owner = ref.Component("app")
+    title = "Read", statement = "Read one value."
+    binds = [impl.Bind {code = [impl.Symbol("a.main.app.Host.read"), impl.Symbol("b.main.app.Host.read")]}]
 }
 "#,
             ),
@@ -609,18 +640,38 @@ impl.Bind(ref.component("app").operation("read")) {
 fn blood_split_method_uses_only_the_explicit_caller_and_provider_owners() {
     let mut repo = TestRepo::new();
     configure(&repo, "experimental=['lang:blood']");
-    repo.spec("system.k", &ael_testkit::kcl(r#"
-ael.Component("studio") { title="Studio", statement="Make frames.", uses=[ref.component("ring")] }
-impl.Bind(ref.component("studio")) { code=[impl.glob("*.blood"), impl.symbol("app.Ring.other")] }
-ael.Component("ring") { title="Ring", statement="Store frames." }
-impl.Bind(ref.component("ring")) { code=[impl.symbol("app.Ring")] }
-ael.Component("factory") { title="Create", statement="Create a ring." }
-impl.Bind(ref.component("factory")) { code=[impl.symbol("app.Ring.new")] }
-ael.Component("eval") { title="Evaluate", statement="Evaluate frames.", uses=[ref.component("ring"), ref.component("factory")], forbids=[ref.component("studio")] }
-impl.Bind(ref.component("eval")) { code=[impl.symbol("app.run")] }
-"#)).write("type.blood", "namespace app; struct Ring {}")
-        .write("ctor.blood", "namespace app; fn Ring.new() {} fn Ring.other() {}")
-        .write("main.blood", "namespace app; fn run() {}");
+    repo.spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("studio") {
+    title = "Studio", statement = "Make frames."
+    uses = [ref.Component("ring")]
+    binds = [impl.Bind {code = [impl.Glob("*.blood"), impl.Symbol("app.Ring.other")]}]
+}
+ael.Component("ring") {
+    title = "Ring", statement = "Store frames."
+    binds = [impl.Bind {code = [impl.Symbol("app.Ring")]}]
+}
+ael.Component("factory") {
+    title = "Create", statement = "Create a ring."
+    binds = [impl.Bind {code = [impl.Symbol("app.Ring.new")]}]
+}
+ael.Component("eval") {
+    title = "Evaluate", statement = "Evaluate frames."
+    uses = [ref.Component("ring"), ref.Component("factory")]
+    forbids = [ref.Component("studio")]
+    binds = [impl.Bind {code = [impl.Symbol("app.run")]}]
+}
+"#,
+        ),
+    )
+    .write("type.blood", "namespace app; struct Ring {}")
+    .write(
+        "ctor.blood",
+        "namespace app; fn Ring.new() {} fn Ring.other() {}",
+    )
+    .write("main.blood", "namespace app; fn run() {}");
     repo.commit("before call");
     repo.write("main.blood", "namespace app; fn run() { Ring.new() }");
     let mut engine = open_engine(&repo);
@@ -684,11 +735,22 @@ fn blood_package_reassignment_rechecks_unchanged_callers() {
     configure(&repo, "experimental=['lang:blood']");
     let spec = ael_testkit::kcl(
         r#"
-ael.Component("scalar") { title="Scalar", statement="Remap values.", uses=[ref.component("helpers")], forbids=[ref.component("frontend")] }
-impl.Bind(ref.component("scalar")) { code=[impl.glob("*.blood")] }
-ael.Component("helpers") { title="Helpers", statement="Clamp values.", external=True }
-ael.Component("frontend") { title="Frontend", statement="Display values.", external=True }
-impl.Bind(ref.component("helpers")) { code=[impl.package("ui")] }
+ael.Component("scalar") {
+    title = "Scalar", statement = "Remap values."
+    uses = [ref.Extern("helpers")]
+    forbids = [ref.Extern("frontend")]
+    binds = [impl.Bind {code = [impl.Glob("*.blood")]}]
+}
+_owner = "helpers"
+_ui = [impl.Bind {code = [impl.Package("ui")]}]
+ael.Extern("helpers") {
+    title = "Helpers", statement = "Clamp values."
+    binds = _ui if _owner == "helpers" else []
+}
+ael.Extern("frontend") {
+    title = "Frontend", statement = "Display values."
+    binds = _ui if _owner == "frontend" else []
+}
 "#,
     );
     repo.spec("system.k", &spec)
@@ -704,10 +766,7 @@ impl.Bind(ref.component("helpers")) { code=[impl.package("ui")] }
     repo.commit("allowed external package");
     repo.spec(
         "system.k",
-        &spec.replace(
-            "impl.Bind(ref.component(\"helpers\"))",
-            "impl.Bind(ref.component(\"frontend\"))",
-        ),
+        &spec.replace(r#"_owner = "helpers""#, r#"_owner = "frontend""#),
     );
     let base = ael_engine::GitRev::head();
     let target = ael_engine::DiffTarget::Worktree;
@@ -740,8 +799,10 @@ fn blood_workspace_module_can_become_a_manifest_and_back() {
         "system.k",
         &ael_testkit::kcl(
             r#"
-ael.Component("tools") { title="Tools", statement="Manage workspaces." }
-impl.Bind(ref.component("tools")) { code=[impl.glob("tools/**/*.blood")] }
+ael.Component("tools") {
+    title = "Tools", statement = "Manage workspaces."
+    binds = [impl.Bind {code = [impl.Glob("tools/**/*.blood")]}]
+}
 "#,
         ),
     )
@@ -797,12 +858,20 @@ fn blood_manifest_edits_refresh_ownership_and_report_lost_edges_without_claiming
         "system.k",
         &ael_testkit::kcl(
             r#"
-ael.Component("app") { title="App", statement="Read values.", forbids=[ref.component("data")] }
-impl.Bind(ref.component("app")) { code=[impl.glob("*.blood")] }
-ael.Operation(ref.component("app"), "read") { title="Read", statement="Read one value." }
-impl.Bind(ref.component("app").operation("read")) { code=[impl.symbol("app.read")] }
-ael.Component("data") { title="Data", statement="Store values." }
-impl.Bind(ref.component("data")) { code=[impl.symbol("app.get")] }
+ael.Component("app") {
+    title = "App", statement = "Read values."
+    forbids = [ref.Component("data")]
+    binds = [impl.Bind {code = [impl.Glob("*.blood")]}]
+}
+ael.Operation("read") {
+    owner = ref.Component("app")
+    title = "Read", statement = "Read one value."
+    binds = [impl.Bind {code = [impl.Symbol("app.read")]}]
+}
+ael.Component("data") {
+    title = "Data", statement = "Store values."
+    binds = [impl.Bind {code = [impl.Symbol("app.get")]}]
+}
 "#,
         ),
     )

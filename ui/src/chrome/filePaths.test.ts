@@ -61,8 +61,7 @@ describe('workspaceFiles', () => {
         detail('pager', {
           impl_binding: {
             code: [
-              { kind: 'symbol', name: 'Pager', file: 'src/pager.c' },
-              { kind: 'label', tag: 'x' },
+              { kind: 'symbol', name: 'Pager' },
               { kind: 'glob', pattern: 'src/pager*.h' },
               { kind: 'package', name: '@scope/pager' },
               { kind: 'file', path: 'src/bitvec.c' },
@@ -72,7 +71,7 @@ describe('workspaceFiles', () => {
         }),
       ],
       undefined,
-      ['./README.md'],
+      ['./README.md', 'src/pager.c'],
     );
     expect(files).toEqual([
       '.ael/pager/pager.k',

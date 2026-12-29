@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::render::{
-    format_component_forbid_context, format_component_use_context, kind_label,
-    write_compile_warning_banner, write_tradeoff_bullet,
+    format_component_forbid_context, format_component_use_context, holds_in_detail, kind_label,
+    owner_tag, write_compile_warning_banner, write_tradeoff_bullet,
 };
 use ael_engine::ShowReport;
 use ael_model::{ComponentForbid, ComponentUse, EdgeRel, EntityKey};
@@ -19,10 +19,17 @@ pub fn show(report: &ShowReport) -> String {
             for entity in entities {
                 let _ = writeln!(
                     out,
-                    "- `{}` — {}",
+                    "- `{}`{} — {}",
                     entity.key,
+                    owner_tag(entity),
                     entity.headline().unwrap_or("")
                 );
+                if let Some(condition) = holds_in_detail(entity.holds_in()) {
+                    let _ = writeln!(out, "  - {}", condition.text);
+                    for regime in &condition.children {
+                        let _ = writeln!(out, "    - {regime}");
+                    }
+                }
             }
         }
         ShowReport::Query { query, matches, .. } => {
@@ -80,22 +87,6 @@ pub fn show(report: &ShowReport) -> String {
                         let _ = writeln!(out, "security.sanitizes: {encoded}");
                     }
                 }
-                if !detail.bounds.is_empty() {
-                    let _ = writeln!(out, "bounds_projection:");
-                    for b in &detail.bounds {
-                        let wl = b
-                            .bound
-                            .workload
-                            .as_deref()
-                            .map(|w| format!(" [workload: {w}]"))
-                            .unwrap_or_default();
-                        let _ = writeln!(
-                            out,
-                            "  - {} -> {} {} {}{}",
-                            b.owner, b.bound.measure, b.bound.op, b.bound.limit, wl
-                        );
-                    }
-                }
                 if !detail.tradeoffs.is_empty() {
                     let _ = writeln!(out, "tradeoffs:");
                     for trd in &detail.tradeoffs {
@@ -116,7 +107,7 @@ pub fn show(report: &ShowReport) -> String {
                         let suffix = match e.rel {
                             EdgeRel::Uses => uses_by_target
                                 .get(&e.dst)
-                                .map(|u| format_component_use_context(u, false))
+                                .map(|u| format_component_use_context(u))
                                 .unwrap_or_default(),
                             EdgeRel::Forbids => forbids_by_target
                                 .get(&e.dst)

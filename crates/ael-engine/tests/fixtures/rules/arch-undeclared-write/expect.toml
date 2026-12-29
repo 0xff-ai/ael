@@ -1,0 +1,2 @@
+rule = "arch/undeclared-write"
+entity = "operation.seal"

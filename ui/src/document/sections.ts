@@ -8,10 +8,9 @@ import { BoundaryChart } from './BoundaryChart';
 import { BOUNDARY_CHART_FIELDS } from './BoundaryChart.layout';
 import type { FieldOf } from './fields';
 import {
-  ConfigSection,
   DecisionSection,
   FlowSection,
-  OperationSection,
+  OperationContract,
   StateSection,
   TradeoffSection,
 } from './SectionViews';
@@ -31,7 +30,7 @@ interface SectionRenderer<K extends EntityKind = EntityKind> {
 
 export type Sections = { readonly [K in EntityKind]?: SectionRenderer<K> };
 
-/** What `OperationContract` draws: the operation's contract without its effects and gates. */
+/** What `OperationContract` draws. */
 export const OPERATION_CONTRACT_FIELDS = [
   'pre',
   'post',
@@ -44,20 +43,16 @@ export const sections: Sections = {
     render: (detail) => createElement(BoundaryChart, { detail }),
   },
   operation: {
-    owns: [...OPERATION_CONTRACT_FIELDS, 'effects', 'when'],
-    render: (detail) => createElement(OperationSection, { detail }),
+    owns: OPERATION_CONTRACT_FIELDS,
+    render: (detail) => createElement(OperationContract, { detail }),
   },
   flow: {
-    owns: ['trigger', 'watches', 'recovers', 'steps'],
+    owns: ['triggered_by', 'recovers', 'steps'],
     render: (detail) => createElement(FlowSection, { detail }),
   },
   state: {
     owns: ['phases', 'transitions'],
     render: (detail) => createElement(StateSection, { detail }),
-  },
-  config: {
-    owns: ['values', 'default'],
-    render: (detail) => createElement(ConfigSection, { detail }),
   },
   decision: {
     owns: ['rejected_alternatives', 'assumes'],

@@ -4,15 +4,16 @@ import ael.ref
 
 ael.Component("gateway") {
     title = "Gateway", statement = "Gateway.",
-    forbids = [ref.component("secret")]
+    forbids = [ref.Component("secret")]
+    binds = [impl.Bind {code = [impl.Glob("src/server/**")]}]
 }
 ael.Component("auth") {
     title = "Auth", statement = "Auth.",
-    forbids = [ref.component("secret")]
+    forbids = [ref.Component("secret")]
+    binds = [impl.Bind {code = [impl.Symbol("verify_jwt")]}]
 }
-ael.Component("secret") { title = "Secret", statement = "Secret." }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
-impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt", file = "src/server/middleware.ts")]
+ael.Component("secret") {
+    title = "Secret"
+    statement = "Secret."
+    binds = [impl.Bind {code = [impl.Glob("src/secret/**")]}]
 }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }

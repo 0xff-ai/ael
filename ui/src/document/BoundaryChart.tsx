@@ -1,14 +1,14 @@
 // A component's boundaries as a chart: the component as the hub, every boundary fanning out to
 // the right under the type of what it reaches, each relation named on its own branch (the bans
 // in the forbid red), under a strip of the component's standing. Hovering or focusing a row
-// lights its branch and peeks what the edge says (a use's purpose and parts, a ban's reasons); a
+// lights its branch and peeks what the edge says (a use's purpose, a ban's reasons); a
 // click opens the target's page. In a narrow box or under a touch
 // it stacks as a list with the notes inline.
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { GraphIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
-import { type FocusEvent, type ReactNode, useState } from 'react';
-import { type EntityKey, keyOf, kindPlural } from '../ael/keys';
+import { type FocusEvent, useState } from 'react';
+import { keyOf, kindPlural } from '../ael/keys';
 import { bodyOf, type ComponentSpec, type ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
@@ -27,6 +27,7 @@ import {
   GROUPS,
   GUTTER,
   MARK_ROOM,
+  relationOf,
   type Slot,
   tick,
   trunk,
@@ -73,17 +74,7 @@ function Boundaries({ detail, spec }: { detail: ShowEntityDetail; spec: Componen
 
 // ---------------------------------------------------------------- standing
 
-function Badge({ children, mono = false }: { children: ReactNode; mono?: boolean }) {
-  return (
-    <span
-      className={`inline-flex min-h-5 items-center border border-resting px-1.5 text-secondary ${mono ? 't-mono-s break-all' : 't-label'}`}
-    >
-      {children}
-    </span>
-  );
-}
-
-/** Visibility, `external` when it is, the runtime, the parent; then the way into the graph. */
+/** `external` when it is, the parent; then the way into the graph. */
 function Standing({
   detail,
   spec,
@@ -105,9 +96,11 @@ function Standing({
     't-label ml-auto inline-flex h-5 shrink-0 items-center gap-1 text-secondary hover:text-ink';
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      <Badge>{spec.visibility}</Badge>
-      {spec.external && <Badge>external</Badge>}
-      {spec.runtime !== undefined && <Badge mono>{spec.runtime}</Badge>}
+      {spec.external && (
+        <span className="t-label inline-flex min-h-5 items-center border border-resting px-1.5 text-secondary">
+          external
+        </span>
+      )}
       {spec.parent !== undefined && (
         <span className="ml-1 inline-flex min-w-0 items-center gap-1.5">
           <span className="t-label text-secondary">in</span>
@@ -140,7 +133,7 @@ function GroupName({ group }: { group: BoundaryGroup }) {
       {group}
     </span>
   ) : (
-    <span className="t-label text-secondary">{group}</span>
+    <span className="t-label text-secondary">{relationOf(group)}</span>
   );
 }
 
@@ -156,7 +149,7 @@ function More({
   return (
     <button
       type="button"
-      aria-label={`${count} more: ${group}`}
+      aria-label={`${count} more: ${relationOf(group)}`}
       onClick={() => onUnfold(group)}
       className="t-label inline-flex h-5 cursor-pointer items-center text-secondary hover:text-ink"
     >
@@ -165,34 +158,17 @@ function More({
   );
 }
 
-function Refs({ keys }: { keys: readonly EntityKey[] }) {
-  return (
-    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
-      {keys.map((k) => (
-        <Ref key={keyOf(k)} entityKey={k} peek={false} />
-      ))}
-    </span>
-  );
-}
-
 /** What the edge says: prose first, then the references it names. */
 function Notes({ notes }: { notes: EdgeNotes }) {
-  const named: [string, readonly EntityKey[] | undefined][] = [
-    ['via', notes.via],
-    ['parts', notes.parts],
-    ['per', notes.per],
-  ];
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {notes.purpose !== undefined && <Prose text={notes.purpose} className="t-note" />}
       {notes.reason !== undefined && <Prose text={notes.reason} className="t-note" />}
-      {named.map(([label, keys]) =>
-        keys === undefined || keys.length === 0 ? null : (
-          <span key={label} className="flex min-w-0 items-baseline gap-2">
-            <span className="t-label shrink-0 text-secondary">{label}</span>
-            <Refs keys={keys} />
-          </span>
-        ),
+      {notes.per !== undefined && (
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="t-label shrink-0 text-secondary">per</span>
+          <Ref entityKey={notes.per} peek={false} />
+        </span>
       )}
     </div>
   );
@@ -206,7 +182,9 @@ function Peek({ edge, title }: { edge: BoundaryEdge; title: string }) {
     <div className="flex flex-col gap-1.5">
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className="t-label text-secondary">{title}</span>
-        <span className={`t-label ${forbid ? 'text-forbid' : 'text-secondary'}`}>{edge.group}</span>
+        <span className={`t-label ${forbid ? 'text-forbid' : 'text-secondary'}`}>
+          {relationOf(edge.group)}
+        </span>
         {target !== undefined && (
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <KindIcon

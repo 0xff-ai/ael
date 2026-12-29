@@ -1,0 +1,2 @@
+rule = "lint/unused-regime-field"
+file = ".ael/system.k"

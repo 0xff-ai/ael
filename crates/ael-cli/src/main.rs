@@ -167,7 +167,7 @@ struct InspectArgs {
     /// Include the source of each matched entity's own anchors.
     #[arg(long)]
     snippets: bool,
-    /// Select full context or just roots, direct invariants, constraints and root decisions.
+    /// Select full context or just roots, direct invariants and root decisions.
     #[arg(long, value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
     scope: Option<ContextScope>,
     /// Shorthand for `--scope full`: expand the full semantic neighborhood instead of direct relations.
@@ -337,8 +337,8 @@ enum Commands {
     },
     /// Print the edit contract of each file: what to obey before you edit it.
     ///
-    /// A contract names the owning components, the imports and effects they forbid, the pinned
-    /// code in the file, the invariants and constraints in scope, and the verifiers to run after
+    /// A contract names the owning components, the imports they forbid, the pinned
+    /// code in the file, the requirements and invariants in scope, and the verifiers to run after
     /// editing.
     /// When no verifier covers the file, it lists the verifiers of its component. "Also in
     /// scope" lists the ids of other operations, rules and decisions in scope; expand them with
@@ -392,7 +392,7 @@ enum Commands {
     },
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
-    /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
+    /// Signatures and verifiers repinned in `.ael/ael.pins`, and removed or repointed
     /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
     /// below. `--fail-on=review-required` fails on them. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
@@ -426,11 +426,11 @@ enum Commands {
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
-    /// Record accepted signature, label, and verifier hashes in `.ael/ael.pins`.
+    /// Record accepted signature and verifier hashes in `.ael/ael.pins`.
     ///
-    /// The pinfile holds BLAKE3 hashes of the signatures of anchored code, of bound tests and proofs, and of `@ael-label` sections. It holds no code bodies.
+    /// The pinfile holds BLAKE3 hashes of the signatures of anchored code and of bound tests and proofs. It holds no code bodies.
     ///
-    /// The output lists each signature, verifier, and label that changed since the last pin. Review each one before you commit.
+    /// The output lists each signature and verifier that changed since the last pin. Review each one before you commit.
     ///
     /// `ael pin` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors; it exits 2 when an unmigrated `.ael/ael.lock` is present.
     ///
@@ -496,7 +496,7 @@ enum Commands {
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
-        /// Page into one truncated section (`coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`). Select `questions` to include unconditioned configs.
+        /// Page into one truncated section (`coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
         /// Starting row offset within `--section`.

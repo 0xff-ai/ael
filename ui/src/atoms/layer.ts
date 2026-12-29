@@ -3,15 +3,12 @@ import { TONE } from './tone';
 
 const KIND_TITLE: Record<EntityKind, [singular: string, plural: string]> = {
   requirement: ['Requirement', 'Requirements'],
-  constraint: ['Constraint', 'Constraints'],
   invariant: ['Invariant', 'Invariants'],
-  measure: ['Measure', 'Measures'],
   component: ['Component', 'Components'],
   interface: ['Interface', 'Interfaces'],
   state: ['State', 'States'],
   operation: ['Operation', 'Operations'],
   flow: ['Flow', 'Flows'],
-  config: ['Config', 'Configs'],
   decision: ['Decision', 'Decisions'],
   tradeoff: ['Tradeoff', 'Tradeoffs'],
   assumption: ['Assumption', 'Assumptions'],

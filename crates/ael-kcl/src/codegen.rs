@@ -44,8 +44,8 @@ pub const ONTOLOGY_FILES: &[(&str, &str)] = &[
 /// Embedded `(pack_id, relative_path, content)` tuples from `schema/packs/`.
 pub const PACK_FILES: &[(PackId, &str, &str)] = &[(
     PackId::Security,
-    "security/label.k",
-    include_str!("../../../schema/packs/security/label.k"),
+    "security/bind.k",
+    include_str!("../../../schema/packs/security/bind.k"),
 )];
 
 /// Write all embedded ontology files into `dir`, creating nested subpackage directories if needed

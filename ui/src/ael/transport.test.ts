@@ -13,7 +13,7 @@ it.each<[LiveRequest, string]>([
   [{ kind: 'check' }, `${base}/check`],
   [{ kind: 'check', strict: false }, `${base}/check`],
   [{ kind: 'check', strict: true, base: 'main~1' }, `${base}/check?strict=true&base=main%7E1`],
-  [{ kind: 'history', key: 'operation.q::push' }, `${base}/history/operation.q%3A%3Apush`],
+  [{ kind: 'history', key: 'operation.push' }, `${base}/history/operation.push`],
   [{ kind: 'context', key: 'component.queue' }, `${base}/context/component.queue`],
   [
     { kind: 'context', key: 'component.queue', scope: 'essential', snippets: false },

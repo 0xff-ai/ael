@@ -10,54 +10,75 @@ use ael_testkit::{TestRepo, ael};
 const TWO_COMPONENT_SPEC: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("api") { title = "API", statement = "Handles incoming requests.", forbids = [ref.component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Persists durable records." }
-ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.component("api")] }
-ael.Operation(ref.component("api"), "handle") { title = "Handle", statement = "Serve one API request.", preserves = [ref.invariant("isolated_storage")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api*.rs"), impl.glob("src/lib.rs")] }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage*.rs")] }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle", file = "src/api.rs", purpose = "Request handler.")] }
-impl.Bind(ref.invariant("isolated_storage")) { verifiers = [impl.file("src/api.rs")] }
+ael.Component("api") {
+    title = "API"
+    statement = "Handles incoming requests."
+    forbids = [ref.Component("storage")]
+    binds = [impl.Bind {code = [impl.Glob("src/api*.rs"), impl.Glob("src/lib.rs")]}]
+}
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Persists durable records."
+    binds = [impl.Bind {code = [impl.Glob("src/storage*.rs")]}]
+}
+ael.Invariant("isolated_storage") {
+    title = "Isolated storage"
+    statement = "API never imports storage directly."
+    scope = [ref.Component("api")]
+    binds = [impl.Bind {verifiers = [impl.File("src/api.rs")]}]
+}
+ael.Operation("handle") {
+    owner = ref.Component("api")
+    title = "Handle"
+    statement = "Serve one API request."
+    preserves = [ref.Invariant("isolated_storage")]
+    binds = [impl.Bind {code = [impl.Symbol("handle") {purpose = "Request handler."}]}]
+}
 "#;
 
 const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
-ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.interface("store")] }
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Store records."
+    implements = [ref.Interface("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/storage.rs")]}]
+}
 ael.Component("api") {
     title = "API", statement = "Handle requests."
-    uses = [ael.Use(ref.component("storage")) { via = [ref.interface("store")], parts = [ref.component("storage").operation("list")] }]
+    uses = [ref.Component("storage"), ref.Interface("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/api.rs")]}]
 }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
-ael.Operation(ref.component("storage"), "persist") { title = "Persist", statement = "Write." }
-ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Read." }
-ael.Operation(ref.component("api"), "handle") {
+ael.Operation("persist") { owner = ref.Component("storage"), title = "Persist", statement = "Write." }
+ael.Operation("list") { owner = ref.Component("storage"), title = "List", statement = "Read." }
+ael.Operation("handle") {
+    owner = ref.Component("api")
     title = "Handle", statement = "Accept requests."
-    calls = [ref.component("storage").operation("persist")], preserves = [ref.invariant("latency")]
+    calls = [ref.Operation("persist")], preserves = [ref.Invariant("latency")]
     rationale = "Clients time out."
+    binds = [impl.Bind {code = [impl.Symbol("handle")]}]
 }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle")] }
-ael.Config(ref.component("api"), "mode") { title = "Mode", statement = "Delivery mode.", values = ["sync", "async"] }
+schema Regime(ael.Regime):
+    mode?: ["sync" | "async"]
+
 ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_broken = "Remote writes may stall." }
-ael.Measure("lag") { title = "Lag", statement = "Write delay.", unit = "ms", scope = [ref.component("api")] }
-ael.Constraint("local_storage") {
-    title = "Storage location", category = "platform", statement = "Use local storage."
+ael.Invariant("local_storage") {
+    title = "Storage location", statement = "Use local storage."
     description = "Except during migration."
-    scope = [ref.component("storage")]
-    when = [ael.ConfigGate { config = ref.component("api").config("mode"), any_of = ["sync"] }]
+    scope = [ref.Component("api"), ref.Component("storage")]
+    holds_in = [Regime {mode = ["sync"]}]
     rationale = "Network partitions interrupt writes."
 }
 ael.Invariant("latency") {
-    title = "Latency", statement = "Bound write delay."
+    title = "Latency", statement = "A single writer waits at most 20 ms for a write."
     description = "Excludes recovery."
-    scope = [ref.component("api"), ref.component("storage")]
-    when = [ael.ConfigGate { config = ref.component("api").config("mode"), any_of = ["sync"] }]
-    assumes = [ref.assumption("local")]
-    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single writer" }]
+    scope = [ref.Component("api"), ref.Component("storage")]
+    holds_in = [Regime {mode = ["sync"]}]
+    assumes = [ref.Assumption("local")]
 }
 "#;
 
-const SHARED_FACTS: &str = "Excludes recovery.\nconfig.api::mode\nsync\nassumption.local\nmeasure.lag` <= 20 ms (workload: single writer)";
-const DEPENDENCY_FACTS: &str = "via interface.store\nUse.parts operation.storage::list\nOperation.calls operation.api::handle → operation.storage::persist\nobserved import lines 1";
+const SHARED_FACTS: &str = "Excludes recovery.\nonly when `mode` is `sync`\nassumption.local\nA single writer waits at most 20 ms for a write.";
+const DEPENDENCY_FACTS: &str = "interface.store\nOperation.calls operation.handle → operation.persist\nobserved import lines 1";
 
 fn assert_map_report(report: MapReport, pin_status: MapPinStatus) {
     assert_eq!(report.corpus_status, CorpusStatus::Complete);
@@ -181,15 +202,11 @@ fn diff_json_contract() {
     let key = EntityKey::new(EntityKind::Component, "metrics");
     assert!(has_entity_change(&added, &key, false));
 
-    let removed = TWO_COMPONENT_SPEC
-        .lines()
-        .filter(|line| {
-            !line.starts_with(r#"ael.Component("storage")"#)
-                && !line.starts_with(r#"impl.Bind(ref.component("storage"))"#)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let report = diff(&removed, true);
+    let (before, storage) = TWO_COMPONENT_SPEC
+        .split_once(r#"ael.Component("storage")"#)
+        .unwrap();
+    let (_, after) = storage.split_once("\n}\n").unwrap();
+    let report = diff(&format!("{before}{after}"), true);
     let key = EntityKey::new(EntityKind::Component, "storage");
     assert!(has_entity_change(&report, &key, true));
     assert!(
@@ -239,7 +256,7 @@ fn edit_contract_json_contract() {
         if expect_first_exists {
             let wire: serde_json::Value = output.json();
             let item = &wire["items"][0]["contract"];
-            let id = "operation.api::handle";
+            let id = "operation.handle";
             assert_eq!(item["operations"][id]["title"], "Handle");
             assert_eq!(item["anchors"][0]["purposes"][id][0], "Request handler.");
             assert!(item["anchors"][0].get("operation").is_none());
@@ -274,11 +291,14 @@ fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     let compact = render(&["contract", "src/api.rs"]);
     let full = render(&["contract", "--full", "src/api.rs"]);
     let inherited = render(&["contract", "src/storage.rs"]);
-    let inspect = render(&["inspect", "operation.api::handle"]);
+    let inspect = render(&["inspect", "operation.handle"]);
     let map = render(&["map"]);
     for view in [&map, &inherited] {
-        let rule = view.split_once("constraint.local_storage").unwrap().1;
-        assert!(rule.contains("Except during migration.") && rule.contains("config.api::mode"));
+        let rule = view.split_once("invariant.local_storage").unwrap().1;
+        assert!(
+            rule.contains("Except during migration.")
+                && rule.contains("only when `mode` is `sync`")
+        );
     }
     assert!(!inherited.contains("Network partitions interrupt writes."));
     assert!(
@@ -297,6 +317,6 @@ fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     assert!(full.contains("Clients time out."));
     for view in [compact, full] {
         assert_contains_all(&view, DEPENDENCY_FACTS);
-        assert!(!view.contains("Use.parts operation.storage::persist"));
+        assert!(!view.contains("operation.list"));
     }
 }

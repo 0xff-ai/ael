@@ -7,10 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::reference_ids;
 use crate::context::WorkspaceContext;
 use crate::entity::{
-    CodeRef, ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey,
-    EntityKind, EntityLayer,
+    CodeRef, ComponentSpec, Entity, EntityBody, EntityKey, EntityKind, EntityLayer, Regime,
 };
-use crate::graph::{Graph, ParsedBound};
+use crate::graph::Graph;
 use crate::workspace::Workspace;
 
 /// Whether all available spec directories compiled successfully.
@@ -49,9 +48,6 @@ impl MapPinStatus {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MapComponent {
-    /// Direct forbid targets that permit explicit TypeScript type-only declarations.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forbids_allowing_explicit_type_only_imports: Vec<String>,
     /// Component ID, without `component.`.
     pub id: String,
     /// Parent component ID.
@@ -67,7 +63,7 @@ pub struct MapComponent {
     pub statement: String,
 }
 
-/// A constraint or a system-wide invariant.
+/// A system-wide invariant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -83,24 +79,14 @@ pub struct MapRule {
     /// A description can qualify the statement with runtime exceptions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGate>,
+    /// Regimes in which the rule holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
 }
 
-/// Effects an operation or flow forbids.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MapEffectForbid {
-    pub entity: String,
-    pub effects: Vec<Effect>,
-}
-
-/// A matched entity that is not already rendered as a component, constraint, or invariant.
+/// A matched entity that is not already rendered as a component or invariant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -118,7 +104,7 @@ pub struct MapMatchedEntity {
     pub loc: Option<String>,
 }
 
-/// Counts cover all compiled entities, independent of the navigation limit.
+/// Counts and IDs over all compiled entities, independent of the keyword filter.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -132,12 +118,12 @@ pub struct MapFacets {
     pub flows: MapIds,
 }
 
+/// Every entity ID of one kind, without the kind prefix, in ascending order.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MapIds {
     pub ids: Vec<String>,
-    pub omitted: usize,
 }
 
 impl MapFacets {
@@ -155,11 +141,7 @@ impl MapFacets {
             _ => return,
         };
         // The graph iterates in key order.
-        if list.ids.len() < 12 {
-            list.ids.push(key.id.to_string());
-        } else {
-            list.omitted += 1;
-        }
+        list.ids.push(key.id.to_string());
     }
 }
 
@@ -183,20 +165,16 @@ pub struct MapReport {
     /// External components without declared forbids.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_components: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<MapRule>,
     /// System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped
     /// to a single root component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<MapRule>,
     /// How many invariants are scoped below the system and left out of `invariants`.
     pub local_invariants: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forbidden_effects: Vec<MapEffectForbid>,
     /// The trimmed keyword filter, when the map is filtered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
-    /// Matched entities not already rendered as components, constraints, or invariants.
+    /// Matched entities not already rendered as components or invariants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matched_entities: Vec<MapMatchedEntity>,
 }
@@ -306,10 +284,8 @@ impl MapReport {
             pin_status,
             components: Vec::new(),
             external_components: Vec::new(),
-            constraints: Vec::new(),
             invariants: Vec::new(),
             local_invariants: 0,
-            forbidden_effects: Vec::new(),
             query: if filtered {
                 trimmed.map(str::to_owned)
             } else {
@@ -333,14 +309,6 @@ impl MapReport {
                             .push(MapComponent::from_spec(graph, entity, spec));
                     }
                 }
-                EntityBody::Constraint(spec) if included => {
-                    map.constraints.push(MapRule::from_entity(
-                        graph,
-                        entity,
-                        spec.category.as_ref(),
-                        compact_scope(&spec.scope, &roots),
-                    ));
-                }
                 EntityBody::Invariant(spec) => {
                     if !filtered
                         && !(spec.scope.is_empty()
@@ -350,18 +318,11 @@ impl MapReport {
                         map.local_invariants += 1;
                     } else if included {
                         map.invariants.push(MapRule::from_entity(
-                            graph,
                             entity,
                             spec.category.as_ref(),
                             compact_scope(&spec.scope, &roots),
                         ));
                     }
-                }
-                EntityBody::Operation(spec) if included => {
-                    map.record_forbidden_effects(entity, &spec.effects);
-                }
-                EntityBody::Flow(spec) if included => {
-                    map.record_forbidden_effects(entity, &spec.effects);
                 }
                 _ => {}
             }
@@ -373,26 +334,11 @@ impl MapReport {
         order_components(&mut map.components);
         map
     }
-
-    fn record_forbidden_effects(&mut self, entity: &Entity, spec: &EffectSpec) {
-        if !spec.forbids.is_empty() {
-            self.forbidden_effects.push(MapEffectForbid {
-                entity: entity.key.to_string(),
-                effects: spec.forbids.iter().copied().collect(),
-            });
-        }
-    }
 }
 
 impl MapComponent {
     fn from_spec(graph: &Graph, entity: &Entity, spec: &ComponentSpec) -> Self {
         Self {
-            forbids_allowing_explicit_type_only_imports: spec
-                .forbids
-                .iter()
-                .filter(|f| f.allow_explicit_type_only_imports)
-                .map(|f| f.key().id.to_string())
-                .collect(),
             id: entity.key.id.to_string(),
             parent: spec
                 .parent
@@ -414,18 +360,17 @@ impl MapComponent {
 }
 
 impl MapRule {
-    fn from_entity(graph: &Graph, entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
+    fn from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
         Self {
             entity: entity.key.to_string(),
             category: category.to_owned(),
             statement: one_line(&entity.statement),
             description: entity.description.as_deref().map(one_line),
-            when: entity.config_gates().to_vec(),
+            holds_in: entity.holds_in().clone(),
             assumes: entity
                 .as_invariant()
                 .map(|inv| reference_ids(&inv.assumes))
                 .unwrap_or_default(),
-            bounds: graph.bounds_for_entity(&entity.key),
             scope: scope
                 .iter()
                 .map(|key| {
@@ -482,12 +427,7 @@ fn matched_entities(
 ) -> Vec<MapMatchedEntity> {
     let mut candidates: Vec<&Entity> = matched
         .iter()
-        .filter(|key| {
-            !matches!(
-                key.kind,
-                EntityKind::Component | EntityKind::Constraint | EntityKind::Invariant
-            )
-        })
+        .filter(|key| !matches!(key.kind, EntityKind::Component | EntityKind::Invariant))
         .filter_map(|key| graph.entities.get(key))
         .collect();
     if candidates.len() > MAX_MATCHED_ENTITIES {
@@ -529,6 +469,9 @@ fn search_haystack(graph: &Graph, entity: &Entity) -> String {
     if let Some(rationale) = entity.rationale.as_deref() {
         push(rationale);
     }
+    if let Some(owner) = entity.owner() {
+        push(&owner.key().id);
+    }
     match &entity.body {
         EntityBody::Component(spec) => {
             for forbid in &spec.forbids {
@@ -561,7 +504,6 @@ fn search_haystack(graph: &Graph, entity: &Entity) -> String {
             match code {
                 CodeRef::Package(_) => continue,
                 CodeRef::Symbol(symbol) => push(&symbol.name),
-                CodeRef::Label(label) => push(&label.tag),
                 CodeRef::File(_) => {}
                 CodeRef::Glob(glob) => push(&glob.pattern),
             }
@@ -664,7 +606,7 @@ mod tests {
                 "id": "scheduler",
                 "parent": comp("runtime"),
                 "statement": "Drives task polling.",
-                "forbids": [{"target": comp("io"), "reason": "Independent of reactor."}]
+                "forbids": [{"kind": "component", "id": "io", "reason": "Independent of reactor."}]
             }),
             Some((".ael/arch.k", 10)),
         );
@@ -694,7 +636,7 @@ mod tests {
                 Some((".ael/intent.k", 6)),
             ),
             entity(
-                json!({"kind": "operation", "id": "poll_tasks", "component": comp("scheduler"), "statement": "Poll scheduler tasks.", "effects": {"forbids": ["io"]}}),
+                json!({"kind": "operation", "id": "poll_tasks", "owner": comp("scheduler"), "statement": "Poll scheduler tasks."}),
                 Some((".ael/behavior.k", 42)),
             ),
             entity(
@@ -763,7 +705,6 @@ mod tests {
         assert_eq!(zero.query.as_deref(), Some("nothingmatches"));
         assert!(
             zero.components.is_empty()
-                && zero.constraints.is_empty()
                 && zero.invariants.is_empty()
                 && zero.matched_entities.is_empty()
                 && zero.context.is_empty()
@@ -802,10 +743,6 @@ mod tests {
                     Some(".ael/reasoning.k:17")
                 ),
             ]
-        );
-        assert_eq!(
-            serde_json::to_value(&map.forbidden_effects).unwrap(),
-            json!([{"entity": "operation.poll_tasks", "effects": ["io"]}])
         );
 
         let by_term = filtered(&ws, "starvation");

@@ -27,12 +27,12 @@ test.describe('Workbench journeys', () => {
     await testInfo.attach('spotlight', { body: await page.screenshot(), contentType: 'image/png' });
     await page.goto(`/w/self/e/${key}?view=context`);
     const context = page.getByRole('region', { name: 'Agent context' });
-    await expect(context).toContainText('operation.ael_engine::run_check');
+    await expect(context).toContainText('operation.run_check');
     await scope.selectOption('essential');
     await expect(context).toContainText(
       'invariant.context_projection_preserves_roots_and_invariants',
     );
-    await expect(context).not.toContainText('operation.ael_engine::run_check');
+    await expect(context).not.toContainText('operation.run_check');
     await testInfo.attach('essential context', {
       body: await page.screenshot(),
       contentType: 'image/png',

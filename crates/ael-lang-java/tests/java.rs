@@ -99,13 +99,12 @@ fn java_declared_package_visibility_and_overloads() {
 fn java_signatures_and_constructor_scope() {
     let path = Path::new("Service.java");
     let source = r#"public class Service {
- Service() { init(); // @ael-label setup
+ Service() { init();
  finish(); }
- /** @ael-label route */
  @GetMapping("/items")
  public static <T> T get(T key) throws Failure {return key;}
  String s="""
- // @ael-label fake
+ 
  """;
 }"#;
     let signature = |src: &str| {
@@ -127,15 +126,6 @@ fn java_signatures_and_constructor_scope() {
     ] {
         assert_ne!(original, signature(&source.replace(from, to)));
     }
-    let labels = REGISTRY.extract_labels(path, source);
-    assert_eq!(labels.len(), 2);
-    let changed = REGISTRY.extract_labels(path, &body);
-    assert_eq!(labels[0].scope_hash, changed[0].scope_hash);
-    assert_ne!(labels[1].scope_hash, changed[1].scope_hash);
-    assert_ne!(
-        labels[0].scope_hash,
-        REGISTRY.extract_labels(path, &source.replace("init()", "reset()"))[0].scope_hash
-    );
 }
 
 #[test]

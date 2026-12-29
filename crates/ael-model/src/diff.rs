@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::entity::{
-    Bound, ComponentForbid, ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody,
-    EntityKey, EntityKind, Privilege, Visibility,
+    ComponentForbid, ComponentRef, ComponentUse, Confidentiality, DataIntegrity, Entity,
+    EntityBody, EntityKey, EntityKind, Privilege, Regime,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -38,6 +38,10 @@ pub enum EntityChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(required))]
         headline: Option<String>,
+        /// Component that owns the operation or state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(required))]
+        owner: Option<ComponentRef>,
     },
     Removed {
         key: EntityKey,
@@ -48,6 +52,10 @@ pub enum EntityChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(required))]
         headline: Option<String>,
+        /// Component that owns the operation or state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(required))]
+        owner: Option<ComponentRef>,
     },
     RenamedEntity {
         key: EntityKey,
@@ -92,12 +100,6 @@ pub enum BreakingChange {
         key: EntityKey,
         field: String,
     },
-    /// An effective boundary now permits explicit types, possibly through inheritance
-    /// or target reparenting rather than a directly amended local field.
-    TypeOnlyBoundaryWeakened {
-        key: EntityKey,
-        target: EntityKey,
-    },
     ConfigChanged {
         field: String,
         detail: String,
@@ -120,10 +122,6 @@ impl fmt::Display for BreakingChange {
         match self {
             Self::EntityRemoved { key } => write!(f, "removed `{key}`"),
             Self::FieldChanged { key, field } => write!(f, "breaking change on `{key}.{field}`"),
-            Self::TypeOnlyBoundaryWeakened { key, target } => write!(
-                f,
-                "explicit type-only imports/exports of `{target}` now allowed by effective boundary on `{key}`"
-            ),
             Self::ConfigChanged { field, detail } => {
                 write!(f, "breaking config change on `{field}`: {detail}")
             }
@@ -137,13 +135,17 @@ impl fmt::Display for BreakingChange {
     }
 }
 
-/// Statement wording edit on an intent/contract entity (`review required`, non-blocking).
+/// Wording edit in a prose field that states a contract (`review required`, non-blocking).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ContractTextChange {
     pub key: EntityKey,
     pub title: String,
+    /// Dotted field path, such as `statement` or `guarantees.durability`.
+    pub field: String,
+    /// Empty when the field was absent.
     pub before: String,
+    /// Empty when the field was removed.
     pub after: String,
 }
 
@@ -196,10 +198,8 @@ pub enum FieldCondition {
     ItemsRemoved,
     /// An obligation loses all declared verifiers, regardless of its gap declarations.
     LastVerifierRemoved,
-    /// A `Bound` present before has no equally tight or tighter bound after.
-    BoundsLoosened,
-    /// Visibility after is narrower than before (unset counts as public).
-    VisibilityNarrowed,
+    /// A regime covered before is not inside any single regime listed after (absent: always holds).
+    RegimesNarrowed,
     /// An `impl.code` territory glob present before is dropped or narrowed.
     CodeGlobsNarrowed,
     /// The security level on this axis changed (unset counts as the axis default).
@@ -214,8 +214,7 @@ impl FieldCondition {
             Self::AnyChange => "any change",
             Self::LastVerifierRemoved => "the last verifier is removed",
             Self::ItemsRemoved => "an item is removed",
-            Self::BoundsLoosened => "a bound is loosened or dropped",
-            Self::VisibilityNarrowed => "visibility narrows",
+            Self::RegimesNarrowed => "a regime is narrowed or dropped",
             Self::CodeGlobsNarrowed => "a code territory glob is dropped or narrowed",
             Self::LevelChanged(SecurityAxis::Integrity) => "integrity level changes",
             Self::LevelChanged(SecurityAxis::Confidentiality) => "confidentiality level changes",
@@ -233,11 +232,7 @@ impl FieldCondition {
                     && after.and_then(Value::as_array).is_none_or(Vec::is_empty)
             }
             Self::ItemsRemoved => GraphDiffer::array_items_removed(before, after),
-            Self::BoundsLoosened => GraphDiffer::bounds_loosened(before, after),
-            Self::VisibilityNarrowed => GraphDiffer::visibility_narrowed(
-                before.and_then(Value::as_str),
-                after.and_then(Value::as_str),
-            ),
+            Self::RegimesNarrowed => GraphDiffer::regimes_narrowed(before, after),
             Self::CodeGlobsNarrowed => GraphDiffer::code_globs_narrowed(before, after),
             Self::LevelChanged(SecurityAxis::Integrity) => {
                 GraphDiffer::security_axis_changed::<DataIntegrity>(before, after)
@@ -356,17 +351,7 @@ impl ChangeRule {
     }
 }
 
-const CONTRACTS: &[EntityKind] = &[
-    EntityKind::Invariant,
-    EntityKind::Constraint,
-    EntityKind::Requirement,
-];
-const CONTRACTS_AND_MEASURES: &[EntityKind] = &[
-    EntityKind::Invariant,
-    EntityKind::Constraint,
-    EntityKind::Requirement,
-    EntityKind::Measure,
-];
+const CONTRACTS: &[EntityKind] = &[EntityKind::Invariant, EntityKind::Requirement];
 const INTERFACES_AND_STATES: &[EntityKind] = &[EntityKind::Interface, EntityKind::State];
 const PRESERVING_KINDS: &[EntityKind] = &[
     EntityKind::Interface,
@@ -388,10 +373,10 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Interface],
-            fields: &["mechanism", "compatibility", "delivery"],
+            fields: &["mechanism", "compatibility"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Changing an interface's mechanism, compatibility promise or delivery semantics breaks its callers.",
+        statement: "Changing an interface's mechanism or compatibility promise breaks its callers.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -424,7 +409,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Operation],
-            fields: &["component", "interface", "errors", "pre", "post"],
+            fields: &["owner", "exposed_on", "errors", "pre", "post"],
             when: FieldCondition::AnyChange,
         },
         statement: "Moving an operation to another component or interface, or changing its errors, preconditions or postconditions, breaks its callers.",
@@ -454,34 +439,25 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             fields: &["category"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Recategorizing an invariant, constraint or requirement changes what kind of promise it makes.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: CONTRACTS_AND_MEASURES,
-            fields: &["scope"],
-            when: FieldCondition::ItemsRemoved,
-        },
-        statement: "Dropping an entity from the `scope` of an invariant, constraint, requirement or measure narrows what it covers.",
+        statement: "Recategorizing an invariant or requirement changes what kind of promise it makes.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: CONTRACTS,
-            fields: &["bounds"],
-            when: FieldCondition::BoundsLoosened,
+            fields: &["scope"],
+            when: FieldCondition::ItemsRemoved,
         },
-        statement: "Loosening or dropping a bound of an invariant, constraint or requirement weakens it; adding bounds where none existed is not breaking.",
+        statement: "Dropping an entity from the `scope` of an invariant or requirement narrows what it covers.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Measure],
-            fields: &["unit"],
-            when: FieldCondition::AnyChange,
+            kinds: &[EntityKind::Invariant],
+            fields: &["holds_in"],
+            when: FieldCondition::RegimesNarrowed,
         },
-        statement: "Changing a measure's unit changes the meaning of every value and bound expressed in it.",
+        statement: "Narrowing `holds_in`, or adding it to an invariant that always held, weakens the guarantee; widening or removing it does not.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -491,24 +467,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::LevelChanged(SecurityAxis::Privilege),
         },
         statement: "Changing a component's privilege level, in either direction, is breaking.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Component],
-            fields: &["visibility"],
-            when: FieldCondition::VisibilityNarrowed,
-        },
-        statement: "Narrowing a component's visibility, with unset counting as public, cuts off existing dependents.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Component],
-            fields: &["forbids[*].allow_explicit_type_only_imports"],
-            when: FieldCondition::AnyChange,
-        },
-        statement: "Changing a forbid's type-only import exemption changes the enforced component boundary.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -580,10 +538,10 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::State],
-            fields: &["component", "form", "persistence", "concurrency", "access"],
+            fields: &["owner", "access"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Changing a state's owning component, form, persistence, concurrency or access breaks code that reads or writes it.",
+        statement: "Changing a state's owning component or access breaks code that reads or writes it.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -593,24 +551,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::ItemsRemoved,
         },
         statement: "Dropping a phase from a state's `phases` breaks code and transitions that reach it.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Config],
-            fields: &["set_at"],
-            when: FieldCondition::AnyChange,
-        },
-        statement: "Changing when a config is bound (compile, boot or dynamic) breaks code and deployments that supply it at the old time.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Config],
-            fields: &["values"],
-            when: FieldCondition::ItemsRemoved,
-        },
-        statement: "Dropping a valid value from a config's `values` breaks deployments that use it.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -633,22 +573,39 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     },
     ChangeRule {
         tier: DiffTier::DriftBlocker,
-        matches: ChangeMatch::DriftRule(Rule::DriftLabelModified),
-        statement: "An `@ael-label` section changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
-    },
-    ChangeRule {
-        tier: DiffTier::DriftBlocker,
         matches: ChangeMatch::DriftRule(Rule::DriftVerifierModified),
         statement: "A verifier changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
     },
     ChangeRule {
         tier: DiffTier::ReviewRequired,
         matches: ChangeMatch::Field {
-            kinds: CONTRACTS_AND_MEASURES,
+            kinds: CONTRACTS,
             fields: &["statement"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Rewording the `statement` of an invariant, constraint, requirement or measure is listed for review and does not fail the gate.",
+        statement: "Rewording the `statement` of an invariant or requirement is listed for review and does not fail the gate.",
+    },
+    ChangeRule {
+        tier: DiffTier::ReviewRequired,
+        matches: ChangeMatch::Field {
+            kinds: &[EntityKind::State],
+            fields: &[
+                "guarantees.durability",
+                "guarantees.isolation",
+                "guarantees.freshness",
+            ],
+            when: FieldCondition::AnyChange,
+        },
+        statement: "Rewording a state's `guarantees` is listed for review and does not fail the gate. Read whether the new text promises less.",
+    },
+    ChangeRule {
+        tier: DiffTier::ReviewRequired,
+        matches: ChangeMatch::Field {
+            kinds: &[EntityKind::State],
+            fields: &["phases[*].statement"],
+            when: FieldCondition::AnyChange,
+        },
+        statement: "Rewording the `statement` of a phase that both versions declare is listed for review and does not fail the gate.",
     },
 ];
 
@@ -657,7 +614,7 @@ const CHANGE_RULES_HELP_WIDTH: usize = 100;
 
 impl ChangeMatch {
     /// Plain-text description of what this match covers, e.g.
-    /// `component: visibility (visibility narrows)`.
+    /// `invariant: holds_in (a regime is narrowed or dropped)`.
     #[must_use]
     pub fn describe(self) -> String {
         let kinds = |kinds: &[EntityKind]| {
@@ -875,6 +832,7 @@ impl<'a> GraphDiffer<'a> {
                         title: e.title.clone(),
                         subtype: e.subtype.clone(),
                         headline: e.headline().map(ToOwned::to_owned),
+                        owner: e.owner().cloned(),
                     });
                 }
                 (Some(e), None) => {
@@ -884,6 +842,7 @@ impl<'a> GraphDiffer<'a> {
                         title: e.title.clone(),
                         subtype: e.subtype.clone(),
                         headline: e.headline().map(ToOwned::to_owned),
+                        owner: e.owner().cloned(),
                     });
                 }
                 (Some(a), Some(b)) => {
@@ -919,18 +878,8 @@ impl<'a> GraphDiffer<'a> {
             &mut impacted_decisions,
         );
 
-        let (mut breaking_changes, contract_text_changes) =
+        let (breaking_changes, contract_text_changes) =
             self.classify_changes(&changes, drift_findings);
-        for (key, target) in self.type_only_boundary_weakenings(&changes) {
-            let field = format!("forbids[{target}].allow_explicit_type_only_imports");
-            if ChangeRule::for_field(key.kind, &field, Some(&Value::Bool(false)), Some(&Value::Bool(true)))
-                .is_some_and(|rule| rule.tier.fails_gate())
-                && !breaking_changes.iter().any(|change| matches!(change,
-                    BreakingChange::FieldChanged { key: existing, field: name } if existing == &key && name == &field))
-            {
-                breaking_changes.push(BreakingChange::TypeOnlyBoundaryWeakened { key, target });
-            }
-        }
 
         GraphDiff {
             changes,
@@ -939,121 +888,6 @@ impl<'a> GraphDiffer<'a> {
             breaking_changes,
             contract_text_changes,
         }
-    }
-
-    /// Check effective modes only where source policy or target ancestry changed.
-    /// A newly overriding entry can weaken an inherited rule without flipping a local field.
-    fn type_only_boundary_weakenings(
-        &self,
-        changes: &[EntityChange],
-    ) -> BTreeSet<(EntityKey, EntityKey)> {
-        let mut sources = BTreeSet::new();
-        let mut targets = BTreeSet::new();
-        for change in changes {
-            let key = change.key();
-            if key.kind != EntityKind::Component {
-                continue;
-            }
-            let (policy, ancestry) = match change {
-                EntityChange::Added { .. } | EntityChange::Removed { .. } => (true, true),
-                EntityChange::Amended { fields, .. }
-                | EntityChange::RenamedEntity { fields, .. } => (
-                    fields
-                        .iter()
-                        .any(|field| field.field.starts_with("forbids")),
-                    fields.iter().any(|field| field.field == "parent"),
-                ),
-            };
-            if policy || ancestry {
-                sources.extend(self.after.component_subtree(key));
-            }
-            if ancestry {
-                targets.extend(self.after.component_subtree(key));
-            }
-        }
-        if sources.is_empty() && targets.is_empty() {
-            return BTreeSet::new();
-        }
-        let reverse: BTreeMap<_, _> = self
-            .rename_old_to_new
-            .iter()
-            .map(|(before, after)| (after, before))
-            .collect();
-        // New descendants inherit their nearest pre-existing ancestor's baseline policy.
-        let before_key = |key: &EntityKey| {
-            self.after
-                .component_ancestors(key)
-                .into_iter()
-                .find_map(|ancestor| {
-                    let key = reverse.get(&ancestor).copied().unwrap_or(&ancestor);
-                    self.before
-                        .entities
-                        .get(key)?
-                        .as_component()
-                        .map(|_| key.clone())
-                })
-        };
-        let mut subtrees = BTreeMap::new();
-        let mut weakened = BTreeSet::new();
-        for (source, entity) in &self.after.entities {
-            if entity.as_component().is_none() {
-                continue;
-            }
-            let Some(old_source) = before_key(source) else {
-                continue;
-            };
-            let after = self.after.component_forbids(source);
-            if after.is_empty() {
-                continue;
-            }
-            let before = self.before.component_forbids(&old_source);
-            if before.is_empty() {
-                continue;
-            }
-            let mut candidates = targets.clone();
-            if sources.contains(source) {
-                for ancestor in self.after.component_ancestors(source) {
-                    let Some(spec) = self.after.entities[&ancestor].as_component() else {
-                        continue;
-                    };
-                    for entry in spec
-                        .forbids
-                        .iter()
-                        .filter(|entry| entry.allow_explicit_type_only_imports)
-                    {
-                        candidates.extend(
-                            subtrees
-                                .entry(entry.key())
-                                .or_insert_with(|| self.after.component_subtree(&entry.key()))
-                                .iter()
-                                .cloned(),
-                        );
-                    }
-                }
-            }
-            for target in candidates {
-                if source == &target {
-                    continue;
-                }
-                let Some((declared_by, entry)) = after
-                    .origin(&target)
-                    .filter(|(_, entry)| entry.allow_explicit_type_only_imports)
-                else {
-                    continue;
-                };
-                let Some(old_target) = before_key(&target) else {
-                    continue;
-                };
-                if old_source != old_target
-                    && before
-                        .origin(&old_target)
-                        .is_some_and(|(_, entry)| !entry.allow_explicit_type_only_imports)
-                {
-                    weakened.insert((declared_by.clone(), entry.key()));
-                }
-            }
-        }
-        weakened
     }
 
     fn diff_entity_with_overlays(
@@ -1067,8 +901,25 @@ impl<'a> GraphDiffer<'a> {
         let mut raw_b = b.to_raw_map();
         Self::insert_overlay_fields(self.before, before_key, &mut raw_a);
         Self::insert_overlay_fields(self.after, after_key, &mut raw_b);
+        Self::flatten_guarantees(a, &mut raw_a);
+        Self::flatten_guarantees(b, &mut raw_b);
+        Self::flatten_phases(a, &mut raw_a);
+        Self::flatten_phases(b, &mut raw_b);
 
         let mut dep_changes = Vec::new();
+        if let (EntityBody::State(state_a), EntityBody::State(state_b)) = (&a.body, &b.body) {
+            for pa in &state_a.phases {
+                let Some(pb) = state_b.phases.iter().find(|pb| pb.name == pa.name) else {
+                    continue;
+                };
+                self.diff_optional_field(
+                    &format!("phases[{}].statement", pa.name),
+                    pa.statement.clone().map(Value::String),
+                    pb.statement.clone().map(Value::String),
+                    &mut dep_changes,
+                );
+            }
+        }
         if let (EntityBody::Component(cmp_a), EntityBody::Component(cmp_b)) = (&a.body, &b.body) {
             raw_a.remove("uses");
             raw_b.remove("uses");
@@ -1082,18 +933,6 @@ impl<'a> GraphDiffer<'a> {
                         &format!("uses[{target}].purpose"),
                         ua.purpose.clone().map(Value::String),
                         ub.purpose.clone().map(Value::String),
-                        out,
-                    );
-                    self.diff_optional_field(
-                        &format!("uses[{target}].via"),
-                        Self::opt_vec_json(&ua.via),
-                        Self::opt_vec_json(&ub.via),
-                        out,
-                    );
-                    self.diff_optional_field(
-                        &format!("uses[{target}].parts"),
-                        Self::opt_vec_json(&ua.parts),
-                        Self::opt_vec_json(&ub.parts),
                         out,
                     );
                 },
@@ -1110,14 +949,12 @@ impl<'a> GraphDiffer<'a> {
                 |target, fa, fb, out| {
                     self.diff_optional_field(
                         &format!("forbids[{target}].per"),
-                        Self::opt_vec_json(&fa.per),
-                        Self::opt_vec_json(&fb.per),
-                        out,
-                    );
-                    self.diff_optional_field(
-                        &format!("forbids[{target}].allow_explicit_type_only_imports"),
-                        Some(Value::Bool(fa.allow_explicit_type_only_imports)),
-                        Some(Value::Bool(fb.allow_explicit_type_only_imports)),
+                        fa.per
+                            .as_ref()
+                            .and_then(|rule| serde_json::to_value(rule).ok()),
+                        fb.per
+                            .as_ref()
+                            .and_then(|rule| serde_json::to_value(rule).ok()),
                         out,
                     );
                     self.diff_optional_field(
@@ -1139,10 +976,26 @@ impl<'a> GraphDiffer<'a> {
         out
     }
 
-    fn opt_vec_json<T: Serialize>(items: &[T]) -> Option<Value> {
-        (!items.is_empty())
-            .then(|| serde_json::to_value(items).ok())
-            .flatten()
+    /// Replaces a state's `guarantees` object with one `guarantees.<field>` entry per answer, so each
+    /// answer is compared and classified on its own.
+    fn flatten_guarantees(entity: &Entity, out: &mut Map<String, Value>) {
+        if let EntityBody::State(state) = &entity.body {
+            out.remove("guarantees");
+            for (field, answer) in state.guarantees.answers() {
+                out.insert(format!("guarantees.{field}"), answer.into());
+            }
+        }
+    }
+
+    /// Replaces a state's `phases` with their names. A statement is compared on its own, and only
+    /// for a phase that both versions declare, so that it never hides as an added or removed phase.
+    fn flatten_phases(entity: &Entity, out: &mut Map<String, Value>) {
+        if let EntityBody::State(state) = &entity.body
+            && !state.phases.is_empty()
+        {
+            let names = state.phases.iter().map(|phase| phase.name.as_str());
+            out.insert("phases".to_owned(), names.collect());
+        }
     }
 
     fn diff_optional_field(
@@ -1386,6 +1239,7 @@ impl<'a> GraphDiffer<'a> {
                 contract_text.push(ContractTextChange {
                     key: key.clone(),
                     title: entity.title.clone(),
+                    field: fc.field.clone(),
                     before: text(fc.before.as_ref()),
                     after: text(fc.after.as_ref()),
                 });
@@ -1407,14 +1261,6 @@ impl<'a> GraphDiffer<'a> {
             (Some(b), Some(a)) => b != a,
             _ => before != after,
         }
-    }
-
-    fn visibility_narrowed(before: Option<&str>, after: Option<&str>) -> bool {
-        let parse_vis = |v: Option<&str>| {
-            v.and_then(|s| s.parse::<Visibility>().ok())
-                .unwrap_or(Visibility::Public)
-        };
-        parse_vis(after).is_narrower_than(parse_vis(before))
     }
 
     fn code_globs_narrowed(before: Option<&Value>, after: Option<&Value>) -> bool {
@@ -1440,29 +1286,23 @@ impl<'a> GraphDiffer<'a> {
             .any(|prev| !after_globs.iter().any(|next| glob_covers_glob(next, prev)))
     }
 
-    fn bounds_loosened(before: Option<&Value>, after: Option<&Value>) -> bool {
-        let Some(before_val) = before else {
-            // Adding bounds where none existed is non-breaking.
+    /// Conservative: splitting one regime into several that cover it together counts as narrowing.
+    fn regimes_narrowed(before: Option<&Value>, after: Option<&Value>) -> bool {
+        let Some(after) = after else {
             return false;
         };
-        let Ok(before_bounds) = serde_json::from_value::<Vec<Bound>>(before_val.clone()) else {
+        let Some(before) = before else {
             return true;
         };
-        if before_bounds.is_empty() {
-            return false;
-        }
-        let after_bounds: Vec<Bound> = match after {
-            Some(after_val) => match serde_json::from_value::<Vec<Bound>>(after_val.clone()) {
-                Ok(bounds) => bounds,
-                Err(_) => return true,
-            },
-            None => Vec::new(),
+        let (Ok(before), Ok(after)) = (
+            serde_json::from_value::<Vec<Regime>>(before.clone()),
+            serde_json::from_value::<Vec<Regime>>(after.clone()),
+        ) else {
+            return true;
         };
-        before_bounds.iter().any(|prev| {
-            !after_bounds
-                .iter()
-                .any(|next| next.is_at_least_as_tight_as(prev))
-        })
+        before
+            .iter()
+            .any(|prev| !after.iter().any(|next| next.covers(prev)))
     }
 
     fn array_items_removed(before: Option<&Value>, after: Option<&Value>) -> bool {
@@ -1601,8 +1441,8 @@ mod change_rule_tests {
     /// Field edits are classified only through the `CHANGE_RULES` table, and the resulting diff
     /// splits review-required rewording from gating structural damage.
     #[rstest]
-    #[case::narrowed_visibility(
-        EntityKind::Component, "visibility", json!("public"), json!("internal"), DiffTier::Breaking
+    #[case::recategorized(
+        EntityKind::Invariant, "category", json!("safety"), json!("liveness"), DiffTier::Breaking
     )]
     #[case::statement_edit(
         EntityKind::Invariant, "statement", json!("Old wording."), json!("New wording."),
@@ -1646,6 +1486,7 @@ mod change_rule_tests {
                 vec![ContractTextChange {
                     key,
                     title: "Fixture".to_owned(),
+                    field: field.to_owned(),
                     before: before_value.as_str().unwrap().to_owned(),
                     after: after_value.as_str().unwrap().to_owned(),
                 }]

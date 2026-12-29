@@ -62,15 +62,12 @@ export type EntityId = z.infer<typeof EntityId>;
 
 export const EntityKind = z.enum([
   'requirement',
-  'constraint',
   'invariant',
-  'measure',
   'component',
   'interface',
   'state',
   'operation',
   'flow',
-  'config',
   'decision',
   'tradeoff',
   'assumption',
@@ -101,16 +98,14 @@ export const Rule = z.enum([
   'spec/duplicate-id',
   'spec/invalid-bind',
   'spec/invalid-waiver',
-  'spec/config-gate',
   'spec/schema',
   'spec/invalid-dependency',
   'spec/readonly',
-  'arch/visibility',
   'arch/forbidden-dep',
   'arch/undeclared-call',
   'arch/state-access',
+  'arch/undeclared-write',
   'security/taint',
-  'arch/forbidden-effect',
   'arch/invariant-coverage',
   'arch/deprecated-caller',
   'bind/unbound-file',
@@ -118,15 +113,13 @@ export const Rule = z.enum([
   'bind/broken-anchor',
   'bind/missing-verifier',
   'drift/signature-changed',
-  'drift/label-modified',
   'drift/verifier-modified',
   'pin/invalid',
   'pin/needs-update',
   'verify/rerun-required',
   'lint/orphan-requirement',
   'lint/unverified-invariant',
-  'lint/unverified-measure',
-  'lint/challenged-assumption',
+  'lint/unused-regime-field',
   'index/manifest-rejected',
   'index/source-decoded',
   'config/source-root-missing',
@@ -150,10 +143,10 @@ export const AgentDiagnostic = z.strictObject({
 export type AgentDiagnostic = z.infer<typeof AgentDiagnostic>;
 
 export const AlsoInScopeDto = z.strictObject({
-  constraints: z.array(z.string()).optional(),
   decisions: z.array(z.string()).optional(),
   invariants: z.array(z.string()).optional(),
   operations: z.array(z.string()).optional(),
+  requirements: z.array(z.string()).optional(),
 });
 export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 
@@ -207,24 +200,6 @@ export const AnchorDeclRow = z.strictObject({
   visibility: z.string(),
 });
 export type AnchorDeclRow = z.infer<typeof AnchorDeclRow>;
-
-export const AnchorLabelRow = z.strictObject({
-  bound_by: z.array(BoundByEntry).optional(),
-  file: z.string(),
-  line_end: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  line_start: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  recipe: z.string(),
-  tag: z.string(),
-});
-export type AnchorLabelRow = z.infer<typeof AnchorLabelRow>;
 
 export const Findings_AnchorDeclRow = z.strictObject({
   items: z.array(AnchorDeclRow),
@@ -408,7 +383,6 @@ export const AnchorScanReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  labels: z.array(AnchorLabelRow).optional(),
   macro_suites: z.array(MacroTestSuiteRow).optional(),
   non_ast_recipes: z.array(z.string()).optional(),
   owners: z.array(z.string()).optional(),
@@ -444,10 +418,7 @@ export type AnchoredSymbolDto = z.infer<typeof AnchoredSymbolDto>;
 export const AssumptionRef = z.strictObject({ id: EntityId, kind: z.literal('assumption') });
 export type AssumptionRef = z.infer<typeof AssumptionRef>;
 
-export const AssumptionStatus = z.enum(['active', 'challenged']);
-export type AssumptionStatus = z.infer<typeof AssumptionStatus>;
-
-export const AssumptionSpec = z.strictObject({ if_broken: z.string(), status: AssumptionStatus });
+export const AssumptionSpec = z.strictObject({ if_broken: z.string() });
 export type AssumptionSpec = z.infer<typeof AssumptionSpec>;
 
 export const BindingAdvisory = z.discriminatedUnion('kind', [
@@ -460,23 +431,6 @@ export const BindingAdvisory = z.discriminatedUnion('kind', [
   z.strictObject({ entity: EntityKey, file: z.string(), kind: z.literal('whole_file_tests') }),
 ]);
 export type BindingAdvisory = z.infer<typeof BindingAdvisory>;
-
-export const FiniteF64 = z.number();
-export type FiniteF64 = z.infer<typeof FiniteF64>;
-
-export const MeasureRef = z.strictObject({ id: EntityId, kind: z.literal('measure') });
-export type MeasureRef = z.infer<typeof MeasureRef>;
-
-export const BoundOp = z.enum(['<=', '<', '>=', '>', '==']);
-export type BoundOp = z.infer<typeof BoundOp>;
-
-export const Bound = z.strictObject({
-  limit: FiniteF64,
-  measure: MeasureRef,
-  op: BoundOp,
-  workload: z.string().optional(),
-});
-export type Bound = z.infer<typeof Bound>;
 
 export const BoundVerifierDto = z.strictObject({
   entity: z.string(),
@@ -494,17 +448,12 @@ export const BoundVerifierDto = z.strictObject({
 });
 export type BoundVerifierDto = z.infer<typeof BoundVerifierDto>;
 
-export const VerifierKind = z.enum(['symbol', 'label', 'file']);
+export const VerifierKind = z.enum(['symbol', 'file']);
 export type VerifierKind = z.infer<typeof VerifierKind>;
 
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
-  z.strictObject({
-    key: EntityKey,
-    kind: z.literal('type_only_boundary_weakened'),
-    target: EntityKey,
-  }),
   z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
   z.strictObject({
     entity: z.union([EntityKey, z.null()]),
@@ -692,15 +641,8 @@ export const CheckReport = z.discriminatedUnion('status', [
 ]);
 export type CheckReport = z.infer<typeof CheckReport>;
 
-export const CodeLabelDto = z.strictObject({
-  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
-  tag: z.string(),
-});
-export type CodeLabelDto = z.infer<typeof CodeLabelDto>;
-
 export const CodeBindingDto = z.strictObject({
   entity: z.string(),
-  label: z.union([CodeLabelDto, z.null()]).optional(),
   purpose: z.string().nullable().optional(),
 });
 export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
@@ -710,15 +652,9 @@ export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
 
 export const CodeRef = z.discriminatedUnion('kind', [
   z.strictObject({
-    file: z.string().optional(),
     kind: z.literal('symbol'),
     name: z.string(),
     purpose: z.string().nullable().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('label'),
-    purpose: z.string().nullable().optional(),
-    tag: z.string(),
   }),
   z.strictObject({
     kind: z.literal('file'),
@@ -803,11 +739,8 @@ export const ComponentCycle = z.strictObject({
 });
 export type ComponentCycle = z.infer<typeof ComponentCycle>;
 
-export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
-export type ComponentRef = z.infer<typeof ComponentRef>;
-
-export const ConstraintRef = z.strictObject({ id: EntityId, kind: z.literal('constraint') });
-export type ConstraintRef = z.infer<typeof ConstraintRef>;
+export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
+export type RequirementRef = z.infer<typeof RequirementRef>;
 
 export const InvariantRef = z.strictObject({ id: EntityId, kind: z.literal('invariant') });
 export type InvariantRef = z.infer<typeof InvariantRef>;
@@ -815,43 +748,17 @@ export type InvariantRef = z.infer<typeof InvariantRef>;
 export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decision') });
 export type DecisionRef = z.infer<typeof DecisionRef>;
 
-export const ForbidRule = z.union([ConstraintRef, InvariantRef, DecisionRef]);
-export type ForbidRule = z.infer<typeof ForbidRule>;
-
-export const ComponentForbid = z.union([
-  ComponentRef,
-  z.strictObject({
-    allow_explicit_type_only_imports: z.boolean().optional(),
-    per: z.array(ForbidRule).optional(),
-    reason: z.string().optional(),
-    target: ComponentRef,
-  }),
-]);
+export const ComponentForbid = z.strictObject({
+  id: EntityId,
+  kind: z.literal('component'),
+  per: z.union([RequirementRef, InvariantRef, DecisionRef]).optional(),
+  reason: z.string().optional(),
+});
 export type ComponentForbid = z.infer<typeof ComponentForbid>;
 
-export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
-export type OperationRef = z.infer<typeof OperationRef>;
-
-export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
-export type StateRef = z.infer<typeof StateRef>;
-
-export const ConfigRef = z.strictObject({ id: EntityId, kind: z.literal('config') });
-export type ConfigRef = z.infer<typeof ConfigRef>;
-
-export const UsePart = z.union([OperationRef, StateRef, ConfigRef]);
-export type UsePart = z.infer<typeof UsePart>;
-
-export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('interface') });
-export type InterfaceRef = z.infer<typeof InterfaceRef>;
-
 export const ComponentUse = z.union([
-  ComponentRef,
-  z.strictObject({
-    parts: z.array(UsePart).optional(),
-    purpose: z.string().optional(),
-    target: ComponentRef,
-    via: z.array(InterfaceRef).optional(),
-  }),
+  z.strictObject({ id: EntityId, kind: z.literal('component'), purpose: z.string().optional() }),
+  z.strictObject({ id: EntityId, kind: z.literal('interface'), purpose: z.string().optional() }),
 ]);
 export type ComponentUse = z.infer<typeof ComponentUse>;
 
@@ -861,80 +768,31 @@ export const ComponentDeps = z.strictObject({
 });
 export type ComponentDeps = z.infer<typeof ComponentDeps>;
 
-export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
-export type RequirementRef = z.infer<typeof RequirementRef>;
+export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
+export type ComponentRef = z.infer<typeof ComponentRef>;
 
-export const Visibility = z.enum(['public', 'internal']);
-export type Visibility = z.infer<typeof Visibility>;
+export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('interface') });
+export type InterfaceRef = z.infer<typeof InterfaceRef>;
 
 export const ComponentSpec = z.strictObject({
-  consumes: z.array(InterfaceRef).optional(),
   external: z.boolean(),
   forbids: z.array(ComponentForbid).optional(),
   implements: z.array(InterfaceRef).optional(),
   parent: z.strictObject({ id: EntityId, kind: z.literal('component') }).optional(),
   preserves: z.array(InvariantRef).optional(),
-  runtime: z.string().optional(),
   satisfies: z.array(RequirementRef).optional(),
   uses: z.array(ComponentUse).optional(),
-  visibility: Visibility,
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
 
-export const ConfigGate = z.strictObject({ any_of: z.array(z.string()), config: ConfigRef });
-export type ConfigGate = z.infer<typeof ConfigGate>;
-
-export const ConfigGateSpec = z.strictObject({
-  any_of: z.array(z.string()),
-  config: ConfigRef,
-  default_value: z.string().optional(),
-  set_at: z.enum(['compile', 'boot', 'dynamic']).optional(),
-});
-export type ConfigGateSpec = z.infer<typeof ConfigGateSpec>;
-
-export const ConfigTiming = z.enum(['compile', 'boot', 'dynamic']);
-export type ConfigTiming = z.infer<typeof ConfigTiming>;
-
-export const ConfigSpec = z.strictObject({
-  component: ComponentRef,
-  default: z.string().optional(),
-  set_at: ConfigTiming,
-  values: z.array(z.string()).optional(),
-});
-export type ConfigSpec = z.infer<typeof ConfigSpec>;
-
-export const ConstraintCategory = z.enum([
-  'platform',
-  'resource',
-  'security',
-  'compatibility',
-  'policy',
-]);
-export type ConstraintCategory = z.infer<typeof ConstraintCategory>;
-
-export const ConstraintSpec = z.strictObject({
-  bounds: z.array(Bound).optional(),
-  category: ConstraintCategory,
-  scope: z.array(EntityKey).optional(),
-  when: z.array(ConfigGate).optional(),
-});
-export type ConstraintSpec = z.infer<typeof ConstraintSpec>;
-
-export const EntityConfigGate = z.strictObject({
-  entity: EntityKey,
-  gates: z.array(ConfigGateSpec),
-});
-export type EntityConfigGate = z.infer<typeof EntityConfigGate>;
-
 export const EffectiveForbid = z.strictObject({
-  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.strictObject({ id: EntityId, kind: EntityKind }).optional(),
   reason: z.string().optional(),
   target: EntityKey,
 });
 export type EffectiveForbid = z.infer<typeof EffectiveForbid>;
 
-export const RequirementSpec = z.strictObject({ bounds: z.array(Bound).optional() });
+export const RequirementSpec = z.strictObject({});
 export type RequirementSpec = z.infer<typeof RequirementSpec>;
 
 export const InvariantCategory = z.enum([
@@ -946,27 +804,22 @@ export const InvariantCategory = z.enum([
 ]);
 export type InvariantCategory = z.infer<typeof InvariantCategory>;
 
+export const Regime = safeRecord(z.array(z.string()).refine(uniqueItems, 'Expected unique items'));
+export type Regime = z.infer<typeof Regime>;
+
 export const InvariantSpec = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
-  bounds: z.array(Bound).optional(),
   category: InvariantCategory,
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
   scope: z.array(EntityKey).optional(),
-  when: z.array(ConfigGate).optional(),
 });
 export type InvariantSpec = z.infer<typeof InvariantSpec>;
-
-export const MeasureSpec = z.strictObject({
-  scope: z.array(EntityKey).optional(),
-  unit: z.string(),
-});
-export type MeasureSpec = z.infer<typeof MeasureSpec>;
 
 export const Mechanism = z.enum(['api', 'wire', 'format', 'plugin', 'stream']);
 export type Mechanism = z.infer<typeof Mechanism>;
 
 export const InterfaceSpec = z.strictObject({
   compatibility: z.string().optional(),
-  delivery: z.string().optional(),
   mechanism: Mechanism,
   preserves: z.array(InvariantRef).optional(),
 });
@@ -975,91 +828,81 @@ export type InterfaceSpec = z.infer<typeof InterfaceSpec>;
 export const StateAccess = z.enum(['owner_only', 'shared_read', 'shared_write']);
 export type StateAccess = z.infer<typeof StateAccess>;
 
-export const StateForm = z.enum(['store', 'log', 'stream', 'cache', 'model', 'ir', 'pool']);
-export type StateForm = z.infer<typeof StateForm>;
+export const StateGuarantees = z.strictObject({
+  durability: z.string(),
+  freshness: z.string().optional(),
+  isolation: z.string(),
+});
+export type StateGuarantees = z.infer<typeof StateGuarantees>;
 
-export const Persistence = z.enum(['memory', 'disk', 'replicated', 'kernel']);
-export type Persistence = z.infer<typeof Persistence>;
+export const Phase = z.strictObject({ name: z.string(), statement: z.string().optional() });
+export type Phase = z.infer<typeof Phase>;
+
+export const PhaseRef = z.strictObject({ name: z.string() });
+export type PhaseRef = z.infer<typeof PhaseRef>;
+
+export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
+export type OperationRef = z.infer<typeof OperationRef>;
 
 export const Transition = z.strictObject({
   condition: z.string().optional(),
-  from: z.string(),
-  to: z.string(),
+  from: PhaseRef,
+  to: PhaseRef,
   via: z.array(OperationRef),
 });
 export type Transition = z.infer<typeof Transition>;
 
 export const StateSpec = z.strictObject({
   access: StateAccess,
-  component: ComponentRef,
-  concurrency: z
-    .enum(['immutable', 'single_owner', 'append_only', 'mutex', 'rwlock', 'atomic', 'mvcc'])
-    .optional(),
-  consistency: z.string().optional(),
   derived_from: z.strictObject({ id: EntityId, kind: z.literal('state') }).optional(),
-  form: StateForm,
-  invalidation: z.string().optional(),
-  persistence: Persistence,
-  phases: z.array(z.string()).optional(),
+  guarantees: StateGuarantees,
+  owner: ComponentRef,
+  phases: z.array(Phase).optional(),
   preserves: z.array(InvariantRef).optional(),
   transitions: z.array(Transition).optional(),
 });
 export type StateSpec = z.infer<typeof StateSpec>;
 
-export const Effect = z.enum(['blocking', 'allocates', 'io', 'unsafe']);
-export type Effect = z.infer<typeof Effect>;
-
-export const EffectSpec = z.strictObject({
-  forbids: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
-  has: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
-});
-export type EffectSpec = z.infer<typeof EffectSpec>;
+export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
+export type StateRef = z.infer<typeof StateRef>;
 
 export const OperationSpec = z.strictObject({
   calls: z.array(OperationRef).optional(),
-  component: ComponentRef,
-  effects: EffectSpec.optional(),
   errors: safeRecord(z.string()).optional(),
-  interface: z.strictObject({ id: EntityId, kind: z.literal('interface') }).optional(),
+  exposed_on: z.strictObject({ id: EntityId, kind: z.literal('interface') }).optional(),
+  owner: ComponentRef,
   post: z.array(z.string()).optional(),
   pre: z.array(z.string()).optional(),
   preserves: z.array(InvariantRef).optional(),
   reads: z.array(StateRef).optional(),
   satisfies: z.array(RequirementRef).optional(),
-  when: z.array(ConfigGate).optional(),
   writes: z.array(StateRef).optional(),
 });
 export type OperationSpec = z.infer<typeof OperationSpec>;
 
-export const FlowMode = z.enum(['pipeline', 'reconcile', 'loop', 'recovery']);
-export type FlowMode = z.infer<typeof FlowMode>;
-
 export const FlowRef = z.strictObject({ id: EntityId, kind: z.literal('flow') });
 export type FlowRef = z.infer<typeof FlowRef>;
 
-export const StepTarget = z.union([OperationRef, FlowRef, ComponentRef, z.string()]);
-export type StepTarget = z.infer<typeof StepTarget>;
-
-export const Step = z.union([
-  StepTarget,
-  z.strictObject({
-    action: z.string().optional(),
-    on_error: z.union([OperationRef, FlowRef]).optional(),
-    target: StepTarget,
-  }),
-]);
+export const Step = z.strictObject({
+  action: z.string().optional(),
+  on_error: z.union([OperationRef, FlowRef]).optional(),
+  run: z.union([OperationRef, FlowRef, ComponentRef]).optional(),
+});
 export type Step = z.infer<typeof Step>;
 
+export const FlowTrigger = z.union([
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('operation') }),
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('state') }),
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('component') }),
+]);
+export type FlowTrigger = z.infer<typeof FlowTrigger>;
+
 export const FlowSpec = z.strictObject({
-  effects: EffectSpec.optional(),
-  mode: FlowMode,
   preserves: z.array(InvariantRef).optional(),
   recovers: z.array(EntityKey).optional(),
   satisfies: z.array(RequirementRef).optional(),
   steps: z.array(Step).optional(),
-  trigger: z.union([OperationRef, z.string()]).optional(),
-  watches: z.array(StateRef).optional(),
-  when: z.array(ConfigGate).optional(),
+  triggered_by: z.array(FlowTrigger).optional(),
 });
 export type FlowSpec = z.infer<typeof FlowSpec>;
 
@@ -1074,14 +917,13 @@ export type DecisionSpec = z.infer<typeof DecisionSpec>;
 export const TradeoffDirection = z.enum(['improves', 'degrades']);
 export type TradeoffDirection = z.infer<typeof TradeoffDirection>;
 
-export const TradeoffItem = z.union([RequirementRef, ConstraintRef, InvariantRef]);
+export const TradeoffItem = z.union([RequirementRef, InvariantRef]);
 export type TradeoffItem = z.infer<typeof TradeoffItem>;
 
 export const TradeoffSide = z.strictObject({
   direction: TradeoffDirection,
   explanation: z.string(),
   item: TradeoffItem,
-  measures: z.array(MeasureRef).optional(),
 });
 export type TradeoffSide = z.infer<typeof TradeoffSide>;
 
@@ -1094,15 +936,12 @@ export type TradeoffSpec = z.infer<typeof TradeoffSpec>;
 
 export const EntityBody = z.xor([
   z.strictObject({ Requirement: RequirementSpec }),
-  z.strictObject({ Constraint: ConstraintSpec }),
   z.strictObject({ Invariant: InvariantSpec }),
-  z.strictObject({ Measure: MeasureSpec }),
   z.strictObject({ Component: ComponentSpec }),
   z.strictObject({ Interface: InterfaceSpec }),
   z.strictObject({ State: StateSpec }),
   z.strictObject({ Operation: OperationSpec }),
   z.strictObject({ Flow: FlowSpec }),
-  z.strictObject({ Config: ConfigSpec }),
   z.strictObject({ Decision: DecisionSpec }),
   z.strictObject({ Tradeoff: TradeoffSpec }),
   z.strictObject({ Assumption: AssumptionSpec }),
@@ -1131,30 +970,14 @@ export const Entity = z.strictObject({
 });
 export type Entity = z.infer<typeof Entity>;
 
-export const ParsedBound = z.strictObject({
-  limit: FiniteF64,
-  measure: MeasureRef,
-  op: BoundOp,
-  owner: EntityKey,
-  unit: z.string().nullable().optional(),
-  workload: z.string().optional(),
-});
-export type ParsedBound = z.infer<typeof ParsedBound>;
-
 export const Gap = z.strictObject({ reason: z.string() });
 export type Gap = z.infer<typeof Gap>;
 
 export const SourceAnchor = z.discriminatedUnion('kind', [
   z.strictObject({
-    file: z.string().optional(),
     kind: z.literal('symbol'),
     name: z.string(),
     purpose: z.string().nullable().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('label'),
-    purpose: z.string().nullable().optional(),
-    tag: z.string(),
   }),
   z.strictObject({
     kind: z.literal('file'),
@@ -1174,13 +997,10 @@ export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
 export const OperationFootprint = z.strictObject({
   calls: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
-  config_gates: z.array(ConfigGateSpec).optional(),
-  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   direct_reads: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   direct_writes: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   operation: EntityKey,
   transitive_calls: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
-  transitive_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   transitive_reads: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   transitive_writes: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
 });
@@ -1196,7 +1016,8 @@ export const ResolvedAnchor = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
   entity: EntityKey,
   file: z.string(),
-  pinned: z.enum(['signature', 'verifier', 'label']).optional(),
+  foreign_owners: z.array(EntityKey).optional(),
+  pinned: z.enum(['signature', 'verifier']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),
   start_line: z
@@ -1236,12 +1057,9 @@ export type UnresolvedAnchor = z.infer<typeof UnresolvedAnchor>;
 export const ContextEnvelope = z.strictObject({
   compile_errors: z.array(z.string()).optional(),
   component_deps: safeRecord(ComponentDeps).optional(),
-  config_gates: z.array(EntityConfigGate).optional(),
   effective_forbids: safeRecord(z.array(EffectiveForbid)).optional(),
   entities: z.array(Entity),
-  entity_bounds: safeRecord(z.array(ParsedBound)).optional(),
   impl_bindings: safeRecord(MergedImplBinding).optional(),
-  measure_bounds: safeRecord(z.array(ParsedBound)).optional(),
   operation_footprints: z.array(OperationFootprint).optional(),
   resolved_anchors: z.array(ResolvedAnchor),
   roots: z.array(EntityKey),
@@ -1270,6 +1088,7 @@ export type ContractNoteDto = z.infer<typeof ContractNoteDto>;
 export const ContractTextChange = z.strictObject({
   after: z.string(),
   before: z.string(),
+  field: z.string(),
   key: EntityKey,
   title: z.string(),
 });
@@ -1314,7 +1133,6 @@ export const DeclaredEdgeRow = z.strictObject({
 export type DeclaredEdgeRow = z.infer<typeof DeclaredEdgeRow>;
 
 export const PartOrigin = z.strictObject({
-  declared: z.boolean(),
   declared_callers: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
 });
 export type PartOrigin = z.infer<typeof PartOrigin>;
@@ -1331,7 +1149,6 @@ export const DependencyDto = z.strictObject({
   parts: safeRecord(PartOrigin).optional(),
   purpose: z.string().nullable().optional(),
   to: z.string(),
-  via: z.array(z.string()).optional(),
 });
 export type DependencyDto = z.infer<typeof DependencyDto>;
 
@@ -1342,7 +1159,7 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
 ]);
 export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
 
-export const DepthAdvisoryDoc = z.strictObject({ slug: z.string(), statement: z.string() });
+export const DepthAdvisoryDoc = z.strictObject({ id: z.string(), statement: z.string() });
 export type DepthAdvisoryDoc = z.infer<typeof DepthAdvisoryDoc>;
 
 export const ImportEdgeChangeKind = z.enum(['added', 'removed']);
@@ -1658,6 +1475,7 @@ export const EntityChange = z.discriminatedUnion('change', [
     change: z.literal('added'),
     headline: z.string().optional(),
     key: EntityKey,
+    owner: z.strictObject({ id: EntityId, kind: z.literal('component') }).optional(),
     subtype: z.string().optional(),
     title: z.string(),
   }),
@@ -1665,6 +1483,7 @@ export const EntityChange = z.discriminatedUnion('change', [
     change: z.literal('removed'),
     headline: z.string().optional(),
     key: EntityKey,
+    owner: z.strictObject({ id: EntityId, kind: z.literal('component') }).optional(),
     subtype: z.string().optional(),
     title: z.string(),
   }),
@@ -1699,7 +1518,7 @@ export const PinnedChangeCompat = z.strictObject({
 });
 export type PinnedChangeCompat = z.infer<typeof PinnedChangeCompat>;
 
-export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
+export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file']);
 export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
 
 export const PinnedChangeStatus = z.enum(['repinned', 'removed_or_repointed']);
@@ -1777,8 +1596,8 @@ export const RuleDoc = z.strictObject({
   category: RuleCategory,
   escalate_hint: z.string(),
   fix_in_code: z.string(),
+  id: z.string(),
   severity: Severity,
-  slug: z.string(),
   statement: z.string(),
   waivable: z.boolean(),
 });
@@ -1807,29 +1626,24 @@ export type DocReport = z.infer<typeof DocReport>;
 
 export const EdgeRel = z.union([
   z.enum([
-    'bounds',
     'scope',
-    'when',
     'assumes',
     'parent',
     'uses',
-    'uses_part',
     'forbids',
     'forbids_per',
     'implements',
-    'consumes',
     'satisfies',
     'preserves',
     'derived_from',
     'transitions',
-    'component',
-    'interface',
+    'owner',
+    'exposed_on',
     'calls',
     'reads',
     'writes',
     'sanitizes',
-    'trigger',
-    'watches',
+    'triggered_by',
     'recovers',
     'steps',
     'motivated_by',
@@ -1851,10 +1665,17 @@ export const HistoryAssumption = z.strictObject({
   if_broken: z.string(),
   key: EntityKey,
   statement: z.string(),
-  status: AssumptionStatus,
   title: z.string(),
 });
 export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
+
+export const ForbidRuleDto = z.strictObject({
+  declared_by: z.string(),
+  per: z.string().nullable(),
+  reason: z.string().nullable(),
+  target: z.string(),
+});
+export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 
 export const ScopeLevel = z.xor([
   z.enum(['symbol', 'component', 'ancestor']),
@@ -1864,43 +1685,26 @@ export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
   assumes: z.array(z.string()).optional(),
-  bounds: z.array(ParsedBound).optional(),
   category: z.string(),
   description: z.string().nullable().optional(),
   entity: z.string(),
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
   rationale: z.string().nullable().optional(),
   scope: ScopeLevel,
   statement: z.string(),
   title: z.string(),
   via: z.string(),
-  when: z.array(ConfigGate).optional(),
 });
 export type ScopedRuleDto = z.infer<typeof ScopedRuleDto>;
-
-export const EffectForbidDto = z.strictObject({
-  effects: z.array(Effect),
-  entity: z.string(),
-  title: z.string(),
-});
-export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
-
-export const ForbidRuleDto = z.strictObject({
-  allow_explicit_type_only_imports: z.boolean().optional(),
-  declared_by: z.string(),
-  per: z.array(z.string()),
-  reason: z.string().nullable(),
-  target: z.string(),
-});
-export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 
 export const FileKind = z.enum(['directory', 'source', 'test', 'irrelevant', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
 
 export const OperationContractDto = z.strictObject({
   description: z.string().nullable().optional(),
-  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   errors: safeRecord(z.string()),
   extra: safeRecord(jsonValue).optional(),
+  owner: z.string(),
   post: z.array(z.string()),
   pre: z.array(z.string()),
   preserves: z.array(z.string()).optional(),
@@ -1908,7 +1712,6 @@ export const OperationContractDto = z.strictObject({
   satisfies: z.array(z.string()).optional(),
   statement: z.string(),
   title: z.string(),
-  when: z.array(ConfigGate).optional(),
 });
 export type OperationContractDto = z.infer<typeof OperationContractDto>;
 
@@ -1996,11 +1799,9 @@ export const EditContract = z.strictObject({
   canonical: z.string(),
   code_bindings: z.array(CodeBindingDto).optional(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
-  constraints: z.array(ScopedRuleDto).optional(),
   decisions: z.array(DecisionRefDto).optional(),
   dependencies: z.array(DependencyDto).optional(),
   exists: z.boolean(),
-  forbidden_effects: z.array(EffectForbidDto).optional(),
   forbids: z.array(ForbidRuleDto).optional(),
   invariants: z.array(ScopedRuleDto).optional(),
   kind: FileKind,
@@ -2059,16 +1860,15 @@ export type FailingForbidRow = z.infer<typeof FailingForbidRow>;
 
 export const FileClaim = z.strictObject({
   assumes: z.array(EntityKey),
-  bounds: z.array(ParsedBound),
   description: z.string().nullable(),
   entity: EntityKey,
   errors: safeRecord(z.string()),
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items'),
   post: z.array(z.string()),
   pre: z.array(z.string()),
   purposes: z.array(z.string()),
   scope: z.array(EntityKey),
   statement: z.string(),
-  when: z.array(ConfigGateSpec),
 });
 export type FileClaim = z.infer<typeof FileClaim>;
 
@@ -2422,13 +2222,13 @@ export type HistoryGitProvenance = z.infer<typeof HistoryGitProvenance>;
 export const HistoryReport = z.strictObject({
   active_changes: z.array(HistoryChange).optional(),
   assumptions: z.array(HistoryAssumption).optional(),
-  bounds: z.array(ParsedBound).optional(),
   compile_errors: z.array(z.string()).optional(),
   description: z.string().optional(),
   entity: EntityKey,
   git: HistoryGitProvenance,
   governing_decisions: z.array(GoverningDecision).optional(),
   headline: z.string().optional(),
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
   loc: z
     .strictObject({
       file: z.string(),
@@ -2466,7 +2266,6 @@ export type ManifestFacts = z.infer<typeof ManifestFacts>;
 
 export const MapComponent = z.strictObject({
   forbids: z.array(z.string()).optional(),
-  forbids_allowing_explicit_type_only_imports: z.array(z.string()).optional(),
   id: z.string(),
   owns: z.array(z.string()).optional(),
   parent: z.string().nullable().optional(),
@@ -2474,17 +2273,7 @@ export const MapComponent = z.strictObject({
 });
 export type MapComponent = z.infer<typeof MapComponent>;
 
-export const MapEffectForbid = z.strictObject({ effects: z.array(Effect), entity: z.string() });
-export type MapEffectForbid = z.infer<typeof MapEffectForbid>;
-
-export const MapIds = z.strictObject({
-  ids: z.array(z.string()),
-  omitted: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-});
+export const MapIds = z.strictObject({ ids: z.array(z.string()) });
 export type MapIds = z.infer<typeof MapIds>;
 
 export const MapFacets = z.strictObject({
@@ -2527,18 +2316,6 @@ export type MapMatchedEntity = z.infer<typeof MapMatchedEntity>;
 export const MapPinStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapPinStatus = z.infer<typeof MapPinStatus>;
 
-export const MapRule = z.strictObject({
-  assumes: z.array(z.string()).optional(),
-  bounds: z.array(ParsedBound).optional(),
-  category: z.string().optional(),
-  description: z.string().nullable().optional(),
-  entity: z.string(),
-  scope: z.array(z.string()).optional(),
-  statement: z.string(),
-  when: z.array(ConfigGate).optional(),
-});
-export type MapRule = z.infer<typeof MapRule>;
-
 export const SystemContext = z.strictObject({
   description: z.string().nullable().optional(),
   loc: z.union([SourceLoc, z.null()]).optional(),
@@ -2562,14 +2339,23 @@ export const WorkspaceContext = z.strictObject({
 });
 export type WorkspaceContext = z.infer<typeof WorkspaceContext>;
 
+export const MapRule = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  category: z.string().optional(),
+  description: z.string().nullable().optional(),
+  entity: z.string(),
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
+  scope: z.array(z.string()).optional(),
+  statement: z.string(),
+});
+export type MapRule = z.infer<typeof MapRule>;
+
 export const MapReport = z.strictObject({
   components: z.array(MapComponent),
-  constraints: z.array(MapRule).optional(),
   context: WorkspaceContext.optional(),
   corpus_status: CorpusStatus,
   external_components: z.array(z.string()).optional(),
   facets: MapFacets,
-  forbidden_effects: z.array(MapEffectForbid).optional(),
   invariants: z.array(MapRule).optional(),
   local_invariants: z
     .number()
@@ -2730,7 +2516,6 @@ export const Question = z.discriminatedUnion('rule', [
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/unconnected-state') }),
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/invariant-without-evidence') }),
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/unresolved-verifier') }),
-  z.strictObject({ entity: EntityKey, rule: z.literal('vet/unconditioned-config-ref') }),
   z.strictObject({
     entity: EntityKey,
     file: z.string(),
@@ -2989,7 +2774,6 @@ export const SchemaIndex = z.strictObject({ dialect: z.string(), schemas: z.arra
 export type SchemaIndex = z.infer<typeof SchemaIndex>;
 
 export const ShowEntityDetail = z.strictObject({
-  bounds: z.array(ParsedBound).optional(),
   entity: Entity,
   impl_binding: z
     .strictObject({

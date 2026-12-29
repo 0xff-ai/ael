@@ -4,13 +4,16 @@ import ael.ref
 
 ael.Component("a") {
     title = "A", statement = "A.",
-    forbids = [ref.component("secret")]
+    forbids = [ref.Component("secret")]
+    binds = [impl.Bind {code = [impl.Glob("src/shared/**")]}]
 }
 ael.Component("b") {
     title = "B", statement = "B.",
-    forbids = [ref.component("secret")]
+    forbids = [ref.Component("secret")]
+    binds = [impl.Bind {code = [impl.Glob("src/shared/**")]}]
 }
-ael.Component("secret") { title = "Secret", statement = "Secret." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/shared/**")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/shared/**")] }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }
+ael.Component("secret") {
+    title = "Secret"
+    statement = "Secret."
+    binds = [impl.Bind {code = [impl.Glob("src/secret/**")]}]
+}

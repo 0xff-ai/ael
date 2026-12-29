@@ -11,7 +11,7 @@
     { "include": "#forbid" },
     { "include": "#relations" },
     { "include": "#refs" },
-    { "include": "#impl-helpers" },
+    { "include": "#impl-anchors" },
     { "include": "#fields" },
     { "include": "#strings" },
     { "include": "#constants" },
@@ -35,21 +35,21 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(ael)\\.(Requirement|Constraint|Invariant|Measure)\\b",
+          "match": "\\b(ael)\\.(Requirement|Invariant)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.intent.ael" }
           }
         },
         {
-          "match": "\\b(ael)\\.(Component|Interface|State)\\b",
+          "match": "\\b(ael)\\.(Component|Extern|Interface|State)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.architecture.ael" }
           }
         },
         {
-          "match": "\\b(ael)\\.(Operation|Flow|Config)\\b",
+          "match": "\\b(ael)\\.(Operation|Flow)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.behavior.ael" }
@@ -63,7 +63,7 @@
           }
         },
         {
-          "match": "\\b(impl)\\.(Bind)\\b",
+          "match": "\\b(impl|security)\\.(Bind)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.bind.ael" }
@@ -81,20 +81,13 @@
     "forbid": {
       "patterns": [
         {
-          "match": "\\b(ael)\\.(Forbid)\\b",
-          "captures": {
-            "1": { "name": "support.namespace.ael" },
-            "2": { "name": "keyword.control.forbid.ael" }
-          }
-        },
-        {
           "match": "\\b(forbids)\\b(?=\\s*=)",
           "name": "keyword.control.forbid.ael"
         }
       ]
     },
     "relations": {
-      "match": "\\b(ael)\\.(Use|Step|Side|Bound|Change|Transition|Effect|Gate)\\b",
+      "match": "\\b(ael)\\.(Step|Side|Change|Phase|Transition|Regime)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
         "2": { "name": "entity.name.type.constructor.ael" }
@@ -103,7 +96,7 @@
     "refs": {
       "patterns": [
         {
-          "match": "(?:\\bref)?\\.(requirement|constraint|invariant|measure)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Requirement|Invariant)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.intent.ael" },
             "2": { "name": "punctuation.separator.ael" },
@@ -112,7 +105,7 @@
           }
         },
         {
-          "match": "(?:\\bref)?\\.(component|interface|state)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Component|Extern|Interface|State)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.architecture.ael" },
             "2": { "name": "punctuation.separator.ael" },
@@ -121,7 +114,7 @@
           }
         },
         {
-          "match": "(?:\\bref)?\\.(operation|flow|config)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Operation|Flow|Phase)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.behavior.ael" },
             "2": { "name": "punctuation.separator.ael" },
@@ -130,21 +123,39 @@
           }
         },
         {
-          "match": "(?:\\bref)?\\.(decision|tradeoff|assumption)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Decision|Tradeoff|Assumption)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.reasoning.ael" },
             "2": { "name": "punctuation.separator.ael" },
             "3": { "name": "variable.other.ref.reasoning.ael" },
             "4": { "name": "punctuation.separator.ael" }
           }
+        },
+        {
+          "match": "\\.(state)(\\()(\"[^\"]*\")(\\))",
+          "captures": {
+            "1": { "name": "entity.name.type.ref.architecture.ael" },
+            "2": { "name": "punctuation.separator.ael" },
+            "3": { "name": "variable.other.ref.architecture.ael" },
+            "4": { "name": "punctuation.separator.ael" }
+          }
+        },
+        {
+          "match": "\\.(operation)(\\()(\"[^\"]*\")(\\))",
+          "captures": {
+            "1": { "name": "entity.name.type.ref.behavior.ael" },
+            "2": { "name": "punctuation.separator.ael" },
+            "3": { "name": "variable.other.ref.behavior.ael" },
+            "4": { "name": "punctuation.separator.ael" }
+          }
         }
       ]
     },
-    "impl-helpers": {
-      "match": "\\b(impl)\\.(glob|file|symbol|label)\\b",
+    "impl-anchors": {
+      "match": "\\b(impl)\\.(Symbol|Glob|File|Package)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
-        "2": { "name": "support.function.impl.ael" }
+        "2": { "name": "entity.name.type.anchor.ael" }
       }
     },
     "fields": {

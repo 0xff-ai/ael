@@ -4,6 +4,7 @@ use std::path::Path;
 
 use ael_ast::{SymbolIndex, SymbolSpan};
 use ael_model::{EntityKey, Pinfile, SymbolRef};
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -23,15 +24,6 @@ pub(crate) enum AnchorScope<'a> {
     Verification,
 }
 
-fn is_flat_namespace(span: &SymbolSpan) -> bool {
-    span.language().is_some_and(|lang| {
-        ael_langs::builtins()
-            .meta_expect(lang)
-            .capabilities
-            .flat_namespace
-    })
-}
-
 impl AnchorScope<'_> {
     fn resolve<'a>(
         self,
@@ -44,44 +36,55 @@ impl AnchorScope<'_> {
         }
     }
 
+    /// The shortest `impl.Symbol` name that resolves to `span` in this scope, or `None` when every
+    /// suffix of its canonical name also matches another declaration.
     pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-        let key = declaration_key(span);
-        if !is_flat_namespace(span) {
-            let (_, matches) = self.resolve(index, &SymbolRef::new(&span.name));
-            if let [found] = matches.as_slice()
-                && declaration_key(found) == key
-            {
-                return Some(format!("impl.symbol({})", quoted(&span.name)));
-            }
-        }
-        self.file_scoped_recipe(index, span)
+        let resolves = |reference: &SymbolRef| {
+            matches!(
+                self.resolve(index, reference).0,
+                AnchorResolution::Unique(found) if declaration_key(found) == declaration_key(span)
+            )
+        };
+        span.anchor_suffixes()
+            .into_iter()
+            .find(|name| resolves(&SymbolRef::new(name)))
+            .map(|name| format!("impl.Symbol({})", quoted(&name)))
     }
 
-    fn file_scoped_recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-        let key = declaration_key(span);
-        let canonical = span.canonical_name();
-        for name in [span.name.as_str(), &span.qualified, canonical.as_ref()] {
-            let scoped = SymbolRef::in_file(name, span.file.as_str());
-            if let (AnchorResolution::Unique(found), _) = self.resolve(index, &scoped)
-                && declaration_key(found) == key
-            {
-                return Some(format!(
-                    "impl.symbol({}, file={})",
-                    quoted(name),
-                    quoted(span.file.as_str())
-                ));
-            }
-        }
-        None
+    /// Describe an ambiguous anchor by its candidates, in index order. The author has to choose,
+    /// so none is offered as the fix.
+    pub(crate) fn format_ambiguity(self, index: &SymbolIndex, matches: &[&SymbolSpan]) -> String {
+        let candidates = matches.iter().map(|span| {
+            let (file, line) = (span.file.as_str(), span.start_line());
+            self.recipe(index, span).map_or_else(
+                || {
+                    format!(
+                        "`{}` ({file}:{line}, no name is unique to it, bind `{}` instead)",
+                        span.canonical_name(),
+                        file_recipe(file)
+                    )
+                },
+                |recipe| format!("`{recipe}` ({file}:{line})"),
+            )
+        });
+        format!("is ambiguous across {}", candidates.format(", "))
     }
 
-    pub(crate) fn near_symbols(self, index: &SymbolIndex, missing: &SymbolRef) -> Vec<String> {
+    /// Declarations with a name close to `missing`, from the files [`Self::resolve`] searches first.
+    pub(crate) fn near_symbols(self, index: &SymbolIndex, missing: &SymbolRef) -> NearRecipes {
         match self {
-            Self::Code(files) => self.rank_symbols(
-                index,
-                missing,
-                files.iter().flat_map(|file| index.file(file)),
-            ),
+            Self::Code(files) => {
+                let owned = self.rank_symbols(
+                    index,
+                    missing,
+                    files.iter().flat_map(|file| index.file(file)),
+                );
+                if owned.is_empty() {
+                    let production = index.spans().iter().filter(|span| span.is_production());
+                    return self.rank_symbols(index, missing, production);
+                }
+                owned
+            }
             Self::Verification => self.rank_symbols(
                 index,
                 missing,
@@ -92,7 +95,7 @@ impl AnchorScope<'_> {
         }
     }
 
-    pub(crate) fn near_files(self, index: &SymbolIndex, missing: &str) -> Vec<String> {
+    pub(crate) fn near_files(self, index: &SymbolIndex, missing: &str) -> NearRecipes {
         match self {
             Self::Code(files) => near_files(missing, files.iter().map(String::as_str)),
             Self::Verification => near_files(missing, index.verification_files()),
@@ -104,7 +107,7 @@ impl AnchorScope<'_> {
         index: &SymbolIndex,
         missing: &SymbolRef,
         spans: impl IntoIterator<Item = &'a SymbolSpan>,
-    ) -> Vec<String> {
+    ) -> NearRecipes {
         let name = missing.name.rsplit([':', '.']).next().expect("symbol name");
         let declarations: Vec<&SymbolSpan> = spans
             .into_iter()
@@ -119,40 +122,51 @@ impl AnchorScope<'_> {
         rank_recipes(
             name,
             declarations.map(|span| (span.name.as_str(), span)),
-            |span| {
-                let other_file = missing.file.as_deref() != Some(span.file.as_str());
-                self.recipe(index, span).map(|recipe| (other_file, recipe))
-            },
+            |span| self.recipe(index, span),
         )
     }
 }
 
-fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> NearRecipes {
     rank_recipes(
         missing,
         paths.into_iter().map(|path| (path, path)),
-        |path| Some((false, file_recipe(path))),
+        |path| Some(file_recipe(path)),
     )
 }
 
-pub(crate) fn near_labels(
-    index: &SymbolIndex,
-    files: &BTreeSet<String>,
-    missing: &str,
-) -> Vec<String> {
-    let labels = files.iter().flat_map(|file| index.file_labels(file));
-    rank_recipes(
-        missing,
-        labels.map(|label| (label.tag.as_str(), label.tag.as_str())),
-        |tag| Some((false, label_recipe(tag))),
-    )
+/// Up to two binding recipes for a missing anchor, closest first.
+#[derive(Debug, Default)]
+pub(crate) struct NearRecipes {
+    recipes: Vec<String>,
+    /// The missing name exists, but in several declarations: choosing one is up to the author.
+    ambiguous: bool,
+}
+
+impl NearRecipes {
+    fn is_empty(&self) -> bool {
+        self.recipes.is_empty()
+    }
+
+    /// Diagnostic lines listing the recipes, with the closest as the fix unless they are ambiguous.
+    pub(crate) fn guidance(&self) -> String {
+        let Some(first) = self.recipes.first() else {
+            return String::new();
+        };
+        let near = format!("\n    near: {}", self.recipes.join(", "));
+        if self.ambiguous {
+            near
+        } else {
+            format!("{near}\n    fix: {first}")
+        }
+    }
 }
 
 fn rank_recipes<'a, T>(
     missing: &str,
     candidates: impl IntoIterator<Item = (&'a str, T)>,
-    recipe: impl Fn(T) -> Option<(bool, String)>,
-) -> Vec<String> {
+    recipe: impl Fn(T) -> Option<String>,
+) -> NearRecipes {
     let length = missing.chars().count();
     let max_distance = (length / 3 + 1).min(3);
     let mut closest = BTreeSet::new();
@@ -162,22 +176,22 @@ fn rank_recipes<'a, T>(
         }
         let distance = strsim::osa_distance(missing, name);
         if distance <= max_distance
-            && let Some((other_file, recipe)) = recipe(value)
+            && let Some(recipe) = recipe(value)
         {
-            closest.insert((distance, other_file, recipe));
+            closest.insert((distance, recipe));
             if closest.len() > 2 {
                 closest.pop_last();
             }
         }
     }
-    closest.into_iter().map(|(_, _, recipe)| recipe).collect()
-}
-
-pub(crate) fn recipe_guidance(candidates: &[String]) -> String {
-    let Some(first) = candidates.first() else {
-        return String::new();
-    };
-    format!("\n    near: {}\n    fix: {first}", candidates.join(", "))
+    NearRecipes {
+        ambiguous: closest
+            .iter()
+            .filter(|(distance, _)| *distance == 0)
+            .count()
+            > 1,
+        recipes: closest.into_iter().map(|(_, recipe)| recipe).collect(),
+    }
 }
 
 /// Options controlling structured `ael scan --anchors`.
@@ -195,7 +209,7 @@ pub struct AnchorScanOptions {
     pub internal: bool,
 }
 
-/// Role of an existing spec binding referencing a symbol or label.
+/// Role of an existing spec binding referencing a symbol.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -217,7 +231,7 @@ pub(crate) fn span_visibility(span: &SymbolSpan) -> &'static str {
     }
 }
 
-/// Existing entity binding referencing an indexed declaration or label.
+/// Existing entity binding referencing an indexed declaration.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -228,7 +242,7 @@ pub struct BoundByEntry {
     pub pin_state: Option<AnchorPinStatus>,
 }
 
-/// Uniqueness of an indexed declaration for `impl.symbol(...)` binding.
+/// Uniqueness of an indexed declaration for `impl.Symbol(...)` binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorResolutionStatus {
@@ -261,18 +275,6 @@ pub struct AnchorDeclRow {
     pub bound_by: Vec<BoundByEntry>,
 }
 
-/// One `@ael-label` anchor candidate in scope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AnchorLabelRow {
-    pub file: String,
-    pub tag: String,
-    pub line_start: usize,
-    pub line_end: usize,
-    pub recipe: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bound_by: Vec<BoundByEntry>,
-}
-
 /// Test-role file with zero indexed test entries (e.g. macro-generated test suites).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MacroTestSuiteRow {
@@ -285,7 +287,7 @@ impl MacroTestSuiteRow {
     fn new(file: &str) -> Self {
         Self {
             file: file.to_owned(),
-            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
+            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.File`".to_owned(),
             recipe: suite_recipe(file),
         }
     }
@@ -336,8 +338,6 @@ pub struct AnchorScanReport {
     #[serde(default)]
     pub hidden_internal_declarations: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub labels: Vec<AnchorLabelRow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macro_suites: Vec<MacroTestSuiteRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<IndexFidelity>,
@@ -350,11 +350,11 @@ impl AnchorDeclRow {
         bound: Option<&BoundWorkspace<'_>>,
         pin: Option<&Pinfile>,
     ) -> AnchorDeclRow {
-        let empty_files = BTreeSet::new();
+        let no_files = BTreeSet::new();
         let scope = if span.is_test() || !index.contains_file(span.file.as_str()) {
             AnchorScope::Verification
         } else {
-            AnchorScope::Code(&empty_files)
+            AnchorScope::Code(&no_files)
         };
         let (_, matches) = scope.resolve(index, &SymbolRef::new(&span.name));
         let key = declaration_key(span);
@@ -366,13 +366,7 @@ impl AnchorDeclRow {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let recipe = if !is_flat_namespace(span)
-            && matches!(matches.as_slice(), [found] if declaration_key(found) == key)
-        {
-            Some(format!("impl.symbol({})", quoted(&span.name)))
-        } else {
-            scope.file_scoped_recipe(index, span)
-        };
+        let recipe = scope.recipe(index, span);
         let resolution_status = match (&recipe, colliding_files.is_empty()) {
             (Some(_), true) => AnchorResolutionStatus::Unique,
             (Some(_), false) => AnchorResolutionStatus::Ambiguous,
@@ -616,12 +610,6 @@ pub(crate) fn scoped_report(
         .map(|name| {
             exact_symbol_matches(index, name)
                 .map(|s| s.file.as_str())
-                .chain(
-                    index
-                        .resolve_label(&BTreeSet::new(), name)
-                        .into_iter()
-                        .map(|l| l.file.as_str()),
-                )
                 .collect::<BTreeSet<_>>()
         });
     let target_files = scope
@@ -629,7 +617,6 @@ pub(crate) fn scoped_report(
         .filter(|file| hits.as_ref().is_none_or(|h| h.contains(file.as_str())));
     let mut decls = Vec::new();
     let mut hidden_internal_declarations = 0;
-    let mut labels = Vec::new();
     let mut non_ast = Vec::new();
     let mut file_only_recipes = Vec::new();
     let mut suites = BTreeSet::new();
@@ -659,15 +646,6 @@ pub(crate) fn scoped_report(
                 decls.push(span);
             }
         }
-        labels.extend(index.file_labels(file).iter().filter(|l| {
-            name.is_none_or(|n| {
-                if opts.exact {
-                    l.tag == n
-                } else {
-                    l.tag.contains(n)
-                }
-            })
-        }));
     }
 
     let mut owners = BTreeSet::new();
@@ -691,27 +669,13 @@ pub(crate) fn scoped_report(
         }
     }
     rank_declarations(&mut decls, name);
-    labels.sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
 
     let non_ast_recipes = non_ast.iter().map(|f| file_recipe(f)).collect();
     let declarations = decls
         .iter()
         .map(|s| AnchorDeclRow::from_span(index, s, bound, pin))
         .collect();
-    let labels: Vec<AnchorLabelRow> = labels
-        .iter()
-        .map(|l| AnchorLabelRow {
-            file: l.file.to_string(),
-            tag: l.tag.clone(),
-            line_start: l.line,
-            line_end: l.line,
-            recipe: label_recipe(&l.tag),
-            bound_by: bound.map_or_else(Vec::new, |b| {
-                b.bound_by_for_label(l.file.as_str(), &l.tag, pin)
-            }),
-        })
-        .collect();
-    let total = non_ast.len() + file_only_recipes.len() + decls.len() + labels.len() + suites.len();
+    let total = non_ast.len() + file_only_recipes.len() + decls.len() + suites.len();
     AnchorScanReport {
         targets: Vec::new(),
         total,
@@ -723,7 +687,6 @@ pub(crate) fn scoped_report(
         file_only_recipes,
         declarations,
         hidden_internal_declarations,
-        labels,
         macro_suites: suites.into_iter().map(MacroTestSuiteRow::new).collect(),
         fidelity: Some(fidelity),
     }
@@ -785,12 +748,7 @@ impl AnchorScanReport {
         for row in &self.declarations.items {
             write_decl_line(&mut out, row, true);
         }
-        for recipe in self
-            .labels
-            .iter()
-            .map(|l| l.recipe.as_str())
-            .chain(self.macro_suites.iter().map(|s| s.recipe.as_str()))
-        {
+        for recipe in self.macro_suites.iter().map(|s| s.recipe.as_str()) {
             let _ = writeln!(out, "{recipe}");
         }
         self.render_targets(&mut out, true);
@@ -845,6 +803,16 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         decls.total
     );
     let _ = writeln!(out, "owner: {owner}");
+    let has_recipe = !report.non_ast_recipes.is_empty()
+        || !report.file_only_recipes.is_empty()
+        || !report.macro_suites.is_empty()
+        || decls.items.iter().any(|row| row.recipe.is_some());
+    if has_recipe {
+        out.push_str(
+            "# Copy an anchor into the entity it realizes (`code`) or proves (`verifiers`): \
+             `binds = [impl.Bind {code = [...], verifiers = [...]}]`\n",
+        );
+    }
     if !report.unbound_symbols.is_empty() {
         let _ = writeln!(
             out,
@@ -918,13 +886,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         }
     }
 
-    if !report.labels.is_empty() {
-        out.push_str("\n# labels:\n");
-        for lbl in &report.labels {
-            let _ = writeln!(out, "{}  # {}:{}", lbl.recipe, lbl.file, lbl.line_start);
-        }
-    }
-
     if !report.macro_suites.is_empty() {
         out.push_str("\n# macro / unindexed test suites:\n");
         for suite in &report.macro_suites {
@@ -937,17 +898,13 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
 
 pub(crate) fn suite_recipe(file: &str) -> String {
     format!(
-        "impl.file({}, purpose = \"<name the assertion>\")",
+        "impl.File({}) {{purpose = \"<name the assertion>\"}}",
         quoted(file)
     )
 }
 
 pub(crate) fn file_recipe(path: &str) -> String {
-    format!("impl.file({})", quoted(path))
-}
-
-fn label_recipe(tag: &str) -> String {
-    format!("impl.label({})", quoted(tag))
+    format!("impl.File({})", quoted(path))
 }
 
 fn quoted(value: &str) -> Value {

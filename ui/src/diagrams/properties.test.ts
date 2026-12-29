@@ -5,8 +5,6 @@ import { buildGraph, type Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
 import type {
   Edge,
-  Effect,
-  FlowMode,
   FlowSpec,
   FlowStep,
   OperationFootprint,
@@ -78,22 +76,12 @@ const shortWordGen = gs.fromRegex('[a-z][a-z0-9_]{0,10}');
 const shortTextGen = gs
   .arrays(shortWordGen, { minSize: 1, maxSize: 8 })
   .map((words) => words.join(' '));
-const uniqueEffectsGen = gs.subsequences(['blocking', 'allocates', 'io', 'unsafe'] as const);
-const flowModeGen: gs.PrintableGenerator<FlowMode> = gs.sampledFrom([
-  'pipeline',
-  'reconcile',
-  'loop',
-  'recovery',
-]);
-
 const opRefGen = shortWordGen.map((id) => ({ kind: 'operation' as const, id }));
 const stateRefGen = shortWordGen.map((id) => ({ kind: 'state' as const, id }));
 const compRefGen = shortWordGen.map((id) => ({ kind: 'component' as const, id }));
 const invRefGen = shortWordGen.map((id) => ({ kind: 'invariant' as const, id }));
 const reqRefGen = shortWordGen.map((id) => ({ kind: 'requirement' as const, id }));
-const measureRefGen = shortWordGen.map((id) => ({ kind: 'measure' as const, id }));
 const flowRefGen = shortWordGen.map((id) => ({ kind: 'flow' as const, id }));
-const configRefGen = shortWordGen.map((id) => ({ kind: 'config' as const, id }));
 const decisionRefGen = shortWordGen.map((id) => ({ kind: 'decision' as const, id }));
 
 function minimalGraph(details: ShowEntityDetail[] = []): Graph {
@@ -113,8 +101,8 @@ function drawStateTransitions(
     const via = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 2 }));
     const hasCond = tc.draw(gs.booleans());
     transitions.push({
-      from,
-      to,
+      from: { name: from },
+      to: { name: to },
       via,
       ...(hasCond ? { condition: tc.draw(shortTextGen) } : {}),
     });
@@ -130,10 +118,9 @@ describe('Hegel properties: diagram layouts', () => {
       const pool = phases.length >= 2 ? phases : ['idle', 'active'];
       const spec: StateSpec = {
         access: 'owner_only',
-        component: { kind: 'component', id: 'c0' },
-        form: 'store',
-        persistence: 'memory',
-        phases: pool,
+        owner: { kind: 'component', id: 'c0' },
+        guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
+        phases: pool.map((name) => ({ name })),
         transitions: drawStateTransitions(tc, pool, 6),
       };
       const drawing = layoutStateRail({ spec, graph: minimalGraph() }, charMeasure(scale));
@@ -147,10 +134,9 @@ describe('Hegel properties: diagram layouts', () => {
       const pool = phases.length > 0 ? phases : ['idle'];
       const spec: StateSpec = {
         access: 'owner_only',
-        component: { kind: 'component', id: 'c0' },
-        form: 'store',
-        persistence: 'memory',
-        phases,
+        owner: { kind: 'component', id: 'c0' },
+        guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
+        phases: phases.map((name) => ({ name })),
         transitions: drawStateTransitions(tc, pool, 4),
       };
       const drawing = layoutStateRail({ spec, graph: minimalGraph() }, charMeasure(scale));
@@ -160,68 +146,56 @@ describe('Hegel properties: diagram layouts', () => {
   it('layoutFlowLine produces finite, non-negative, in-bounds geometry', () =>
     hegel.test((tc) => {
       const scale = tc.draw(measureScaleGen, 'scale');
-      const mode = tc.draw(flowModeGen, 'mode');
       const stepCount = tc.draw(gs.integers({ minValue: 0, maxValue: 6 }));
       const steps: FlowStep[] = [];
       for (let i = 0; i < stepCount; i++) {
-        const targetKind = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
-        const target =
-          targetKind === 0
-            ? tc.draw(shortTextGen)
-            : targetKind === 1
+        const runKind = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+        const run =
+          runKind === 0
+            ? undefined
+            : runKind === 1
               ? tc.draw(opRefGen)
-              : targetKind === 2
+              : runKind === 2
                 ? tc.draw(flowRefGen)
                 : tc.draw(compRefGen);
-        if (tc.draw(gs.booleans())) {
-          steps.push(target);
-        } else {
-          const hasAction = tc.draw(gs.booleans());
-          const hasOnError = tc.draw(gs.booleans());
-          steps.push({
-            target,
-            ...(hasAction ? { action: tc.draw(shortTextGen) } : {}),
-            ...(hasOnError
-              ? {
-                  on_error: tc.draw(
-                    gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
-                  ),
-                }
-              : {}),
-          });
-        }
+        const hasAction = run === undefined || tc.draw(gs.booleans());
+        const hasOnError = tc.draw(gs.booleans());
+        steps.push({
+          ...(run === undefined ? {} : { run }),
+          ...(hasAction ? { action: tc.draw(shortTextGen) } : {}),
+          ...(hasOnError
+            ? {
+                on_error: tc.draw(
+                  gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
+                ),
+              }
+            : {}),
+        });
       }
       const hasTrigger = tc.draw(gs.booleans());
-      const hasWatches = tc.draw(gs.booleans());
       const hasRecovers = tc.draw(gs.booleans());
       const hasPreserves = tc.draw(gs.booleans());
-      const hasEffects = tc.draw(gs.booleans());
       const spec: FlowSpec = {
-        mode,
         steps,
         ...(hasTrigger
           ? {
-              trigger: tc.draw(
-                gs.oneOf<string | { kind: 'operation'; id: string }>(shortTextGen, opRefGen),
-              ),
+              triggered_by: tc
+                .draw(
+                  gs.arrays(
+                    gs.oneOf<{ kind: 'operation' | 'state'; id: string }>(opRefGen, stateRefGen),
+                    { minSize: 1, maxSize: 3 },
+                  ),
+                )
+                .map((source) =>
+                  tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
+                ),
             }
-          : {}),
-        ...(hasWatches
-          ? { watches: tc.draw(gs.arrays(stateRefGen, { minSize: 1, maxSize: 3 })) }
           : {}),
         ...(hasRecovers
           ? { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }
           : {}),
         ...(hasPreserves
           ? { preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
-        ...(hasEffects
-          ? {
-              effects: {
-                has: tc.draw(uniqueEffectsGen),
-                forbids: tc.draw(uniqueEffectsGen),
-              },
-            }
           : {}),
       };
       const drawing = layoutFlowLine({ spec, graph: minimalGraph() }, charMeasure(scale));
@@ -240,15 +214,7 @@ describe('Hegel properties: diagram layouts', () => {
           gs.oneOf<{ kind: 'requirement' | 'invariant'; id: string }>(reqRefGen, invRefGen),
         );
         const explanation = tc.draw(shortTextGen);
-        const hasMeasures = tc.draw(gs.booleans());
-        sides.push({
-          direction,
-          item,
-          explanation,
-          ...(hasMeasures
-            ? { measures: tc.draw(gs.arrays(measureRefGen, { minSize: 1, maxSize: 2 })) }
-            : {}),
-        });
+        sides.push({ direction, item, explanation });
       }
       const hasRationale = tc.draw(gs.booleans());
       const hasVia = tc.draw(gs.booleans());
@@ -276,23 +242,11 @@ describe('Hegel properties: diagram layouts', () => {
       const reads = tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 4 }));
       const writes = tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 4 }));
       const calls = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 3 }));
-      const directHas: Effect[] = tc.draw(uniqueEffectsGen);
-      const directForbids: Effect[] = tc.draw(uniqueEffectsGen);
-      const gateCount = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
-      const when = [];
-      for (let i = 0; i < gateCount; i++) {
-        when.push({
-          config: tc.draw(configRefGen),
-          any_of: tc.draw(gs.arrays(shortWordGen, { minSize: 1, maxSize: 3 })),
-        });
-      }
       const spec: OperationSpec = {
-        component: { kind: 'component', id: 'c0' },
+        owner: { kind: 'component', id: 'c0' },
         reads,
         writes,
         calls,
-        effects: { has: directHas, forbids: directForbids },
-        when,
       };
       const hasFootprint = tc.draw(gs.booleans());
       const footprint: OperationFootprint | undefined = hasFootprint
@@ -301,7 +255,6 @@ describe('Hegel properties: diagram layouts', () => {
             transitive_calls: tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 3 })),
             transitive_reads: tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 3 })),
             transitive_writes: tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 3 })),
-            transitive_effects: tc.draw(uniqueEffectsGen),
           }
         : undefined;
       const showKey = tc.draw(gs.booleans());
@@ -326,7 +279,7 @@ describe('Hegel properties: diagram layouts', () => {
             key: { kind: 'component', id: `c${i}` },
             title: `Component ${i}`,
             statement: `Comp ${i}`,
-            body: { Component: { external, visibility: 'public' } },
+            body: { Component: { external } },
             ...(hasLoc
               ? {
                   loc: {

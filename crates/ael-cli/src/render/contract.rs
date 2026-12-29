@@ -70,7 +70,6 @@ fn governing_ids(c: &EditContract) -> BTreeSet<&str> {
             c.requirements
                 .iter()
                 .chain(&c.invariants)
-                .chain(&c.constraints)
                 .map(|r| r.entity.as_str()),
         )
         .chain(c.decisions.iter().map(|d| d.entity.as_str()))
@@ -102,12 +101,7 @@ fn sections<'a>(
                 .flat_map(|anchor| anchor.entities.iter().map(String::as_str)),
         );
         direct_gap_entities.extend(contract.verifiers.iter().map(|v| v.entity.as_str()));
-        for rule in contract
-            .requirements
-            .iter()
-            .chain(&contract.invariants)
-            .chain(&contract.constraints)
-        {
+        for rule in contract.requirements.iter().chain(&contract.invariants) {
             let direct = matches!(rule.scope, ScopeLevel::Binding | ScopeLevel::Symbol);
             if direct {
                 direct_gap_entities.insert(&rule.entity);
@@ -229,9 +223,6 @@ fn item(contract: &EditContract, file: &str, full: bool, batched: bool) -> Strin
     let mut forbids = BTreeMap::new();
     for rule in &contract.forbids {
         let mut label = format!("`{}`", rule.target);
-        if rule.allow_explicit_type_only_imports {
-            label.push_str(" (allows explicit type-only imports/exports)");
-        }
         if full || owners.len() > 1 {
             label.push_str(&format!(" (by {})", rule.declared_by));
         }
@@ -239,7 +230,7 @@ fn item(contract: &EditContract, file: &str, full: bool, batched: bool) -> Strin
             label.push_str(&format!(" — {reason}"));
         }
         forbids
-            .entry(rule.per.join(", "))
+            .entry(rule.per.clone().unwrap_or_default())
             .or_insert_with(Vec::new)
             .push(label);
     }
@@ -247,8 +238,7 @@ fn item(contract: &EditContract, file: &str, full: bool, batched: bool) -> Strin
     let mut dependencies = Vec::new();
     let mut plain_dependencies = Vec::new();
     for dep in &contract.dependencies {
-        let plain = dep.usage.via.is_empty()
-            && dep.usage.parts.is_empty()
+        let plain = dep.usage.parts.is_empty()
             && dep
                 .observed_import_lines
                 .as_ref()

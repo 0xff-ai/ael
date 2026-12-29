@@ -25,7 +25,7 @@ mod native {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     use std::path::{Component, Path, PathBuf};
 
-    use ael_model::Workspace;
+    use ael_model::{ChangeLocs, Workspace};
     use tempfile::TempDir;
     use walkdir::WalkDir;
 
@@ -36,7 +36,7 @@ mod native {
     use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
     // Bump whenever evaluation semantics or the private wire representation change.
-    const FORMAT: &[u8] = b"ael-kcl-workspace-v11";
+    const FORMAT: &[u8] = b"ael-kcl-workspace-v26";
 
     pub(crate) fn load(ael_dir: &Path) -> anyhow::Result<Workspace> {
         if let Some(workspace) = load_portable(ael_dir) {
@@ -354,23 +354,23 @@ mod native {
         if digest != entry_digest(key, payload).to_hex().as_bytes() {
             return None;
         }
-        // `Change.source_file` is omitted from the public wire format (`#[serde(skip)]`),
+        // `Change.locs` is omitted from the public wire format (`#[serde(skip)]`),
         // so store it alongside `Workspace` without mirroring `Workspace` fields.
-        let (mut workspace, change_files): (Workspace, Vec<Option<PathBuf>>) =
+        let (mut workspace, change_locs): (Workspace, Vec<ChangeLocs>) =
             serde_json::from_slice(payload).ok()?;
-        for (change, source_file) in workspace.active_changes.iter_mut().zip(change_files) {
-            change.source_file = source_file;
+        for (change, locs) in workspace.active_changes.iter_mut().zip(change_locs) {
+            change.locs = locs;
         }
         Some(workspace)
     }
 
     fn write_entry(path: &Path, key: &str, workspace: &Workspace) -> anyhow::Result<()> {
-        let change_files: Vec<Option<&Path>> = workspace
+        let change_locs: Vec<&ChangeLocs> = workspace
             .active_changes
             .iter()
-            .map(|change| change.source_file.as_deref())
+            .map(|change| &change.locs)
             .collect();
-        let payload = serde_json::to_vec(&(workspace, change_files))?;
+        let payload = serde_json::to_vec(&(workspace, change_locs))?;
         let digest = entry_digest(key, &payload);
         let mut tmp = tempfile::Builder::new()
             .prefix(&format!("{key}.{}.", std::process::id()))

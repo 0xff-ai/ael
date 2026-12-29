@@ -1,4 +1,4 @@
-//! Graph-agnostic symbol, import, label, language, and source-span data model.
+//! Graph-agnostic symbol, import, language, and source-span data model.
 
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +37,8 @@ pub struct LanguageCapabilities {
     pub imports: ImportSupport,
     pub test_detection: TestDetection,
     pub known_limits: &'static [&'static str],
-    /// Whether declarations live in a flat global namespace (so anchor recipes qualify with `file = ...`).
+    /// Whether declarations live in a flat global namespace, so the module part of a qualified
+    /// name comes only from the file path.
     pub flat_namespace: bool,
     /// Whether forbidden-import precedent matching requires the candidate package to declare every symbol read.
     pub precedent_requires_all_names: bool,
@@ -1001,6 +1002,12 @@ impl SymbolSpan {
             |c| c.mentions(name),
         )
     }
+    /// Whether this is an import that is certain to be erased before the program runs
+    /// ([`ImportRef::is_erased`](crate::ImportRef::is_erased)). False for other spans.
+    pub fn is_erased_import(&self) -> bool {
+        self.import_ref().is_some_and(crate::ImportRef::is_erased)
+    }
+
     pub fn is_inline_import(&self) -> bool {
         self.import_ref()
             .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::INLINE))
@@ -1170,18 +1177,4 @@ fn eq_with_dot_alias(canonical: &str, candidate: &str) -> bool {
             .or_else(|| rest.strip_prefix('.'))?
             .strip_prefix(part)
     }) == Some("")
-}
-
-/// `@ael-label <tag>` comment anchor extracted from source syntax trees.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LabelSpan {
-    pub file: RepoPath,
-    pub tag: String,
-    pub line: usize,
-    /// Bytes covered by the label, which can start after a leading comment.
-    pub scope: ByteSpan,
-    /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens in the labeled scope
-    /// (enclosing callable, or the immediately following declaration/statement when placed
-    /// above a top-level item). Used to detect modifications to labeled critical sections.
-    pub scope_hash: Option<String>,
 }

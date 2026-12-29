@@ -7,15 +7,12 @@ and which unproven premises the design relies on. Edit or delete when reversed; 
 # Whether a `TradeoffSide` improves or degrades a commitment.
 type TradeoffDirection = "improves" | "degrades"
 
-# Status of an `Assumption` (`active` or `challenged`).
-type AssumptionStatus = "active" | "challenged"
-
-schema Decision[slug: str](Entity):
+schema Decision[_id: str](Entity):
     """Active architectural choice in force today. Surfaced automatically for every entity in `affects`."""
-    id = slug
+    id = _id
     kind = "decision"
-    rejected_alternatives?: {str: str} # Options a future engineer might propose again, keyed by slug. Each value names the concrete cost or failure that ruled the option out.
-    motivated_by?: [Ref] # `Requirement`, `Constraint`, `Invariant`, or `Tradeoff` refs driving this choice.
+    rejected_alternatives?: {str: str} # Options a future engineer might propose again, keyed by ID. Each value names the concrete cost or failure that ruled the option out.
+    motivated_by?: [Ref] # `Requirement`, `Invariant`, or `Tradeoff` refs driving this choice.
     affects: [Ref] # Non-empty list of entities shaped or constrained by this decision.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this decision depends on.
 
@@ -24,16 +21,15 @@ schema Decision[slug: str](Entity):
         len(affects) > 0, "Decisions must declare affected entities"
 
 schema TradeoffSide:
-    """One commitment improved or degraded along a `Tradeoff`. Put `MeasureRef`s in `measures`, never `item`."""
-    item: RequirementRef | ConstraintRef | InvariantRef # Distinct commitment (`Requirement`, `Constraint`, or `Invariant`) affected on this side.
+    """One commitment improved or degraded along a `Tradeoff`."""
+    item: RequirementRef | InvariantRef # Distinct commitment (`Requirement` or `Invariant`) affected on this side.
     direction: TradeoffDirection # `"improves"` or `"degrades"`.
     explanation: str # Concrete explanation of how the design improves or degrades `item`.
-    measures?: [MeasureRef] # `Measure`s quantifying this side's magnitude.
 
     check:
         len(explanation) > 0, "TradeoffSide explanation must be non-empty"
 
-schema Tradeoff[slug: str](Entity):
+schema Tradeoff[_id: str](Entity):
     """Structural tension between competing commitments. Requires at least one `improves` and one `degrades` side.
 
     Examples
@@ -43,15 +39,15 @@ schema Tradeoff[slug: str](Entity):
         statement = "Fsync every WAL commit instead of batching asynchronously."
         rationale = "Zero acknowledged data loss outweighs single-writer latency."
         sides = [
-            ael.TradeoffSide { item = ref.invariant("wal_before_ack"), direction = "improves", explanation = "Survives power loss." }
-            ael.TradeoffSide { item = ref.requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency.", measures = [ref.measure("p99_commit")] }
+            ael.TradeoffSide { item = ref.Invariant("wal_before_ack"), direction = "improves", explanation = "Survives power loss." }
+            ael.TradeoffSide { item = ref.Requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency." }
         ]
     }
     ```
     """
-    id = slug
+    id = _id
     kind = "tradeoff"
-    via?: [Ref] # Components, operations, states, or configs mediating this tension.
+    via?: [Ref] # Components, operations, or states mediating this tension.
     sides: [TradeoffSide] # At least two distinct commitments with at least one `improves` and one `degrades`.
     assumes?: [AssumptionRef] # Unverified `Assumption`s under which this tradeoff holds.
 
@@ -61,12 +57,11 @@ schema Tradeoff[slug: str](Entity):
         isunique(["${s.item.kind}:${s.item.id}" for s in sides]), "Tradeoff sides must reference distinct items"
         any s in sides { s.direction == "improves" } and any s in sides { s.direction == "degrades" }, "Tradeoff must have at least one improving side and one degrading side"
 
-schema Assumption[slug: str](Entity):
+schema Assumption[_id: str](Entity):
     """Load-bearing unproven premise relied on by `Invariant`, `Decision`, or `Tradeoff` entities."""
-    id = slug
+    id = _id
     kind = "assumption"
     if_broken: str # What concretely fails or degrades if this premise is false, such as "acknowledged writes vanish after power loss".
-    status: AssumptionStatus = "active" # `"active"` (default) or `"challenged"` (triggers `lint/challenged-assumption`).
 
     check:
         len(if_broken) > 0, "Assumption if_broken must be non-empty"

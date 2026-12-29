@@ -1,45 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
-import type { ConfigGate, Effect, MapEffectForbid, MapRule, ScopedRuleDto } from '../ael/schema';
-import { BoundExpr, Gate, Prose, Ref, Stamp } from '../atoms';
+import type { MapRule, ScopedRuleDto } from '../ael/schema';
+import { HoldsIn, Prose, Ref } from '../atoms';
 import { Section } from './parts';
-
-export function Effects({ values }: { values: readonly Effect[] }) {
-  return values.map((value) => (
-    <Stamp key={value} tone="direct">
-      {value}
-    </Stamp>
-  ));
-}
-
-export function ForbiddenEffects({ rules }: { rules?: readonly MapEffectForbid[] }) {
-  if (!rules?.length) return null;
-  return (
-    <Section label="Forbidden effects">
-      <ul className="flex flex-col gap-1.5">
-        {rules.map(({ entity, effects }) => (
-          <li
-            key={entity}
-            className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 wrap-anywhere"
-          >
-            <Ref entityKey={entity} tone="forbid" />
-            <Effects values={effects} />
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
-
-export function Conditions({ gates }: { gates?: ConfigGate[] }) {
-  if (!gates?.length) return null;
-  return (
-    <div className="flex flex-col gap-1">
-      {gates.map((gate) => (
-        <Gate key={JSON.stringify(gate)} gate={gate} />
-      ))}
-    </div>
-  );
-}
 
 export function ReferenceField({ label, keys }: { label: string; keys?: readonly string[] }) {
   if (!keys?.length) return null;
@@ -85,11 +47,8 @@ export function Rules({ label, rules }: { label: string; rules?: readonly Rule[]
               {rule.category && <span className="t-label">{rule.category}</span>}
             </div>
             <Prose text={rule.statement} />
-            <Conditions gates={rule.when} />
+            <HoldsIn regimes={rule.holds_in} />
             {rule.description && <Prose text={rule.description} />}
-            {rule.bounds?.map((bound) => (
-              <BoundExpr key={JSON.stringify(bound)} bound={bound} />
-            ))}
             <dl className="flex flex-col gap-1.5">
               <RuleScope rule={rule} />
               <ReferenceField label="Assumes" keys={rule.assumes} />

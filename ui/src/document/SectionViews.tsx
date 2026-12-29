@@ -3,42 +3,10 @@
 // tradeoff beam in `diagrams/`; the app swaps those in through `SectionsProvider`.
 
 import { keyOf } from '../ael/keys';
-import {
-  bodyOf,
-  type FlowStep,
-  type ShowEntityDetail,
-  stepMeta,
-  type TradeoffSide,
-} from '../ael/schema';
-import { Gate, Note, Ref } from '../atoms';
-import { fieldLabel } from './fields';
-import { EffectStamps, Group, MonoList, NamedRows, RefList, Row, Rows, Statements } from './layout';
-
-/** An operation's contract and, under it, its effects and gates. */
-export function OperationSection({ detail }: { detail: ShowEntityDetail }) {
-  const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'operation') return null;
-  const { effects, when } = body.spec;
-  const hasEffects = (effects?.has?.length ?? 0) + (effects?.forbids?.length ?? 0) > 0;
-  return (
-    <>
-      <OperationContract detail={detail} />
-      {effects !== undefined && hasEffects && (
-        <Group label="effects">
-          <EffectStamps effects={effects} />
-        </Group>
-      )}
-      {when !== undefined && when.length > 0 && (
-        // Each Gate reads `when <config> <values>`, so the gates need no caps label of their own.
-        <div className={`flex flex-col gap-1.5 ${hasEffects ? 'pt-1.5' : 'pt-6'}`}>
-          {when.map((g) => (
-            <Gate key={g.config.id} gate={g} />
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
+import { bodyOf, type FlowStep, type ShowEntityDetail, type TradeoffSide } from '../ael/schema';
+import { Note, Ref } from '../atoms';
+import { FieldValue } from './FieldValue';
+import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './layout';
 
 /** Preconditions, postconditions and errors: what the operation promises. */
 export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
@@ -69,21 +37,20 @@ export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
 /** Two-digit step numbers. */
 const stepNumber = (i: number): string => String(i + 1).padStart(2, '0');
 
-function Step({ step: raw, n }: { step: FlowStep; n: string }) {
-  const step = stepMeta(raw);
+function Step({ step, n }: { step: FlowStep; n: string }) {
   return (
     <li className="flex flex-col gap-0.5">
       <div className="flex items-start gap-3">
         <span className="t-mono-s w-6 shrink-0 pt-0.5">{n}</span>
         <span className="min-w-0 flex-1">
-          {typeof step.target === 'string' ? (
-            <span className="t-body">{step.target}</span>
+          {step.run === undefined ? (
+            <span className="t-body">{step.action}</span>
           ) : (
-            <Ref entityKey={step.target} />
+            <Ref entityKey={step.run} />
           )}
         </span>
       </div>
-      {step.action !== undefined && (
+      {step.run !== undefined && step.action !== undefined && (
         <div className="pl-9">
           <Note>{step.action}</Note>
         </div>
@@ -101,30 +68,19 @@ function Step({ step: raw, n }: { step: FlowStep; n: string }) {
 export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
   if (body.kind !== 'flow') return null;
-  const { trigger, watches, recovers, steps } = body.spec;
-  const hasHead =
-    trigger !== undefined || (watches?.length ?? 0) > 0 || (recovers?.length ?? 0) > 0;
+  const { triggered_by: triggers = [], recovers = [], steps } = body.spec;
   return (
     <>
-      {hasHead && (
-        // Continues the field table above it (`mode` is always there), so only the row gap.
+      {(triggers.length > 0 || recovers.length > 0) && (
+        // Continues the field table above it, so only the row gap.
         <div className="pt-1.5">
           <Rows>
-            {trigger !== undefined && (
-              <Row label="trigger">
-                {typeof trigger === 'string' ? (
-                  <span className="t-body">{trigger}</span>
-                ) : (
-                  <Ref entityKey={trigger} />
-                )}
+            {triggers.length > 0 && (
+              <Row label="triggered by">
+                <FieldValue field="triggered_by" value={triggers} />
               </Row>
             )}
-            {watches !== undefined && watches.length > 0 && (
-              <Row label="watches">
-                <RefList keys={watches} />
-              </Row>
-            )}
-            {recovers !== undefined && recovers.length > 0 && (
+            {recovers.length > 0 && (
               <Row label="recovers">
                 <RefList keys={recovers} />
               </Row>
@@ -146,6 +102,19 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   );
 }
 
+/** What the phases mean, for the ones that say it. The state rail draws only their names. */
+export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
+  const body = bodyOf(detail.entity.body);
+  if (body.kind !== 'state') return null;
+  const described = (body.spec.phases ?? []).filter((p) => p.statement !== undefined);
+  if (described.length === 0) return null;
+  return (
+    <div className="pt-4">
+      <PhaseList phases={described} />
+    </div>
+  );
+}
+
 export function StateSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
   if (body.kind !== 'state') return null;
@@ -154,7 +123,7 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
     <>
       {phases !== undefined && phases.length > 0 && (
         <Group label="phases">
-          <MonoList items={phases} />
+          <PhaseList phases={phases} />
         </Group>
       )}
       {transitions !== undefined && transitions.length > 0 && (
@@ -171,9 +140,9 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
             </thead>
             <tbody>
               {transitions.map((t) => (
-                <tr key={`${t.from}>${t.to}:${t.via.map((v) => v.id).join()}`}>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.from}</td>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.to}</td>
+                <tr key={`${t.from.name}>${t.to.name}:${t.via.map((v) => v.id).join()}`}>
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.from.name}</td>
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.to.name}</td>
                   <td className="pr-3 pb-1.5 align-top">
                     <RefList keys={t.via} />
                   </td>
@@ -213,12 +182,6 @@ function Side({ side }: { side: TradeoffSide }) {
     <li className="flex flex-col gap-0.5">
       <Ref entityKey={side.item} />
       <p className="t-body">{side.explanation}</p>
-      {side.measures !== undefined && side.measures.length > 0 && (
-        <span className="flex flex-wrap items-baseline gap-x-3">
-          <Note>measured by</Note>
-          <RefList keys={side.measures} />
-        </span>
-      )}
     </li>
   );
 }
@@ -252,25 +215,5 @@ export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
         </div>
       )}
     </>
-  );
-}
-
-export function ConfigSection({ detail }: { detail: ShowEntityDetail }) {
-  const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'config') return null;
-  const { values = [], default: fallback } = body.spec;
-  const listed =
-    fallback === undefined || values.includes(fallback) ? values : [...values, fallback];
-  return (
-    <Group label={fieldLabel('values')}>
-      <span className="flex flex-wrap gap-x-3">
-        {listed.map((v) => (
-          <span key={v} className="inline-flex items-baseline gap-1.5">
-            <span className="t-mono">{v}</span>
-            {v === fallback && <Note>default</Note>}
-          </span>
-        ))}
-      </span>
-    </Group>
   );
 }

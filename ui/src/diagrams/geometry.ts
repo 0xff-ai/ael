@@ -1,10 +1,9 @@
 // The drawing vocabulary every diagram layout produces and the one renderer draws: hairline
 // strokes, filled or outlined rectangles, and label boxes that HTML fills with refs, text and
-// stamps. Coordinates are CSS px from the drawing's top-left corner.
+// plates. Coordinates are CSS px from the drawing's top-left corner.
 import type { Graph } from '../ael/graph';
 import { type EntityKey, keyOf, type Layer } from '../ael/keys';
 import { titleOf } from '../ael/title';
-import type { StampTone } from '../atoms';
 import { LINE, type Measure, type TypeRole } from './measure';
 
 export interface Point {
@@ -37,7 +36,6 @@ export interface Rect {
 type LabelContent =
   | { kind: 'ref'; key: EntityKey }
   | { kind: 'text'; role: TypeRole; lines: readonly string[]; tone?: 'secondary' }
-  | { kind: 'stamp'; text: string; tone: StampTone }
   /** Blast radius: the operation's plate (icon, title lines, key lines). */
   | { kind: 'plate'; key: EntityKey; lines: readonly string[]; id: readonly string[] };
 
@@ -69,12 +67,6 @@ export function refWidth(key: EntityKey, graph: Graph, measure: Measure): number
   const title = titleOf(detail.entity);
   return Math.ceil(REF_ICON + measure(title.text, title.mono ? 'mono' : 'strong'));
 }
-
-export const STAMP_H = 20;
-
-/** Width of `<Stamp>`: uppercase mono 11 + 6px padding and a 1.5px border on each side. */
-export const stampWidth = (text: string, measure: Measure): number =>
-  Math.ceil(measure(text.toUpperCase(), 'mono-s') + 15);
 
 export const textWidth = (text: string, role: TypeRole, measure: Measure): number =>
   Math.ceil(measure(text, role));

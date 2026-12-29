@@ -5,7 +5,7 @@ import { Stamp } from './Stamp';
 
 /**
  * A code anchor. Resolved anchors (`clean` / `dirty`) carry coordinates from the engine's
- * `resolved_anchors`, and `pinned` when recorded in `.ael/ael.pins` (a signature, verifier or label);
+ * `resolved_anchors`, and `pinned` when recorded in `.ael/ael.pins` (a signature or verifier);
  * an `unresolved` anchor has none, only its symbol. The file links to its source at those lines.
  */
 type AnchorProps =

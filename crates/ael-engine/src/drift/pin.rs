@@ -4,22 +4,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::{LabelSpan, SignatureMode, SymbolIndex, SymbolSpan};
+use ael_ast::{SignatureMode, SymbolIndex, SymbolSpan};
 use ael_model::{
-    CURRENT_PIN_SCHEME, CodeRef, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind,
-    GoverningDecision, Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature,
-    PinnedSymbol, Rule, SourceLoc, SymbolRef, VerifierRef,
+    CURRENT_PIN_SCHEME, CodeRef, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, FileRef,
+    GoverningDecision, Pinfile, PinnedEntity, PinnedFile, PinnedSignature, PinnedSymbol, Rule,
+    SourceLoc, SymbolRef, VerifierRef,
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::drift::PinnedChangeKind;
-use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
+use crate::drift::anchors::governing_decision;
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
 use crate::spec_fs::PINS_REL_PATH;
 
-/// Pin state for an anchored symbol or label.
+/// Pin state for an anchored symbol.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -53,19 +53,6 @@ pub(crate) fn signature_hash(span: &SymbolSpan, scheme: u32) -> Option<String> {
     ast_pin_scheme(scheme).and_then(|s| span.signature_hash_for_scheme(s))
 }
 
-/// Identity of a pinned `@ael-label` entry scoped to an entity.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct LabelKey {
-    pub(crate) entity: EntityKey,
-    pub(crate) label: String,
-}
-
-impl LabelKey {
-    pub(crate) fn new(entity: EntityKey, label: String) -> Self {
-        Self { entity, label }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct DiagnosticKey {
     entity: Option<EntityKey>,
@@ -83,18 +70,10 @@ impl DiagnosticKey {
     }
 }
 
-/// Coverage record returned by [`BoundWorkspace::verify_pins`] so `HEAD`-based drift checks do
-/// not duplicate diagnostics for labels already governed by `.ael/ael.pins`.
-#[derive(Debug, Default)]
-pub(crate) struct PinnedCoverage {
-    pub labels: BTreeSet<LabelKey>,
-}
-
 /// Full pin verification result.
 #[derive(Debug, Default)]
 pub(crate) struct PinVerifyOutcome {
     pub diagnostics: Vec<Diagnostic>,
-    pub coverage: PinnedCoverage,
     pub groups: SignatureGroups,
 }
 
@@ -395,33 +374,6 @@ pub(crate) fn diff_pinned_file(
     }
 }
 
-pub(crate) enum LabelPinDiff<'a> {
-    Match,
-    MissingPinnedHashes,
-    Drifted {
-        modified: Vec<&'a LabelSpan>,
-        has_missing_occurrences: bool,
-    },
-}
-
-pub(crate) fn diff_pinned_label<'a>(
-    pinned: &PinnedLabel,
-    live_labels: &[&'a LabelSpan],
-) -> LabelPinDiff<'a> {
-    if pinned.scope_hashes.is_empty() && live_labels.iter().any(|l| l.scope_hash.is_some()) {
-        return LabelPinDiff::MissingPinnedHashes;
-    }
-    let diff = diff_label_scope_hashes(pinned.scope_hashes.iter().map(String::as_str), live_labels);
-    if diff.modified.is_empty() && !diff.has_missing_occurrences {
-        LabelPinDiff::Match
-    } else {
-        LabelPinDiff::Drifted {
-            modified: diff.modified,
-            has_missing_occurrences: diff.has_missing_occurrences,
-        }
-    }
-}
-
 /// Use the same canonical name and unique relocation rules as signature verification.
 pub(crate) fn compare_code_symbol_pin(
     bound: &BoundWorkspace<'_>,
@@ -475,28 +427,7 @@ pub(crate) fn compare_verifier_symbol_pin(
     )
 }
 
-/// Shared multiset pin-state comparison for an `@ael-label` anchor.
-pub(crate) fn compare_label_pin(
-    pin: Option<&Pinfile>,
-    entity: &EntityKey,
-    tag: &str,
-    live_labels: &[&LabelSpan],
-) -> Option<AnchorPinStatus> {
-    let Some(pin) = pin else {
-        return Some(AnchorPinStatus::Unavailable);
-    };
-    let Some(pinned) = pin.entities.get(entity).and_then(|e| e.labels.get(tag)) else {
-        return Some(AnchorPinStatus::Unpinned);
-    };
-    Some(match diff_pinned_label(pinned, live_labels) {
-        LabelPinDiff::Match => AnchorPinStatus::Match,
-        LabelPinDiff::MissingPinnedHashes | LabelPinDiff::Drifted { .. } => {
-            AnchorPinStatus::Drifted
-        }
-    })
-}
-
-/// Shared pin-state comparison for an `impl.file(...)` verifier.
+/// Shared pin-state comparison for an `impl.File(...)` verifier.
 pub(crate) fn compare_verifier_file_pin(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
@@ -564,7 +495,7 @@ pub(crate) fn readable_signature_text(index: &SymbolIndex, span: &SymbolSpan) ->
 pub(super) fn pin_targets(
     pin: &Pinfile,
 ) -> impl Iterator<Item = (&EntityKey, PinnedChangeKind, &str)> {
-    use PinnedChangeKind::{Label, Signature, VerifierFile, VerifierSymbol};
+    use PinnedChangeKind::{Signature, VerifierFile, VerifierSymbol};
     pin.entities.iter().flat_map(|(entity, entry)| {
         entry
             .signatures
@@ -582,12 +513,6 @@ pub(super) fn pin_targets(
                     .keys()
                     .map(move |k| (entity, VerifierFile, k.as_str())),
             )
-            .chain(
-                entry
-                    .labels
-                    .keys()
-                    .map(move |k| (entity, Label, k.as_str())),
-            )
     })
 }
 
@@ -595,7 +520,6 @@ struct PinVerifier<'a> {
     scheme: u32,
     changed: Vec<(&'a SymbolSpan, bool, Diagnostic)>,
     bound: &'a BoundWorkspace<'a>,
-    coverage: PinnedCoverage,
     diagnostics: Vec<Diagnostic>,
     /// Pin entries the live bindings matched, so leftover entries can be reported.
     matched: BTreeSet<(EntityKey, PinnedChangeKind, String)>,
@@ -605,15 +529,18 @@ struct PinVerifier<'a> {
     /// Bound signatures missing from the pin file, grouped by `(file, canonical_name)` so a symbol
     /// bound by several entities yields one `pin/needs-update` warning.
     unpinned_signatures: BTreeMap<(String, String), BTreeMap<EntityKey, (String, usize)>>,
+    /// Pin entries under a previous key of a live entity, as old key to live key. One
+    /// `pin/needs-update` warning covers them instead of one per binding and side.
+    renamed: BTreeMap<EntityKey, EntityKey>,
 }
 
 impl<'a> PinVerifier<'a> {
-    fn new(bound: &'a BoundWorkspace<'a>, scheme: u32) -> Self {
+    fn new(bound: &'a BoundWorkspace<'a>, pin: &Pinfile) -> Self {
         Self {
             bound,
-            scheme,
+            scheme: pin.scheme,
+            renamed: pin.owner_qualified_keys(bound.graph()),
             changed: Vec::new(),
-            coverage: PinnedCoverage::default(),
             diagnostics: Vec::new(),
             matched: BTreeSet::new(),
             unresolved: BTreeSet::new(),
@@ -652,8 +579,14 @@ impl<'a> PinVerifier<'a> {
         let rb = self.bound.resolved_bindings();
         let mut groups = SignatureGroups::default();
 
+        self.report_renamed_entities();
+        self.report_unknown_entities(pin);
+        let renamed: BTreeSet<EntityKey> = self.renamed.values().cloned().collect();
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
+            if renamed.contains(entity_key) {
+                continue;
+            }
             let pinned = pin.entities.get(entity_key);
             let Some(bind) = graph.impl_bindings.get(entity_key) else {
                 continue;
@@ -716,10 +649,6 @@ impl<'a> PinVerifier<'a> {
                     _ => {}
                 }
             }
-
-            if has_source {
-                self.verify_labels(entity, pinned);
-            }
         }
 
         self.report_unpinned_signatures();
@@ -727,9 +656,36 @@ impl<'a> PinVerifier<'a> {
 
         PinVerifyOutcome {
             diagnostics: self.diagnostics,
-            coverage: self.coverage,
             groups,
         }
+    }
+
+    fn report_renamed_entities(&mut self) {
+        let Some((old, new)) = self.renamed.first_key_value() else {
+            return;
+        };
+        let count = self.renamed.len();
+        let entries = if count == 1 { "entry" } else { "entries" };
+        self.diagnostics.push(Diagnostic::new(
+            Rule::PinNeedsUpdate,
+            format!(
+                "`{PINS_REL_PATH}` has {count} {entries} under the old ID of an operation or state, such as `{old}` for `{new}`. AEL does not compare them with the code. Run `ael pin` to rename them, and review the hashes it lists as updated."
+            ),
+        ));
+    }
+
+    fn report_unknown_entities(&mut self, pin: &Pinfile) {
+        let Some(example) = pin.unknown_entities.first() else {
+            return;
+        };
+        let count = pin.unknown_entities.len();
+        let entries = if count == 1 { "entry" } else { "entries" };
+        self.diagnostics.push(Diagnostic::new(
+            Rule::PinNeedsUpdate,
+            format!(
+                "`{PINS_REL_PATH}` has {count} {entries} for a kind of entity that this version of AEL does not have, such as `{example}`. AEL does not compare them with the code. Run `ael pin` to remove them."
+            ),
+        ));
     }
 
     fn report_unpinned_signatures(&mut self) {
@@ -758,25 +714,17 @@ impl<'a> PinVerifier<'a> {
                     !has_source || self.unresolved.contains(entity)
                 }
                 PinnedChangeKind::VerifierFile => false,
-                PinnedChangeKind::Label => !has_source,
             };
             if skip
+                || self.renamed.contains_key(entity)
                 || self
                     .matched
                     .contains(&(entity.clone(), kind, key.to_owned()))
             {
                 continue;
             }
-            let target = match kind {
-                PinnedChangeKind::Label => format!("`@ael-label {key}`"),
-                _ => format!("`{key}`"),
-            };
-            let loc = self
-                .bound
-                .graph()
-                .entities
-                .get(entity)
-                .and_then(|e| e.loc.clone());
+            let target = format!("`{key}`");
+            let loc = self.bound.graph().impl_bind_loc(entity);
             self.needs_pin(
                 entity,
                 format!(
@@ -808,7 +756,9 @@ impl<'a> PinVerifier<'a> {
                     format!(
                         "verifier file `{rel_path}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                     ),
-                    entity.loc.clone(),
+                    self.bound
+                        .graph()
+                        .verifier_loc(entity_key, &VerifierRef::File(FileRef::new(rel_path))),
                 );
             }
             return;
@@ -911,7 +861,9 @@ impl<'a> PinVerifier<'a> {
                 format!(
                     "verifier symbol `{sym}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                 ),
-                entity.loc.clone(),
+                self.bound
+                    .graph()
+                    .verifier_loc(entity_key, &VerifierRef::Symbol(sym.clone())),
             );
             return;
         };
@@ -936,96 +888,6 @@ impl<'a> PinVerifier<'a> {
             format!("verifier `{sym}` for {entity_key} {detail} since `{PINS_REL_PATH}`"),
             Self::loc_for(span.file.as_str(), span.start_line() as u64),
         );
-    }
-
-    fn verify_labels(&mut self, entity: &Entity, pinned: Option<&PinnedEntity>) {
-        let entity_key = &entity.key;
-        let local_labels = self.bound.graph().label_refs(entity_key);
-        if local_labels.is_empty() {
-            return;
-        }
-        let scoped_files = self.bound.verifier_scoped_files(entity_key);
-        for label in local_labels {
-            self.matched.insert((
-                entity_key.clone(),
-                PinnedChangeKind::Label,
-                label.tag.clone(),
-            ));
-            let live_labels = self
-                .bound
-                .index()
-                .resolve_label(&scoped_files, label.as_str());
-            if live_labels.is_empty() {
-                continue;
-            }
-
-            let Some(pinned_label) = pinned.and_then(|e| e.labels.get(&label.tag)) else {
-                self.needs_pin(
-                    entity_key,
-                    format!(
-                        "label `@ael-label {}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`.",
-                        label.tag
-                    ),
-                    entity.loc.clone(),
-                );
-                continue;
-            };
-
-            match diff_pinned_label(pinned_label, &live_labels) {
-                LabelPinDiff::MissingPinnedHashes => {
-                    self.mismatch(
-                        Rule::PinInvalid,
-                        entity_key,
-                        format!(
-                            "missing scope hashes for label {} in {PINS_REL_PATH}",
-                            label.tag
-                        ),
-                        entity.loc.clone(),
-                    );
-                }
-                LabelPinDiff::Match => {
-                    self.coverage
-                        .labels
-                        .insert(LabelKey::new(entity_key.clone(), label.tag.clone()));
-                }
-                LabelPinDiff::Drifted {
-                    modified,
-                    has_missing_occurrences,
-                } => {
-                    self.coverage
-                        .labels
-                        .insert(LabelKey::new(entity_key.clone(), label.tag.clone()));
-                    for live_label in &modified {
-                        let change = if live_label.scope_hash.is_none() {
-                            "lost its protected AST scope"
-                        } else {
-                            "modified"
-                        };
-                        self.mismatch(
-                            Rule::DriftLabelModified,
-                            entity_key,
-                            format!(
-                                "labeled critical section `@ael-label {}` for {entity_key} {change} since `{PINS_REL_PATH}` in `{}`",
-                                live_label.tag, live_label.file
-                            ),
-                            Self::loc_for(live_label.file.as_str(), live_label.line as u64),
-                        );
-                    }
-                    if modified.is_empty() && has_missing_occurrences {
-                        let loc_label = live_labels[0];
-                        self.mismatch(
-                            Rule::DriftLabelModified,
-                            entity_key,
-                            format!(
-                                "labeled critical section `@ael-label {}` for {entity_key} has fewer occurrences than recorded in `{PINS_REL_PATH}`",
-                                loc_label.tag
-                            ),
-                            Self::loc_for(loc_label.file.as_str(), loc_label.line as u64),
-                        );
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1060,24 +922,6 @@ impl PinProjection {
         }
     }
 
-    fn label(&mut self, occurrences: &[&ael_ast::LabelSpan]) -> Option<PinnedLabel> {
-        let mut scope_hashes = Vec::with_capacity(occurrences.len());
-        for occurrence in occurrences {
-            match &occurrence.scope_hash {
-                Some(hash) => scope_hashes.push(hash.clone()),
-                None => self.errors.push(format!(
-                    "  - label `{}` has no pinnable scope at {}:{}",
-                    occurrence.tag, occurrence.file, occurrence.line
-                )),
-            }
-        }
-        if scope_hashes.is_empty() || scope_hashes.len() != occurrences.len() {
-            return None;
-        }
-        scope_hashes.sort();
-        Some(PinnedLabel { scope_hashes })
-    }
-
     pub(crate) fn matches(&self, pin: &Pinfile) -> bool {
         self.errors.is_empty() && self.pin == *pin
     }
@@ -1085,9 +929,9 @@ impl PinProjection {
 
 impl BoundWorkspace<'_> {
     /// Compute a deterministic [`Pinfile`] snapshot (BLAKE3 digests) for all currently bound
-    /// local `code` symbol signatures, verifier files and symbols, and `@ael-label` anchors, reusing
-    /// memoized component ownership tables. Use [`crate::Engine::pin`] to validate
-    /// that every binding has complete, unambiguous evidence before writing.
+    /// local `code` symbol signatures, verifier files and symbols, reusing memoized component
+    /// ownership tables. Use [`crate::Engine::pin`] to validate that every binding has complete,
+    /// unambiguous evidence before writing.
     #[must_use]
     #[cfg(any(test, feature = "test-support"))]
     pub fn compute_pins(&self) -> Pinfile {
@@ -1201,21 +1045,6 @@ impl BoundWorkspace<'_> {
                 }
             }
 
-            let labels = graph.label_refs(&entity.key);
-            if !labels.is_empty() && index.has_source() {
-                let scoped = self.verifier_scoped_files(&entity.key);
-                for label in labels {
-                    let live = index.resolve_label(&scoped, label.as_str());
-                    if live.is_empty() {
-                        projection
-                            .errors
-                            .push(format!("  - {} missing label {}", entity.key, label.tag));
-                    } else if let Some(pinned) = projection.label(&live) {
-                        entry.labels.insert(label.tag.clone(), pinned);
-                    }
-                }
-            }
-
             if !entry.is_empty() {
                 projection.pin.entities.insert(entity.key.clone(), entry);
             }
@@ -1230,12 +1059,11 @@ impl BoundWorkspace<'_> {
     /// - `code` symbol `signature_hash` mismatch → [`Rule::DriftSignatureChanged`] (error).
     /// - verifier symbol (`file`, `signature_hash`, or `body_hash`) or verifier file
     ///   (`content_hash`) mismatch → [`Rule::DriftVerifierModified`] (error).
-    /// - Label `scope_hashes` multiset mismatch → [`Rule::DriftLabelModified`] (error).
-    /// - Bound signature, verifier, or label absent from the pin file, a `code` symbol that moved
-    ///   files with an unchanged signature, or a pin entry the spec no longer binds →
+    /// - Bound signature or verifier absent from the pin file, a `code` symbol that moved files
+    ///   with an unchanged signature, or a pin entry the spec no longer binds →
     ///   [`Rule::PinNeedsUpdate`] (warning; fails `--strict`).
     pub(crate) fn verify_pins(&self, pin: &Pinfile) -> PinVerifyOutcome {
-        PinVerifier::new(self, pin.scheme).verify_all(pin)
+        PinVerifier::new(self, pin).verify_all(pin)
     }
 
     pub(crate) fn anchor_governing_decisions(&self, entity: &EntityKey) -> Vec<GoverningDecision> {
@@ -1263,22 +1091,24 @@ impl BoundWorkspace<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ael_testkit::{TestRepo, kcl};
+    use ael_testkit::TestRepo;
 
     fn verifier_repo() -> TestRepo {
         let repo = TestRepo::non_git();
         repo.with_kcl_mod("repo", &[])
-            .spec(
-                "system.k",
-                &kcl(r#"
-ael.Component("api") { title = "API", statement = "Serves requests." }
-ael.Invariant("safe") {
-    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("api")]
-}
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
-"#),
-            )
-            .write("proof.txt", "original");
+            .write_fixture(
+                r#"
+                    //- .ael/system.k
+                    ael.Component("api") { title = "API", statement = "Serves requests." }
+                    ael.Invariant("safe") {
+                        category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("api")]
+                        binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
+                    }
+
+                    //- proof.txt
+                    original
+                "#,
+            );
         repo
     }
 

@@ -46,9 +46,21 @@ impl ImportFlags {
     pub const RELATIVE: Self = Self(1 << 5);
     /// Import sits inside a proven static type-checking guard (e.g. Python `if TYPE_CHECKING:`).
     pub const PROVEN_TYPING_GUARD: Self = Self(1 << 6);
+    /// Module request written in a type position (TypeScript `typeof import("x")` and
+    /// `import("x").T`), which has no counterpart in the emitted program.
+    pub const TYPE_POSITION: Self = Self(1 << 7);
+    /// Forms that are certain to be absent from the running program. Each one is decided by
+    /// syntax alone, so the set does not depend on what the target declares.
+    const ERASED: Self = Self::EXPLICIT_TYPE_DECL
+        .union(Self::PROVEN_TYPING_GUARD)
+        .union(Self::TYPE_POSITION);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
+    }
+
+    const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
     }
 
     #[must_use]
@@ -75,6 +87,17 @@ pub struct ImportRef {
 impl ImportRef {
     pub fn language_id(&self) -> LanguageId {
         self.language
+    }
+
+    /// Whether the import is certain to be erased before the program runs, so that it cannot
+    /// form a runtime dependency on its target.
+    ///
+    /// Unlike [`TypeOnlyOrigin`](crate::TypeOnlyOrigin), this does not depend on resolution:
+    /// `import type { SomeClass }` is erased although its target is a value. An inline
+    /// `import { type T }` is not erased, because the module may still be loaded for its side
+    /// effects (`verbatimModuleSyntax` emits `import {} from "x"`).
+    pub fn is_erased(&self) -> bool {
+        self.flags.intersects(ImportFlags::ERASED)
     }
 
     pub fn simple(language: LanguageId, specifier: impl Into<SmolStr>) -> Self {

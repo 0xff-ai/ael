@@ -1,6 +1,4 @@
-//! Graph-level lint rules: `lint/orphan-requirement`, `lint/unverified-invariant`,
-//! and `lint/unverified-measure` (`lint/challenged-assumption` is evaluated at `Workspace`
-//! level against `active_changes`).
+//! Graph-level lint rules: `lint/orphan-requirement` and `lint/unverified-invariant`.
 
 use crate::entity::{EntityBody, InvariantCategory};
 use crate::graph::EdgeRel;
@@ -26,38 +24,21 @@ impl RuleRunner<'_> {
                         );
                     }
                 }
-                EntityBody::Invariant(inv) => {
+                EntityBody::Invariant(inv)
                     if matches!(
                         inv.category,
                         InvariantCategory::Safety | InvariantCategory::Security
                     ) && !self.graph.has_verifiers_for(key)
-                        && !self.graph.has_declared_gaps_for(key)
-                    {
-                        self.emit(
-                            Rule::LintUnverifiedInvariant,
-                            format!(
-                                "{key} ({}) has no verifier attached via `impl.Bind`",
-                                inv.category
-                            ),
-                            entity,
-                        );
-                    }
-                }
-                EntityBody::Measure(_) => {
-                    let is_bounded = self
-                        .graph
-                        .incoming(key)
-                        .iter()
-                        .any(|e| e.rel == EdgeRel::Bounds);
-                    if is_bounded && !self.graph.has_verifiers_for(key) {
-                        self.emit(
-                            Rule::LintUnverifiedMeasure,
-                            format!(
-                                "{key} is referenced by a quantitative bound but has no verifier attached via `impl.Bind`"
-                            ),
-                            entity,
-                        );
-                    }
+                        && !self.graph.has_declared_gaps_for(key) =>
+                {
+                    self.emit(
+                        Rule::LintUnverifiedInvariant,
+                        format!(
+                            "{key} ({}) has no verifier attached via `impl.Bind`",
+                            inv.category
+                        ),
+                        entity,
+                    );
                 }
                 _ => {}
             }

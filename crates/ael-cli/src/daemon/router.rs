@@ -881,15 +881,10 @@ fn validate_entity_key(value: &str) -> Result<(), ApiRejection> {
     let ok = value.split_once('.').is_some_and(|(kind, rest)| {
         !kind.is_empty()
             && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            && match rest.split_once("::") {
-                Some((owner, slug)) => !slug.contains("::") && valid_seg(owner) && valid_seg(slug),
-                None => valid_seg(rest),
-            }
+            && valid_seg(rest)
     });
     if !ok {
-        return Err(ApiRejection::bad_request(
-            "key must be `<kind>.<id>` or `<kind>.<component>::<id>`",
-        ));
+        return Err(ApiRejection::bad_request("key must be `<kind>.<id>`"));
     }
     Ok(())
 }
@@ -1170,11 +1165,20 @@ mod tests {
     fn fixture_repo() -> TestRepo {
         let mut repo = TestRepo::new();
         repo.with_kcl_mod("fixture", &[])
-            .spec(
-                "system.k",
-                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\" }\nael.Operation(ref.component(\"fixture\"), \"tick\") { title = \"Fixture\", statement = \"Tick.\" }\nimpl.Bind(ref.component(\"fixture\")) { code = [impl.glob(\"src/**\")] }\nimpl.Bind(ref.component(\"fixture\").operation(\"tick\")) { code = [impl.symbol(\"tick\", file = \"src/lib.rs\")] }\n",
-            )
-            .write("src/lib.rs", "pub fn tick() {}\n");
+            .write_fixture(
+                r#"
+                    //- .ael/system.k
+                    ael.Component("fixture") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                    ael.Operation("tick") {
+                        owner = ref.Component("fixture")
+                        **_doc
+                        binds = [impl.Bind {code = [impl.Symbol("tick")]}]
+                    }
+
+                    //- src/lib.rs
+                    pub fn tick() {}
+                "#,
+            );
         repo.commit("init");
         repo
     }
@@ -1542,9 +1546,7 @@ mod tests {
 
         let several: Value = server
             .client
-            .get_json(
-                "/api/w/self/context?key=component.fixture&key=operation.fixture::tick&snippets=false",
-            )
+            .get_json("/api/w/self/context?key=component.fixture&key=operation.tick&snippets=false")
             .await
             .unwrap();
         assert_eq!(several["roots"].as_array().map(Vec::len), Some(2));

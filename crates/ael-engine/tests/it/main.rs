@@ -11,6 +11,7 @@ mod drift_change_diff;
 mod external_forbids;
 mod index_config;
 mod mixed_file_imports;
+mod owner;
 mod ownership;
 mod phase0_corpus;
 mod pin_scheme;
@@ -20,6 +21,7 @@ mod session_and_security;
 mod solidity;
 mod source_set_git;
 mod stateful_engine;
+mod symbol_anchors;
 mod symbol_roles;
 mod vet;
 
@@ -109,13 +111,6 @@ pub fn entity(v: serde_json::Value) -> Entity {
     Entity::from_raw_map(fields).unwrap()
 }
 
-pub fn sym_ref(s: &str) -> SymbolRef {
-    match s.split_once('#') {
-        Some((file, name)) => SymbolRef::in_file(name, file),
-        None => SymbolRef::new(s),
-    }
-}
-
 pub fn empty_bind(kind: EntityKind, id: &str) -> ImplBinding {
     ImplBinding {
         target: EntityKey::new(kind, id),
@@ -131,7 +126,7 @@ pub fn impl_bind(kind: EntityKind, id: &str, globs: &[&str], symbols: &[&str]) -
         code: globs
             .iter()
             .map(|s| CodeRef::Glob(GlobRef::new(*s)))
-            .chain(symbols.iter().map(|s| CodeRef::Symbol(sym_ref(s))))
+            .chain(symbols.iter().map(|s| CodeRef::Symbol(SymbolRef::new(*s))))
             .collect(),
         ..empty_bind(kind, id)
     }
@@ -151,31 +146,24 @@ pub fn graph(entities: Vec<Entity>, binds: Vec<ImplBinding>) -> Graph {
 }
 
 pub fn write_minimal_workspace(repo: &TestRepo) {
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Fixture", statement = "Core service."
+                binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+            }
 
-ael.Component("core") {
-    title = "Fixture", statement = "Core service."
-}
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture", statement = "Run primary logic."
+                binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+            }
 
-ael.Operation(ref.component("core"), "run") {
-    title = "Fixture", statement = "Run primary logic."
-}
-
-impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**")]
-}
-
-impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("alpha", file = "src/lib.rs")]
-}
-"#,
-        )
-        .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+            //- src/lib.rs
+            pub fn alpha() -> i32 { 1 }
+        "#,
+    );
 }
 
 pub fn strict_opts() -> CheckOptions {

@@ -14,7 +14,7 @@ import {
 } from './sourceModel';
 
 const resolved = (over: Partial<ResolvedAnchor> = {}): ResolvedAnchor => ({
-  anchor: 'src/pager.c#Pager',
+  anchor: 'Pager',
   dirty: false,
   start_line: 10,
   end_line: 20,
@@ -107,32 +107,24 @@ describe('sourceAnchors', () => {
     ]);
   });
 
-  it('a label is a label, and a verifier pin or a binding under verifiers makes a verifier', () => {
+  it('a verifier pin or a binding under verifiers makes a verifier', () => {
     const detail: Pick<ShowEntityDetail, 'impl_binding'> = {
       impl_binding: {
-        verifiers: [{ kind: 'symbol', name: 'writeListSync', file: 'src/test6.c' }],
+        verifiers: [{ kind: 'symbol', name: 'writeListSync' }],
       },
     };
     const out = sourceAnchors(
       'src/test6.c',
       [
         resolved({
-          anchor: '@ael-label hot_journal',
-          qualified: '@ael-label hot_journal',
-          file: 'src/test6.c',
-          start_line: 30,
-          end_line: 30,
-          pinned: undefined,
-        }),
-        resolved({
-          anchor: 'src/test6.c#writeListSync',
+          anchor: 'writeListSync',
           qualified: 'src::test6::writeListSync',
           file: 'src/test6.c',
           entity: { kind: 'invariant', id: 'crash_atomic_commit' },
           pinned: undefined,
         }),
         resolved({
-          anchor: 'src/test6.c#other',
+          anchor: 'other',
           qualified: 'src::test6::other',
           file: 'src/test6.c',
           pinned: 'verifier',
@@ -144,27 +136,26 @@ describe('sourceAnchors', () => {
     expect(out.map((a) => [a.kind, a.symbol])).toEqual([
       ['verifier', 'src::test6::other'],
       ['verifier', 'src::test6::writeListSync'],
-      ['label', '@ael-label hot_journal'],
     ]);
   });
 
   it('keeps the purposes of shared code with the entity that declared them', () => {
     const shared = contractAnchor({
-      entities: ['component.pager', 'interface.journal', 'operation.pager::write'],
+      entities: ['component.pager', 'interface.journal', 'operation.write'],
       purposes: {
         'component.pager': ['Owns the journal.'],
-        'operation.pager::write': ['Appends pages.', 'Syncs the journal.'],
+        'operation.write': ['Appends pages.', 'Syncs the journal.'],
       },
     });
     const indexed = resolved({
-      entity: { kind: 'operation', id: 'pager::write' },
+      entity: { kind: 'operation', id: 'write' },
       purpose: 'Appends pages.',
     });
     const out = sourceAnchors('src/pager.c', [indexed], [shared], none);
     expect(out.map((a) => [a.entity, a.purpose])).toEqual([
       ['component.pager', 'Owns the journal.'],
       ['interface.journal', undefined],
-      ['operation.pager::write', 'Appends pages. Syncs the journal.'],
+      ['operation.write', 'Appends pages. Syncs the journal.'],
     ]);
   });
 
@@ -233,7 +224,7 @@ describe('sourceRows', () => {
   it('a finding follows the line it flags; ones past the end pin to the last line', () => {
     const f = (line: number) => ({
       line,
-      rule: 'arch/visibility' as const,
+      rule: 'arch/forbidden-dep' as const,
       severity: 'error' as const,
       message: `${line}`,
     });

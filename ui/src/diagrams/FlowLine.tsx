@@ -23,12 +23,7 @@ export function FlowLine({ flow, header = true }: FlowLineProps) {
   return (
     <figure aria-label={`${titleOf(flow.entity).text} steps`}>
       {header && (
-        <DiagramHeader
-          kind="flow"
-          title={titleOf(flow.entity).text}
-          sub={keyOf(flow.entity.key)}
-          aside={body.spec.mode}
-        />
+        <DiagramHeader kind="flow" title={titleOf(flow.entity).text} sub={keyOf(flow.entity.key)} />
       )}
       {geometry !== null && <Figure drawing={geometry} />}
     </figure>

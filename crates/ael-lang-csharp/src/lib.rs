@@ -45,7 +45,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:csharp\"]` under `[ael]` in `.ael/kcl.mod` to enable C#.",
         "Explicit `using` directives, including aliases and static imports, follow declared namespaces and types. Duplicate providers can produce multiple targets.",
@@ -353,21 +352,6 @@ impl core::Language for CSharpLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &[
-                "method_declaration",
-                "constructor_declaration",
-                "destructor_declaration",
-                "operator_declaration",
-                "conversion_operator_declaration",
-                "local_function_statement",
-            ],
-            anonymous_scope_kinds: &["lambda_expression", "anonymous_method_expression"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {

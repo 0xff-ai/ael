@@ -4,20 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use ael_ast::signature_compat::SignatureCompat;
-use ael_ast::{IgnoreFilter, LabelSpan, Role, SymbolIndex, SymbolSpan};
+use ael_ast::{IgnoreFilter, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
-    CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
-    Severity, SourceLoc,
+    CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, EntityKind, Graph, Pinfile,
+    PinnedSignature, Rule, Severity, SourceLoc,
 };
 use anyhow::{Context, Result};
 
 use crate::bound::BoundWorkspace;
-use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::git_drift::{
     ChangedSignature, DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeKind,
     PinnedChangeStatus, changed_signature_spans,
 };
-use crate::drift::pin::{LabelKey, SignaturePinDiff, diff_pinned_signature};
+use crate::drift::pin::{SignaturePinDiff, diff_pinned_signature};
 use crate::drift::workspace::{ForbiddenBoundary, MixedFileCache, unavailable_probe};
 use crate::git::{ChangedLines, DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::PINS_REL_PATH;
@@ -105,7 +104,6 @@ impl<'a> ChangeEvidence<'a> {
 
 pub(crate) enum SemanticChange<'a> {
     Signature(SignatureChange<'a>),
-    Label(LabelChange),
     UnownedFile(Box<Diagnostic>),
     Dependency(Box<DependencyChange>),
     UnavailableProbe(String),
@@ -127,20 +125,6 @@ pub(crate) struct SignatureChange<'a> {
     compat: Option<SignatureCompat>,
 }
 
-pub(crate) struct LabelChange {
-    entity: EntityKey,
-    tag: String,
-    file: String,
-    line: usize,
-    kind: LabelChangeKind,
-}
-
-enum LabelChangeKind {
-    Removed,
-    Modified,
-    FewerOccurrences,
-}
-
 pub(crate) struct DependencyChange {
     diagnostic: Diagnostic,
     boundary: ForbiddenBoundary,
@@ -159,11 +143,7 @@ pub(crate) struct InvariantTouchedChange<'a> {
 }
 
 impl<'a> ChangeEvidence<'a> {
-    /// Both callers have already reviewed the covered labels against their respective pins.
-    pub(crate) fn semantic_changes(
-        &self,
-        covered_labels: &BTreeSet<LabelKey>,
-    ) -> SemanticChanges<'a> {
+    pub(crate) fn semantic_changes(&self) -> SemanticChanges<'a> {
         let mut changes = Vec::new();
         if self.changed_files.scoped.is_empty() && self.routing_affected.is_empty() {
             return SemanticChanges(changes);
@@ -208,7 +188,6 @@ impl<'a> ChangeEvidence<'a> {
         changes.extend(touched.into_iter().map(|(key, provenance)| {
             SemanticChange::InvariantTouched(InvariantTouchedChange { key, provenance })
         }));
-        self.label_changes(covered_labels, &mut changes);
         SemanticChanges(changes)
     }
 
@@ -232,87 +211,6 @@ impl<'a> ChangeEvidence<'a> {
                     owner,
                     compat.clone(),
                 )));
-            }
-        }
-    }
-
-    fn label_changes(
-        &self,
-        covered_labels: &BTreeSet<LabelKey>,
-        changes: &mut Vec<SemanticChange<'_>>,
-    ) {
-        let changed_files: BTreeSet<_> = self
-            .changed_files
-            .scoped
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let graph = self.after.graph();
-        let mut lazy_before = None;
-        let mut reported = BTreeSet::new();
-        for entity in graph.entities.values() {
-            let labels = graph.label_refs(&entity.key);
-            if labels.is_empty() {
-                continue;
-            }
-            let before = self.before_bound.unwrap_or_else(|| {
-                lazy_before
-                    .get_or_insert_with(|| BoundWorkspace::in_memory(graph, self.before_index))
-            });
-            let before_scoped = before.verifier_scoped_files(&entity.key);
-            let after_scoped = self.after.verifier_scoped_files(&entity.key);
-            let mut record = |label: &LabelSpan, kind| {
-                let file = label.file.as_str().to_owned();
-                if reported.insert((
-                    entity.key.clone(),
-                    file.clone(),
-                    label.tag.clone(),
-                    label.line,
-                )) {
-                    changes.push(SemanticChange::Label(LabelChange {
-                        entity: entity.key.clone(),
-                        tag: label.tag.clone(),
-                        file,
-                        line: label.line,
-                        kind,
-                    }));
-                }
-            };
-            for label in labels {
-                let query = label.as_str();
-                if covered_labels.contains(&LabelKey::new(entity.key.clone(), query.to_owned())) {
-                    continue;
-                }
-                let before_labels = self.before_index.resolve_label(&before_scoped, query);
-                if before_labels.is_empty() {
-                    continue;
-                }
-                let after_labels = self.after.index().resolve_label(&after_scoped, query);
-                if !after_labels
-                    .iter()
-                    .chain(&before_labels)
-                    .any(|l| changed_files.contains(l.file.as_str()))
-                {
-                    continue;
-                }
-                if after_labels.is_empty() {
-                    record(before_labels[0], LabelChangeKind::Removed);
-                    continue;
-                }
-                let hashes: Vec<_> = before_labels
-                    .iter()
-                    .filter_map(|l| l.scope_hash.as_deref())
-                    .collect();
-                if hashes.is_empty() {
-                    continue;
-                }
-                let diff = diff_label_scope_hashes(hashes, &after_labels);
-                if diff.modified.is_empty() && diff.has_missing_occurrences {
-                    record(after_labels[0], LabelChangeKind::FewerOccurrences);
-                }
-                for live in diff.modified {
-                    record(live, LabelChangeKind::Modified);
-                }
             }
         }
     }
@@ -370,7 +268,7 @@ impl<'a> BoundWorkspace<'a> {
             let uses: BTreeSet<_> = graph
                 .outgoing(source)
                 .iter()
-                .filter(|edge| edge.rel == EdgeRel::Uses)
+                .filter(|edge| edge.rel == EdgeRel::Uses && edge.dst.kind == EntityKind::Component)
                 .map(|edge| &edge.dst)
                 .collect();
             if uses.is_empty() {
@@ -477,32 +375,6 @@ impl<'a> SignatureChange<'a> {
     }
 }
 
-impl LabelChange {
-    fn diagnostic(&self, base: &GitRev) -> Diagnostic {
-        let Self {
-            entity,
-            tag,
-            file,
-            line,
-            kind,
-        } = self;
-        let action = match kind {
-            LabelChangeKind::Removed => format!("removed vs {base} (was in `{file}`)"),
-            LabelChangeKind::Modified => format!("modified vs {base} in `{file}`"),
-            LabelChangeKind::FewerOccurrences => format!("has fewer occurrences than {base}"),
-        };
-        Diagnostic::new(
-            Rule::DriftLabelModified,
-            format!("labeled critical section `@ael-label {tag}` for {entity} {action}"),
-        )
-        .with_entity(entity.clone())
-        .with_loc(Some(SourceLoc {
-            file: file.into(),
-            line: *line as u64,
-        }))
-    }
-}
-
 impl<'a> SemanticChanges<'a> {
     pub(crate) fn single(change: SemanticChange<'a>) -> Self {
         Self(vec![change])
@@ -522,10 +394,6 @@ impl<'a> SemanticChanges<'a> {
                     if pin.and_then(|pin| s.saved(bound, pin)).is_none() =>
                 {
                     groups.record((s.diagnostic(base), s.canonical.clone()), diagnostics)
-                }
-                // Missing anchors are reported by binding verification during check.
-                SemanticChange::Label(l) if !matches!(l.kind, LabelChangeKind::Removed) => {
-                    diagnostics.push(l.diagnostic(base))
                 }
                 _ => {}
             }
@@ -568,7 +436,6 @@ impl<'a> SemanticChanges<'a> {
                     .groups
                     .signatures
                     .record((s.diagnostic(base), s.canonical.clone()), findings),
-                SemanticChange::Label(l) => findings.push(l.diagnostic(base)),
                 SemanticChange::UnavailableProbe(path) => findings.push(unavailable_probe(path)),
                 SemanticChange::Dependency(dep) => {
                     result

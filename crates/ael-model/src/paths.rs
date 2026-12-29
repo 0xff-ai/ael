@@ -7,7 +7,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use nutype::nutype;
 use typed_path::Utf8UnixPath;
 
-use crate::{Diagnostic, EntityKey, EntityKind, Graph, Rule};
+use crate::{CodeRef, Diagnostic, EntityKey, EntityKind, GlobRef, Graph, Rule};
 
 /// A lossless repository-relative path with Unix separators.
 #[nutype(
@@ -115,7 +115,8 @@ impl<'a> OwnerGlobSet<'a> {
                             Rule::SpecInvalidBind,
                             format!("Invalid ownership glob `{pattern}` for {key}: {error}"),
                         )
-                        .with_entity(key.clone()),
+                        .with_entity(key.clone())
+                        .with_loc(graph.code_loc(key, &CodeRef::Glob(GlobRef::new(pattern)))),
                     ),
                 }
             }

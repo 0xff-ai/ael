@@ -23,19 +23,14 @@ import ael.ref
 
 ael.Component("caller") {
     title = "Fixture", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
-        reason = "Keep the caller independent."
-    }]
+    forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+    satisfies = [ref.Requirement("standalone")]
+    binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
 }
-ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
-ael.Constraint("standalone") {
-    category = "platform"
+ael.Component("legacy") { title = "Fixture", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("src/legacy/**")]}] }
+ael.Requirement("standalone") {
     title = "Fixture", statement = "Use standalone services."
-    scope = [ref.component("caller")]
 }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("src/legacy/**")] }
 `;
 
 const scratch = mkdtempSync(join(tmpdir(), 'pi-ael-extension-'));

@@ -189,22 +189,24 @@ fn split_invalidation_reloads_only_stale_layers() {
     assert_eq!(engine.cached_index().unwrap().resolve("beta").count(), 1);
 
     // 3. Editing `.ael/system.k` without changing `policy.ignore` recompiles KCL ONLY.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core service updated." }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) {
-    code = [
-        impl.symbol("alpha", file = "src/lib.rs")
-        impl.symbol("beta", file = "src/lib.rs")
-    ]
-}
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Fixture", statement = "Core service updated.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run primary logic."
+                binds = [
+                    impl.Bind {
+                        code = [
+                            impl.Symbol("alpha")
+                            impl.Symbol("beta")
+                        ]
+                    }
+                ]
+            }
+        "#,
     );
     let s4 = engine.refresh_if_stale().unwrap();
     assert!(s4.spec_reloaded && !s4.source_reloaded);
@@ -421,28 +423,26 @@ fn spec_fs_containment_and_spec_mutations() {
 #[test]
 fn engine_check_evaluates_active_change_freeze_and_waivers_end_to_end() {
     const LEGACY: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy subsystem." }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("src/legacy.rs")] }
+ael.Component("legacy") { title = "Fixture", statement = "Legacy subsystem.", binds = [impl.Bind {code = [impl.Glob("src/legacy.rs")]}] }
 "#;
     const CALLER: &str = r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller subsystem." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller subsystem.", binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}] }
 "#;
     // Only the caller grows the `forbids` edge, so the frozen legacy component fires on it.
     const FROZEN_CALLER: &str = r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Caller subsystem."
-    uses = [ref.component("legacy")]
-    forbids = [ref.component("legacy")]
+    uses = [ref.Component("legacy")]
+    forbids = [ref.Component("legacy")]
+    binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
 }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
 "#;
     const FREEZE: &str = r#"
 change.Change("freeze_legacy") {
     title = "Fixture", statement = "Freeze legacy callers.", rationale = "Retire legacy first."
     base = "HEAD"
-    deprecates = [ref.component("legacy")]
-    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("caller")], reason = "Temporary migration waiver." }]
+    deprecates = [ref.Component("legacy")]
+    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("caller")], reason = "Temporary migration waiver." }]
 }
 "#;
 
@@ -502,102 +502,6 @@ fn readonly_spec_base_catches_committed_signature_drift_as_error() {
 }
 
 #[test]
-fn guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("wal") { title = "Fixture", statement = "Write-ahead log." }
-ael.Invariant("wal_durability") {
-    category = "safety"
-    title = "Fixture", statement = "Committed batches must write and sync the WAL before returning."
-    scope = [ref.component("wal")]
-}
-ael.Operation(ref.component("wal"), "commit") {
-    preserves = [ref.invariant("wal_durability")]
-    title = "Fixture", statement = "Commit a write batch."
-}
-impl.Bind(ref.component("wal")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("wal").operation("commit")) {
-    code = [impl.symbol("commit", file = "src/batch.rs")]
-}
-impl.Bind(ref.invariant("wal_durability")) {
-    verifiers = [impl.label("wal_fsync_barrier")]
-}
-"#,
-        )
-        .write(
-            "src/batch.rs",
-            r#"pub fn commit(skip_wal: bool) -> i32 {
-    let _ = skip_wal;
-    // @ael-label wal_fsync_barrier
-    write_wal();
-    fsync_wal();
-    1
-}
-
-pub fn helper() -> i32 { 10 }
-fn write_wal() {}
-fn fsync_wal() {}
-"#,
-        );
-    repo.commit("v1");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-
-    // 1. Unrelated helper edit + comment inside labeled section must NOT fire.
-    repo.write(
-        "src/batch.rs",
-        r#"pub fn commit(skip_wal: bool) -> i32 {
-    let _ = skip_wal;
-    // @ael-label wal_fsync_barrier
-    // extra comment
-    write_wal();
-    fsync_wal();
-    1
-}
-
-pub fn helper() -> i32 { 42 }
-fn write_wal() {}
-fn fsync_wal() {}
-"#,
-    );
-    let clean = engine.check(&CheckOptions::default()).unwrap();
-    assert!(clean.passed(), "{:?}", clean.diagnostics());
-
-    // 2. Wrapping the labeled section in `if !skip_wal` fires an error.
-    repo.write(
-        "src/batch.rs",
-        r#"pub fn commit(skip_wal: bool) -> i32 {
-    if !skip_wal {
-        // @ael-label wal_fsync_barrier
-        write_wal();
-        fsync_wal();
-    }
-    1
-}
-
-pub fn helper() -> i32 { 42 }
-fn write_wal() {}
-fn fsync_wal() {}
-"#,
-    );
-    let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(!report.passed());
-    assert_diag(
-        report.diagnostics(),
-        Rule::DriftLabelModified,
-        Some(Severity::Error),
-        "wal_fsync_barrier",
-        "critical section wrap",
-    );
-}
-
-#[test]
 fn git_rev_cache_retargets_moved_non_head_branch_and_tags() {
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
@@ -609,19 +513,17 @@ fn git_rev_cache_retargets_moved_non_head_branch_and_tags() {
     repo.git(&["tag", "v-light"]);
 
     // Advance `main` (`HEAD`) to v2.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core service v2." }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("alpha", file = "src/lib.rs")]
-}
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Fixture", statement = "Core service v2.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run primary logic."
+                binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+            }
+        "#,
     );
     repo.commit("v2");
 
@@ -661,17 +563,25 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
 
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
-    repo.spec("kcl.mod", IGNORE_GENERATED)
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Fixture", statement = "Core service." }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**"), impl.glob("generated/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
-"#),
-        )
-        .write("generated/gen.rs", "pub fn generated_fn() -> i32 { 9 }\n");
+    repo.spec("kcl.mod", IGNORE_GENERATED).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Fixture"
+                statement = "Core service."
+                binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("generated/**")]}]
+            }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run primary logic."
+                binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+            }
+
+            //- generated/gen.rs
+            pub fn generated_fn() -> i32 { 9 }
+        "#,
+    );
     repo.commit("workspace with ignore");
 
     // Graph-only queries must not build the symbol index eagerly.
@@ -746,7 +656,7 @@ fn verification_symbol_ref_resolves_callable_methods() {
     );
     index.insert_test("tests/consts.rs", "pub const THRESHOLD: usize = 42;\n");
 
-    let method = SymbolRef::in_file("CoreTestCase::test_alpha", "tests/test_core.py");
+    let method = SymbolRef::new("CoreTestCase::test_alpha");
     let (res, matches) = AnchorResolution::resolve_verification(&index, &method);
     assert_eq!(matches.len(), 1);
     assert!(
@@ -755,11 +665,8 @@ fn verification_symbol_ref_resolves_callable_methods() {
     );
 
     // A class and a const are not callable, so neither can verify an invariant.
-    for (name, file) in [
-        ("CoreTestCase", "tests/test_core.py"),
-        ("THRESHOLD", "tests/consts.rs"),
-    ] {
-        let symbol = SymbolRef::in_file(name, file);
+    for name in ["CoreTestCase", "THRESHOLD"] {
+        let symbol = SymbolRef::new(name);
         let (res, matches) = AnchorResolution::resolve_verification(&index, &symbol);
         assert!(
             matches!(res, AnchorResolution::Missing) && matches.is_empty(),
@@ -822,9 +729,11 @@ fn readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config() {
     for case in cases {
         let mut repo = TestRepo::new();
         write_minimal_workspace(&repo);
-        repo.spec(
-            "sub/nested.k",
-            "import ael\nael.Requirement(\"nested_req\") { title = \"Fixture\", statement = \"Nested spec.\" }\n",
+        repo.write_fixture(
+            r#"
+                //- .ael/sub/nested.k
+                ael.Requirement("nested_req") { title = "Fixture", statement = "Nested spec." }
+            "#,
         );
         repo.commit("baseline");
 
@@ -863,8 +772,8 @@ ael.Requirement("r1") { title = "Fixture", statement = "R1." }
 ael.Tradeoff("bad_trd") {
     title = "Fixture", statement = "Dup.", rationale = "Why."
     sides = [
-        ael.TradeoffSide { item = ref.requirement("r1"), direction = "improves", explanation = "up" }
-        ael.TradeoffSide { item = ref.requirement("r1"), direction = "degrades", explanation = "down" }
+        ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "up" }
+        ael.TradeoffSide { item = ref.Requirement("r1"), direction = "degrades", explanation = "down" }
     ]
 }
 "#;
@@ -875,7 +784,7 @@ change.Change("dep") {
     title = "Fixture", statement = "Deprecate healthy."
     rationale = "Test base schema guard."
     base = "HEAD"
-    deprecates = [ref.component("healthy")]
+    deprecates = [ref.Component("healthy")]
 }
 "#;
 
@@ -883,8 +792,7 @@ change.Change("dep") {
 fn model_schema_keeps_healthy_directories_queryable_and_guards_deprecated_base() {
     let mut repo = kcl_repo(
         r#"
-ael.Component("healthy") { title = "Fixture", statement = "Healthy component." }
-impl.Bind(ref.component("healthy")) { code = [impl.glob("src/healthy.rs")] }
+ael.Component("healthy") { title = "Fixture", statement = "Healthy component.", binds = [impl.Bind {code = [impl.Glob("src/healthy.rs")]}] }
 "#,
     );
     repo.write("src/healthy.rs", "pub fn ok() {}\n");
@@ -988,8 +896,7 @@ fn warm_engine_spec_cache_invalidates_when_symlink_planted_in_ael() {
 fn planted_gen_file_under_readonly_spec_is_pruned_and_does_not_clear_unowned_file() {
     let mut repo = kcl_repo(
         r#"
-ael.Component("core") { title = "Fixture", statement = "Core service." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/owned.rs")] }
+ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/owned.rs")]}] }
 "#,
     );
     repo.write("src/owned.rs", "pub fn owned() -> i32 { 1 }\n");
@@ -1000,7 +907,7 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/owned.rs")] }
     let evil = repo.path(".ael/.gen/ael/impl/evil.k");
     fs::create_dir_all(evil.parent().unwrap()).unwrap();
     let binding = r#"import ael.ref
-_evil = Bind(ref.component("core")) { code = [glob("src/**")] }
+_evil = Bind(ref.Component("core")) { code = [glob("src/**")] }
 "#;
     fs::write(&evil, binding).unwrap();
 
@@ -1016,17 +923,19 @@ _evil = Bind(ref.component("core")) { code = [glob("src/**")] }
 fn cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail() {
     let mut repo = kcl_repo(
         r#"
-ael.Constraint("crate_isolation") {
-    category = "security", title = "Fixture", scope = [ref.component("caller_crate")]
-    statement = "caller_crate must never depend on forbidden_crate."
+ael.Requirement("crate_isolation") {
+    title = "Fixture", statement = "Security policy bars caller_crate from depending on forbidden_crate."
 }
-ael.Component("forbidden_crate") { title = "Fixture", statement = "Restricted internal crate." }
+ael.Component("forbidden_crate") {
+    title = "Fixture"
+    statement = "Restricted internal crate."
+    binds = [impl.Bind {code = [impl.Glob("crates/forbidden-crate/**")]}]
+}
 ael.Component("caller_crate") {
-    title = "Fixture", statement = "Caller crate."
-    forbids = [ael.Forbid(ref.component("forbidden_crate")) { per = [ref.constraint("crate_isolation")], reason = "Enforce strict workspace crate boundary." }]
+    title = "Fixture", statement = "Caller crate.", satisfies = [ref.Requirement("crate_isolation")]
+    forbids = [ref.Component("forbidden_crate", per = ref.Requirement("crate_isolation"), reason = "Enforce strict workspace crate boundary.")]
+    binds = [impl.Bind {code = [impl.Glob("crates/caller-crate/**")]}]
 }
-impl.Bind(ref.component("forbidden_crate")) { code = [impl.glob("crates/forbidden-crate/**")] }
-impl.Bind(ref.component("caller_crate")) { code = [impl.glob("crates/caller-crate/**")] }
 "#,
     );
     repo.write(
@@ -1060,9 +969,9 @@ pub fn entry() {
             .iter()
             .find(|d| d.message.contains(needle));
         let diag = diag.unwrap_or_else(|| panic!("no arch/forbidden-dep for `{needle}`"));
-        // The Forbid `per` constraint and its `reason` both explain the boundary.
+        // `per` and `reason` both explain the boundary.
         for detail in [
-            "constraint.crate_isolation",
+            "requirement.crate_isolation",
             "Enforce strict workspace crate boundary.",
         ] {
             assert!(
@@ -1143,28 +1052,25 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
 #[test]
 fn greenfield_spec_first_check_validates_pure_model_without_source_files() {
     const MODEL: &str = r#"import ael
+import ael.impl
 import ael.ref
 
 ael.Component("core") {
     title = "Core", statement = "Computes values independently of the API."
-    forbids = [ael.Forbid(ref.component("api")) { reason = "The core can run without the API." }]
-    preserves = [ref.invariant("pure_core")]
+    forbids = [ref.Component("api", reason = "The core can run without the API.")]
+    preserves = [ref.Invariant("pure_core")]
+    binds = []
 }
 ael.Component("api") {
     title = "API", statement = "Exposes core computations to clients."
-    uses = [ael.Use(ref.component("core")) { purpose = "Delegates computations to the core." }]
+    uses = [ref.Component("core", purpose = "Delegates computations to the core.")]
 }
 ael.Invariant("pure_core") {
     category = "safety", title = "Pure core"
     statement = "The core computes results without calling the API."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
+    binds = []
 }
-"#;
-    const BINDINGS: &str = r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core.rs"), impl.symbol("double", file = "src/core.rs")] }
-impl.Bind(ref.invariant("pure_core")) { verifiers = [impl.symbol("computes_without_api", file = "src/core.rs")] }
 "#;
     const CORE_RS: &str = r#"pub fn double(value: u8) -> u16 {
     u16::from(value) * 2
@@ -1189,16 +1095,24 @@ fn computes_without_api() {
     // The same spec contradicts itself once `core` also uses the API that it forbids.
     let contradictory = MODEL.replace(
         "    preserves =",
-        "    uses = [ael.Use(ref.component(\"api\")) { purpose = \"Calls the API.\" }]\n    preserves =",
+        "    uses = [ref.Component(\"api\", purpose = \"Calls the API.\")]\n    preserves =",
     );
     repo.spec("system.k", &contradictory);
     let report = engine.check(&options).unwrap();
     assert!(!report.passed(), "{report:?}");
     assert_error(&report, Rule::ArchForbiddenDep, "component.api");
 
-    repo.spec("system.k", MODEL)
-        .write("src/core.rs", CORE_RS)
-        .spec("bindings.k", BINDINGS);
+    let unbound: Vec<_> = MODEL.split("binds = []").collect();
+    let [head, middle, tail] = unbound.as_slice() else {
+        panic!("one `binds` for `core` and one for `pure_core`");
+    };
+    let core = r#"binds = [impl.Bind {code = [impl.Glob("src/core.rs"), impl.Symbol("double")]}]"#;
+    let invariant = r#"binds = [impl.Bind {verifiers = [impl.Symbol("computes_without_api")]}]"#;
+    repo.spec(
+        "system.k",
+        &format!("{head}{core}{middle}{invariant}{tail}"),
+    )
+    .write("src/core.rs", CORE_RS);
     engine.pin().unwrap();
     let report = engine.check(&strict_opts()).unwrap();
     assert!(
@@ -1222,35 +1136,50 @@ const WORKFLOW: &str = include_str!("../../../../handbook/workflow.md");
 
 /// Host entities that the `authoring.md` vertical-slice blocks name.
 const ACCOUNTS_SPEC: &str = r#"
-ael.Component("accounts") { title = "Fixture", statement = "Maintains cached account balances derived from committed ledger postings." }
-ael.Component("api") { title = "Fixture", statement = "Receives external client posting requests." }
-impl.Bind(ref.component("accounts")) { code = [impl.glob("src/accounts/**")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
+ael.Component("accounts") {
+    title = "Fixture"
+    statement = "Maintains cached account balances derived from committed ledger postings."
+    binds = [impl.Bind {code = [impl.Glob("src/accounts/**")]}]
+}
+ael.Component("api") {
+    title = "Fixture"
+    statement = "Receives external client posting requests."
+    binds = [impl.Bind {code = [impl.Glob("src/api/**")]}]
+}
 "#;
 
 /// A single API component for the negative extension check.
 const API_SPEC: &str = r#"
-ael.Component("api") { title = "Fixture", statement = "Receives external client write requests." }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
+ael.Component("api") {
+    title = "Fixture"
+    statement = "Receives external client write requests."
+    binds = [impl.Bind {code = [impl.Glob("src/api/**")]}]
+}
 "#;
 
 /// Host entities that the `workflow.md` migration block names, including its `main` base.
 const WORKFLOW_HOSTS_SPEC: &str = r#"
-ael.Component("legacy_signer") { title = "Fixture", statement = "Legacy static signing key component." }
-ael.State(ref.component("legacy_signer"), "signing_key") {
+ael.Component("legacy_signer") {
+    title = "Fixture"
+    statement = "Legacy static signing key component."
+    binds = [impl.Bind {code = [impl.Glob("src/legacy_signer.rs")]}]
+}
+ael.State("signing_key") {
+    owner = ref.Component("legacy_signer")
     title = "Fixture", statement = "Legacy static signing key material."
-    form = "store", persistence = "memory", access = "shared_read"
+    access = "shared_read"
+    guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
 }
 ael.Component("gateway") {
     title = "Fixture", statement = "Payment gateway handling refunds."
-    forbids = [ael.Forbid(ref.component("legacy_signer")) { reason = "Static signing keys are being retired." }]
+    forbids = [ref.Component("legacy_signer", reason = "Static signing keys are being retired.")]
+    binds = [impl.Bind {code = [impl.Glob("src/gateway.rs")]}]
 }
-ael.Operation(ref.component("gateway"), "refund") {
+ael.Operation("refund") {
+    owner = ref.Component("gateway")
     title = "Fixture", statement = "Processes a refund request."
-    reads = [ref.component("legacy_signer").state("signing_key")]
+    reads = [ref.State("signing_key")]
 }
-impl.Bind(ref.component("legacy_signer")) { code = [impl.glob("src/legacy_signer.rs")] }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("src/gateway.rs")] }
 "#;
 
 #[test]
@@ -1294,15 +1223,17 @@ fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
             "ext/endpoint.k",
             &fs::read_to_string(repo.path(".ael/ext/endpoint.k")).unwrap(),
         )
-        .spec(
-            "api/bad_endpoint.k",
-            r#"import ael.ref
-import ext
+        .write_fixture(
+            r#"
+                //- .ael/api/bad_endpoint.k
+                import ael.ref
+                import ext
 
-ext.Endpoint(ref.component("api"), "bad_put") {
-    title = "Fixture", statement = "Missing idempotency header.", idempotent = True
-}
-"#,
+                ext.Endpoint("bad_put") {
+                    owner = ref.Component("api")
+                    title = "Fixture", statement = "Missing idempotency header.", idempotent = True
+                }
+            "#,
         );
     let report = check(&negative, &CheckOptions::default());
     assert!(!report.passed());
@@ -1347,16 +1278,19 @@ const CORE_X_LIB_RS: &str = "pub mod internal;\npub use internal::Thing;\n";
 fn rust_reexport_and_inline_forbidden_dep_explain_hop_and_collapse_inline_volume() {
     let repo = kcl_repo(
         r#"
-ael.Component("root") {
-    title = "Fixture", statement = "Crate root."
-    uses = [ref.component("journal"), ref.component("tx")]
-}
-ael.Component("tx") { title = "Fixture", statement = "Transaction engine." }
-ael.Component("journal") { title = "Fixture", statement = "WAL journal.", forbids = [ref.component("tx")] }
-impl.Bind(ref.component("root")) { code = [impl.glob("src/lib.rs")] }
-impl.Bind(ref.component("tx")) { code = [impl.glob("src/tx/**")] }
-impl.Bind(ref.component("journal")) { code = [impl.glob("src/journal/**")] }
-"#,
+            ael.Component("root") {
+                title = "Fixture", statement = "Crate root."
+                uses = [ref.Component("journal"), ref.Component("tx")]
+                binds = [impl.Bind {code = [impl.Glob("src/lib.rs")]}]
+            }
+            ael.Component("tx") { title = "Fixture", statement = "Transaction engine.", binds = [impl.Bind {code = [impl.Glob("src/tx/**")]}] }
+            ael.Component("journal") {
+                title = "Fixture"
+                statement = "WAL journal."
+                forbids = [ref.Component("tx")]
+                binds = [impl.Bind {code = [impl.Glob("src/journal/**")]}]
+            }
+        "#,
     );
     repo.write("src/lib.rs", LIB_RS)
         .write("src/tx/mod.rs", TX_MOD_RS)
@@ -1377,13 +1311,24 @@ impl.Bind(ref.component("journal")) { code = [impl.glob("src/journal/**")] }
     // `core_internal`) must still trigger `app forbids core`, which owns the crate root.
     let workspace = kcl_repo(
         r#"
-ael.Component("core") { title = "Fixture", statement = "Core facade root.", uses = [ref.component("core_internal")] }
-ael.Component("core_internal") { title = "Fixture", statement = "Core internals." }
-ael.Component("app") { title = "Fixture", statement = "App surface.", forbids = [ref.component("core")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("crates/core-x/src/lib.rs")] }
-impl.Bind(ref.component("core_internal")) { code = [impl.glob("crates/core-x/src/internal.rs")] }
-impl.Bind(ref.component("app")) { code = [impl.glob("crates/app/src/**")] }
-"#,
+            ael.Component("core") {
+                title = "Fixture"
+                statement = "Core facade root."
+                uses = [ref.Component("core_internal")]
+                binds = [impl.Bind {code = [impl.Glob("crates/core-x/src/lib.rs")]}]
+            }
+            ael.Component("core_internal") {
+                title = "Fixture"
+                statement = "Core internals."
+                binds = [impl.Bind {code = [impl.Glob("crates/core-x/src/internal.rs")]}]
+            }
+            ael.Component("app") {
+                title = "Fixture"
+                statement = "App surface."
+                forbids = [ref.Component("core")]
+                binds = [impl.Bind {code = [impl.Glob("crates/app/src/**")]}]
+            }
+        "#,
     );
     workspace
         .write("crates/core-x/src/lib.rs", CORE_X_LIB_RS)
@@ -1406,19 +1351,22 @@ impl.Bind(ref.component("app")) { code = [impl.glob("crates/app/src/**")] }
 fn extensible_parent_catchall_and_child_wildcard_globs_own_new_sibling_dirs() {
     let mut repo = kcl_repo(
         r#"
-ael.Component("adapter") { title = "Fixture", statement = "Runtime-specific adapter bindings." }
-impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter/**")] }
-ael.Component("plugins") {
-    title = "Fixture", statement = "Runtime-portable plugin tree."
-    forbids = [ael.Forbid(ref.component("adapter")) { reason = "Keep plugins portable." }]
-}
-impl.Bind(ref.component("plugins")) { code = [impl.glob("src/plugins/**")] }
-ael.Component("auth_plugins") {
-    parent = ref.component("plugins")
-    title = "Fixture", statement = "Authentication plugins matching the *-auth convention."
-}
-impl.Bind(ref.component("auth_plugins")) { code = [impl.glob("src/plugins/*-auth/**")] }
-"#,
+            ael.Component("adapter") {
+                title = "Fixture"
+                statement = "Runtime-specific adapter bindings."
+                binds = [impl.Bind {code = [impl.Glob("src/adapter/**")]}]
+            }
+            ael.Component("plugins") {
+                title = "Fixture", statement = "Runtime-portable plugin tree."
+                forbids = [ref.Component("adapter", reason = "Keep plugins portable.")]
+                binds = [impl.Bind {code = [impl.Glob("src/plugins/**")]}]
+            }
+            ael.Component("auth_plugins") {
+                parent = ref.Component("plugins")
+                title = "Fixture", statement = "Authentication plugins matching the *-auth convention."
+                binds = [impl.Bind {code = [impl.Glob("src/plugins/*-auth/**")]}]
+            }
+        "#,
     );
     let plugin = "export const on = () => true;\n";
     repo.write("src/adapter/bun.ts", "export const bunOnly = () => 1;\n")
@@ -1460,12 +1408,11 @@ import ael.ref
 
 ael.Component("core") {
     title = "Fixture", statement = "Core."
-    forbids = [ref.component("gix"), ref.component("runtime")]
+    forbids = [ref.Extern("gix"), ref.Extern("runtime")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
-ael.Component("gix") { title = "Fixture", statement = "Git library.", external = True }
-ael.Component("runtime") { title = "Fixture", statement = "External runtime.", external = True }
-impl.Bind(ref.component("runtime")) { code = [impl.package("kcl-lang")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+ael.Extern("gix") { title = "Fixture", statement = "Git library." }
+ael.Extern("runtime") { title = "Fixture", statement = "External runtime.", binds = [impl.Bind {code = [impl.Package("kcl-lang")]}] }
 "#;
 
 #[rstest]
@@ -1485,19 +1432,22 @@ fn rust_external_forbids_match_component_ids_and_normalized_packages(
 fn check_reports_one_pin_finding_per_shared_symbol_with_operation_decisions() {
     let repo = kcl_repo(
         r#"
-ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run." }
-ael.Decision("component_storage") {
-    title = "Fixture", statement = "Choose storage.", rationale = "Keep it simple."
-    affects = [ref.component("core")]
-}
-ael.Decision("operation_contract") {
-    title = "Fixture", statement = "Return the count.", rationale = "Callers need the count."
-    affects = [ref.component("core").operation("run")]
-}
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**"), impl.symbol("run")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
-"#,
+            ael.Component("core") { title = "Fixture", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Symbol("run")]}] }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run."
+                binds = [impl.Bind {code = [impl.Symbol("run")]}]
+            }
+            ael.Decision("component_storage") {
+                title = "Fixture", statement = "Choose storage.", rationale = "Keep it simple."
+                affects = [ref.Component("core")]
+            }
+            ael.Decision("operation_contract") {
+                title = "Fixture", statement = "Return the count.", rationale = "Callers need the count."
+                affects = [ref.Operation("run")]
+            }
+        "#,
     );
     repo.write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");
     let mut engine = engine(&repo);
@@ -1572,13 +1522,15 @@ fn incremental_check_counts_known_findings_without_failing() {
 fn incremental_check_ignores_reexport_line_shifts() {
     let (repo, mut engine) = committed_kcl_engine(
         r#"
-ael.Component("root") { title = "Fixture", statement = "Crate root." }
-ael.Component("private") { title = "Fixture", statement = "Private API." }
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("private")] }
-impl.Bind(ref.component("root")) { code = [impl.glob("src/lib.rs")] }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("src/private.rs")] }
-"#,
+            ael.Component("root") { title = "Fixture", statement = "Crate root.", binds = [impl.Bind {code = [impl.Glob("src/lib.rs")]}] }
+            ael.Component("private") { title = "Fixture", statement = "Private API.", binds = [impl.Bind {code = [impl.Glob("src/private.rs")]}] }
+            ael.Component("caller") {
+                title = "Fixture"
+                statement = "Caller."
+                forbids = [ref.Component("private")]
+                binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
+            }
+        "#,
         &[
             (
                 "src/lib.rs",
@@ -1632,20 +1584,20 @@ fn warm_baseline_check_reuses_diagnostics_without_reading_exported_blobs() {
 #[test]
 fn warm_baseline_check_invalidates_when_a_change_base_ref_moves() {
     const LEGACY: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Extern("legacy") { title = "Fixture", statement = "Legacy API." }
 "#;
     const CALLER: &str = r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Existing caller."
-    uses = [ref.component("legacy")]
+    uses = [ref.Extern("legacy")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/**")] }
 "#;
     const MIGRATION: &str = r#"
 change.Change("migration") {
     title = "Fixture", statement = "Migrate legacy callers.", rationale = "Freeze the callers."
     base = "migration-base"
-    deprecates = [ref.component("legacy")]
+    deprecates = [ref.Extern("legacy")]
 }
 "#;
 
@@ -1696,28 +1648,28 @@ change.Change("migration") {
 #[test]
 fn incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_memory() {
     const SYSTEM_WITH_CALLER: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Extern("legacy") { title = "Fixture", statement = "Legacy API." }
 ael.Component("core") {
     title = "Fixture", statement = "Core."
-    preserves = [ref.invariant("proof_intact"), ref.invariant("missing_doc")]
-    uses = [ref.component("legacy")]
+    preserves = [ref.Invariant("proof_intact"), ref.Invariant("missing_doc")]
+    uses = [ref.Extern("legacy")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
 ael.Invariant("proof_intact") {
     category = "safety", title = "Proof", statement = "Proof file stays pinned."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
+    binds = [impl.Bind {verifiers = [impl.File("proofs/invariant.txt")]}]
 }
 ael.Invariant("missing_doc") {
     category = "safety", title = "Missing", statement = "Pre-existing missing verifier."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.invariant("proof_intact")) { verifiers = [impl.file("proofs/invariant.txt")] }
 "#;
     const CHANGE_AT_HEAD: &str = r#"
 change.Change("deprecate_legacy") {
     title = "Fixture", statement = "Freeze legacy callers.", rationale = "No new callers."
     base = "HEAD"
-    deprecates = [ref.component("legacy")]
+    deprecates = [ref.Extern("legacy")]
 }
 "#;
 
@@ -1730,8 +1682,15 @@ change.Change("deprecate_legacy") {
         .write("proofs/invariant.txt", "verified v1\n");
     engine(&repo).pin().unwrap();
 
-    let baseline_spec = kcl(&format!(
-        "{SYSTEM_WITH_CALLER}\nimpl.Bind(ref.invariant(\"missing_doc\")) {{ verifiers = [impl.file(\"proofs/absent.txt\")] }}\n"
+    let missing = r#"statement = "Pre-existing missing verifier."
+    scope = [ref.Component("core")]"#;
+    assert!(SYSTEM_WITH_CALLER.contains(missing));
+    let baseline_spec = kcl(&SYSTEM_WITH_CALLER.replace(
+        missing,
+        &format!(
+            r#"{missing}
+    binds = [impl.Bind {{verifiers = [impl.File("proofs/absent.txt")]}}]"#
+        ),
     ));
     repo.spec("system.k", &baseline_spec)
         .spec("changes/deprecate.k", &kcl_change(CHANGE_AT_HEAD))
@@ -1792,7 +1751,7 @@ change.Change("deprecate_legacy") {
     //    `check_baseline` resolves `Change.base = "HEAD"` relative to `baseline` (Commit 1) so it
     //    never falsely suppresses `ArchDeprecatedCaller` as pre-existing.
     repo.remove("unowned.rs");
-    let without_caller = baseline_spec.replace("uses = [ref.component(\"legacy\")]", "");
+    let without_caller = baseline_spec.replace("uses = [ref.Extern(\"legacy\")]", "");
     repo.spec("system.k", &without_caller);
     repo.commit("remove legacy caller at live HEAD");
     repo.spec("system.k", &baseline_spec);
@@ -1803,30 +1762,27 @@ change.Change("deprecate_legacy") {
 }
 
 #[test]
-fn bare_forbidden_import_reports_the_target_boundary_decision() {
+fn forbidden_import_reports_the_decision_motivated_by_its_requirement() {
     // Keep the repository (and its temporary directory) alive while the engine reads it.
     let (_repo, mut engine) = committed_kcl_engine(
         r#"
-ael.Constraint("portable_core") {
-    category = "platform", title = "Fixture", statement = "The core uses only portable types."
-    scope = [ref.component("middleware")]
-}
-ael.Requirement("cheap_storage") { title = "Fixture", statement = "Adapters store records cheaply." }
-ael.Component("middleware") {
-    title = "Fixture", statement = "Portable middleware.", forbids = [ref.component("adapter")]
-}
-ael.Component("adapter") { title = "Fixture", statement = "Platform adapter." }
-ael.Decision("adapter_boundary") {
-    title = "Fixture", statement = "Host types stay in adapters.", rationale = "Runs on every host."
-    motivated_by = [ref.constraint("portable_core")], affects = [ref.component("adapter")]
-}
-ael.Decision("adapter_storage") {
-    title = "Fixture", statement = "Use an in-memory map.", rationale = "Keep writes cheap."
-    motivated_by = [ref.requirement("cheap_storage")], affects = [ref.component("adapter")]
-}
-impl.Bind(ref.component("middleware")) { code = [impl.glob("src/middleware.ts")] }
-impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter.ts")] }
-"#,
+            ael.Requirement("portable_core") { title = "Fixture", statement = "Every host runs the middleware." }
+            ael.Requirement("cheap_storage") { title = "Fixture", statement = "Adapters store records cheaply." }
+            ael.Component("middleware") {
+                title = "Fixture", statement = "Portable middleware.", satisfies = [ref.Requirement("portable_core")]
+                forbids = [ref.Component("adapter", per = ref.Requirement("portable_core"))]
+                binds = [impl.Bind {code = [impl.Glob("src/middleware.ts")]}]
+            }
+            ael.Component("adapter") { title = "Fixture", statement = "Platform adapter.", binds = [impl.Bind {code = [impl.Glob("src/adapter.ts")]}] }
+            ael.Decision("adapter_boundary") {
+                title = "Fixture", statement = "Host types stay in adapters.", rationale = "Runs on every host."
+                motivated_by = [ref.Requirement("portable_core")], affects = [ref.Component("adapter")]
+            }
+            ael.Decision("adapter_storage") {
+                title = "Fixture", statement = "Use an in-memory map.", rationale = "Keep writes cheap."
+                motivated_by = [ref.Requirement("cheap_storage")], affects = [ref.Component("adapter")]
+            }
+        "#,
         &[
             (
                 "src/middleware.ts",
@@ -1839,7 +1795,7 @@ impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter.ts")] }
     let report = engine.check(&CheckOptions::default()).unwrap();
     let diag = diag_in(&report, Rule::ArchForbiddenDep, "src/middleware.ts");
     let diag = diag.unwrap_or_else(|| panic!("{report:?}"));
-    // Only the decision motivated by the violated constraint explains the boundary.
+    // Only the decision motivated by the cited requirement explains the boundary.
     assert_eq!(decision_ids(diag), ["adapter_boundary"]);
 }
 
@@ -1850,10 +1806,10 @@ import ael.ref
 
 ael.Component("core") {
     title = "Fixture", statement = "Core."
-    forbids = [ref.component("gix")]
+    forbids = [ref.Extern("gix")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
-ael.Component("gix") { title = "Fixture", statement = "Git library.", external = True }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+ael.Extern("gix") { title = "Fixture", statement = "Git library." }
 "#;
 
 /// A change that waives one live rule and one rule that does not fire.
@@ -1863,8 +1819,8 @@ change.Change("migration") {
     rationale = "Migration in progress."
     base = "HEAD"
     waivers = [
-        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("core")], reason = "Temporary." }
-        change.Waiver { rule = "drift/signature-changed", scope = [ref.component("core")], reason = "Unused." }
+        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("core")], reason = "Temporary." }
+        change.Waiver { rule = "drift/signature-changed", scope = [ref.Component("core")], reason = "Unused." }
     ]
 }
 "#;
@@ -2015,12 +1971,14 @@ fn warm_check_matches_cold_across_barrel_manifest_and_worktree_changes() {
 import ael.impl
 import ael.ref
 
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("private")] }
-ael.Component("permitted") { title = "Fixture", statement = "Permitted." }
-ael.Component("private") { title = "Fixture", statement = "Private." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("permitted")) { code = [impl.glob("src/permitted/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("src/private/**")] }
+ael.Component("caller") {
+    title = "Fixture"
+    statement = "Caller."
+    forbids = [ref.Component("private")]
+    binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
+}
+ael.Component("permitted") { title = "Fixture", statement = "Permitted.", binds = [impl.Bind {code = [impl.Glob("src/permitted/**")]}] }
+ael.Component("private") { title = "Fixture", statement = "Private.", binds = [impl.Bind {code = [impl.Glob("src/private/**")]}] }
 "#;
     const CALLER: &str = "src/caller/index.mjs";
     const BARREL: &str = "src/permitted/gateway.mjs";
@@ -2139,8 +2097,8 @@ fn warm_check_revalidates_file_anchors_outside_the_source_index() {
     repo.spec(
         "system.k",
         &system.replace(
-            r#"impl.symbol("alpha", file = "src/lib.rs")"#,
-            r#"impl.symbol("alpha", file = "src/lib.rs"), impl.file("README.md")"#,
+            r#"impl.Symbol("alpha")"#,
+            r#"impl.Symbol("alpha"), impl.File("README.md")"#,
         ),
     )
     .write("README.md", "Run instructions.\n");
@@ -2160,11 +2118,14 @@ fn warm_check_revalidates_file_anchors_outside_the_source_index() {
 fn warm_check_matches_cold_after_go_module_changes() {
     let (repo, _) = committed_kcl_engine(
         r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("private")] }
-ael.Component("private") { title = "Fixture", statement = "Private." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("cmd/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("internal/**")] }
-"#,
+            ael.Component("caller") {
+                title = "Fixture"
+                statement = "Caller."
+                forbids = [ref.Component("private")]
+                binds = [impl.Bind {code = [impl.Glob("cmd/**")]}]
+            }
+            ael.Component("private") { title = "Fixture", statement = "Private.", binds = [impl.Bind {code = [impl.Glob("internal/**")]}] }
+        "#,
         &[
             ("go.mod", "module example.com/other\n"),
             (
@@ -2189,11 +2150,14 @@ impl.Bind(ref.component("private")) { code = [impl.glob("internal/**")] }
 fn warm_check_revalidates_unindexed_import_targets() {
     let (repo, _) = committed_kcl_engine(
         r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("private")] }
-ael.Component("private") { title = "Fixture", statement = "Private." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
-"#,
+            ael.Component("caller") {
+                title = "Fixture"
+                statement = "Caller."
+                forbids = [ref.Component("private")]
+                binds = [impl.Bind {code = [impl.Glob("caller/**")]}]
+            }
+            ael.Component("private") { title = "Fixture", statement = "Private.", binds = [impl.Bind {code = [impl.Glob("private/**")]}] }
+        "#,
         &[
             (".gitignore", "/private/extra.ts\n"),
             ("caller/main.ts", "import '../private/extra';\n"),

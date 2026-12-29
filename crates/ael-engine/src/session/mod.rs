@@ -551,7 +551,8 @@ impl Engine {
             .revision_check_snapshot(&repo, &root_tree, repo_files, &ws.graph, &index)
             .map_err(EngineError::Git)?;
         let pins = GitRepo::read_check_pins_in_tree(&ael_tree);
-        let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot);
+        let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot)
+            .with_pins(pins.as_ref().ok().cloned().flatten());
 
         let (base_report, _) = Self::evaluate_check_bound(
             repo_root,
@@ -1113,7 +1114,8 @@ impl Engine {
             .expect("base repo files loaded")
             .clone();
         let before_bound =
-            BoundWorkspace::for_revision_snapshot(&ws_a.graph, before_index, before_files);
+            BoundWorkspace::for_revision_snapshot(&ws_a.graph, before_index, before_files)
+                .with_pins(pins.base.clone());
         let after_bound = match &pinned_head {
             DiffTarget::Revision(rev) => {
                 let after_files = self
@@ -1122,6 +1124,7 @@ impl Engine {
                     .expect("head repo files loaded")
                     .clone();
                 BoundWorkspace::for_revision_snapshot(&ws_b.graph, after_index, after_files)
+                    .with_pins(pins.head.clone())
             }
             DiffTarget::Worktree => BoundWorkspace::for_worktree(
                 &self.config.repo_root,
@@ -1618,7 +1621,7 @@ impl Engine {
         })
     }
 
-    /// Resolve matching declarations, labels and file anchors.
+    /// Resolve matching declarations and file anchors.
     ///
     /// # Errors
     /// Returns an error if `--path` escapes or does not exist in the repository, or if
@@ -1686,7 +1689,7 @@ impl Engine {
     }
 
     /// Recompute and atomically write `.ael/ael.pins` for all currently bound `code` symbol
-    /// signatures, verifiers, and `@ael-label` anchors.
+    /// signatures and verifiers.
     ///
     /// The new pin file is a `.ael/` change, so the next check against a base that contains `.ael/`
     /// needs it accepted.
@@ -1763,6 +1766,7 @@ impl Engine {
         if !bound.index().has_source()
             && prior.is_some_and(|pin| {
                 pin.requires_source()
+                    || !pin.unknown_entities.is_empty()
                     || (!pin.entities.is_empty() && projection.pin.entities.is_empty())
             })
         {
@@ -1788,7 +1792,24 @@ impl Engine {
             .filter(|old| old.scheme != pin.scheme)
             .map(|old| bound.reproject_pins(&pin, old.scheme));
         let snapshot = recorded.as_ref().unwrap_or(&pin);
-        let mut delta = PinDelta::between(prior, snapshot);
+        let renames =
+            prior.map_or_else(BTreeMap::new, |old| old.owner_qualified_keys(bound.graph()));
+        // Under the new keys the delta lists only hashes that differ.
+        let renamed = prior.map(|old| old.clone().with_renamed_entities(&renames));
+        let mut delta = PinDelta::between(renamed.as_ref(), snapshot);
+        delta.items.extend(
+            renames
+                .iter()
+                .map(|(old, new)| format!("entity `{old}` (renamed to `{new}`)")),
+        );
+        delta.items.extend(
+            prior
+                .into_iter()
+                .flat_map(|old| &old.unknown_entities)
+                .map(|key| {
+                    format!("entity `{key}` (removed: AEL no longer has this kind of entity)")
+                }),
+        );
         if mode == PinMode::Migrate && prior != Some(snapshot) {
             if delta.items.is_empty() {
                 delta.items.push("pinfile contains empty entries".into());
@@ -1813,7 +1834,6 @@ impl Engine {
             entities: pin.entities.len(),
             signatures: pin.total_signatures(),
             verifiers: pin.total_verifiers(),
-            labels: pin.total_labels(),
             delta: Some(delta),
         })
     }
@@ -2086,7 +2106,8 @@ impl LoadedImpactSide {
                 &self.workspace.graph,
                 &self.index,
                 files.clone(),
-            ),
+            )
+            .with_pins(self.pin.clone()),
             ImpactBoundSource::Worktree(snapshot) => BoundWorkspace::for_worktree(
                 repo_root,
                 &self.workspace.graph,
@@ -2206,13 +2227,6 @@ impl PinDelta {
                 new.map(|e| &e.verifier_files),
                 PartialEq::ne,
             );
-            delta.record_map_changes(
-                "label",
-                entity,
-                old.map(|e| &e.labels),
-                new.map(|e| &e.labels),
-                PartialEq::ne,
-            );
         }
 
         delta
@@ -2300,10 +2314,13 @@ mod tests {
 import ael.impl
 import ael.ref
 
-ael.Component("core") { title = "Core", statement = "Core module." }
-ael.Operation(ref.component("core"), "run") { title = "Run", statement = "Run primary logic." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+ael.Component("core") { title = "Core", statement = "Core module.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("run") {
+    owner = ref.Component("core")
+    title = "Run"
+    statement = "Run primary logic."
+    binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+}
 "#;
 
     fn cache_repo() -> ael_testkit::TestRepo {

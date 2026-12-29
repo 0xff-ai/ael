@@ -1,10 +1,9 @@
 // Blast radius: what one operation touches. Reads feed the operation plate from the left,
-// writes leave it to the right; effects, gates and what its calls reach sit underneath.
+// writes leave it to the right; what its calls reach sits underneath.
 import type { Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
-import type { Effect, OperationFootprint, OperationSpec } from '../ael/schema';
+import type { OperationFootprint, OperationSpec } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import type { StampTone } from '../atoms';
 import {
   type Box,
   chevron,
@@ -16,9 +15,7 @@ import {
   REF_H,
   type Rect,
   refWidth,
-  STAMP_H,
   type Stroke,
-  stampWidth,
   textLabel,
   wrap,
 } from './geometry';
@@ -31,8 +28,6 @@ export const BLAST_RADIUS_FIELDS = [
   'reads',
   'writes',
   'calls',
-  'effects',
-  'when',
 ] as const satisfies readonly (keyof OperationSpec)[];
 
 const SIDE = 200;
@@ -64,14 +59,10 @@ interface BlastRadiusInput {
 interface BlastSections {
   reads: Label[];
   writes: Label[];
-  /** Direct and forbidden effect stamps. */
-  effects: Label[];
-  gates: Label[];
   calls: Label[];
   /** Reached only through calls. */
   viaReads: Label[];
   viaWrites: Label[];
-  viaEffects: Label[];
 }
 
 interface BlastRadiusGeometry extends Drawing {
@@ -152,44 +143,18 @@ export function layoutBlastRadius(
   const sections: BlastSections = {
     reads: side(reads, 'Reads', 'right'),
     writes: side(writes, 'Writes', 'left'),
-    effects: [],
-    gates: [],
     calls: [],
     viaReads: [],
     viaWrites: [],
-    viaEffects: [],
   };
 
-  // Tiers under the three columns: a caps label in the lane, then the tier's content.
+  // Under the three columns: a caps label in the lane, then what the calls reach.
   const right = Math.max(BLAST_WIDTH, writesX + writesW);
-  const directEffects = spec.effects?.has ?? [];
   const calls = [...(spec.calls ?? []), ...without(footprint?.transitive_calls, spec.calls)];
   const viaReads = without(footprint?.transitive_reads, reads);
   const viaWrites = without(footprint?.transitive_writes, writes);
-  const viaEffects = (footprint?.transitive_effects ?? []).filter(
-    (e) => !directEffects.includes(e),
-  );
-  const gates = spec.when ?? [];
-  const hasEffects = directEffects.length > 0 || (spec.effects?.forbids ?? []).length > 0;
-  const tiers = ['Effects', 'Gated by', 'Via calls'].filter(
-    (t) =>
-      (t === 'Effects' && hasEffects) ||
-      (t === 'Gated by' && gates.length > 0) ||
-      t === 'Via calls',
-  );
-  const lane = labelLane(tiers, measure);
-
-  const stampRow = (effects: { e: Effect; tone: StampTone }[], x: number, y: number) => {
-    const widths = effects.map(({ e }) => stampWidth(e, measure));
-    const { points, bottom } = flowRow(widths, x, y, right, GAP, STAMP_H, ROW_GAP);
-    const out = effects.map(({ e, tone }, i) =>
-      add({
-        box: { x: points[i]?.x ?? x, y: points[i]?.y ?? y, w: widths[i] ?? 0, h: STAMP_H },
-        content: { kind: 'stamp', text: e, tone },
-      }),
-    );
-    return { out, bottom };
-  };
+  const viaCalls = 'Via calls';
+  const lane = labelLane([viaCalls], measure);
   const refRow = (keys: readonly EntityKey[], x: number, y: number) => {
     const widths = keys.map((k) => refWidth(k, graph, measure));
     const { points, bottom } = flowRow(widths, x, y, right, INLINE_GAP, REF_H, ROW_GAP);
@@ -197,72 +162,31 @@ export function layoutBlastRadius(
     return { out, bottom };
   };
   /** A sub-row: a note naming the list, then the list. */
-  const named = <T>(
-    note: string,
-    items: T,
-    x: number,
-    y: number,
-    row: (items: T, x: number, y: number) => { out: Label[]; bottom: number },
-  ) => {
-    const n = add(textLabel(note, 'note', x, y, measure, { h: REF_H }));
-    return row(items, n.box.x + n.box.w + GAP, y);
+  const named = (note: string, keys: readonly EntityKey[], y: number) => {
+    const n = add(textLabel(note, 'note', lane, y, measure, { h: REF_H }));
+    return refRow(keys, n.box.x + n.box.w + GAP, y);
   };
 
   let y = H + TIER_DY;
-  for (const tier of tiers) {
-    add(textLabel(tier, 'caps', 0, y, measure, { h: REF_H }));
-    if (tier === 'Effects') {
-      const { out, bottom } = stampRow(
-        [
-          ...directEffects.map((e) => ({ e, tone: 'direct' as const })),
-          ...(spec.effects?.forbids ?? []).map((e) => ({ e, tone: 'forbidden' as const })),
-        ],
-        lane,
-        y,
-      );
-      sections.effects = out;
-      y = bottom + ROW_GAP;
-    } else if (tier === 'Gated by') {
-      for (const gate of gates) {
-        const config = ref(gate.config, lane, y);
-        const values = add(
-          textLabel(gate.any_of.join(', '), 'note', config.box.x + config.box.w + GAP, y, measure, {
-            h: REF_H,
-          }),
-        );
-        sections.gates.push(config, values);
-        y += REF_H + ROW_GAP;
-      }
-    } else if (calls.length + viaReads.length + viaWrites.length + viaEffects.length === 0) {
-      add(textLabel('no calls declared', 'note', lane, y, measure, { h: REF_H }));
-      y += REF_H + ROW_GAP;
-    } else {
-      if (calls.length > 0) {
-        const r = named('calls', calls, lane, y, refRow);
-        sections.calls = r.out;
-        y = r.bottom + ROW_GAP;
-      }
-      if (viaReads.length > 0) {
-        const r = named('reads', viaReads, lane, y, refRow);
-        sections.viaReads = r.out;
-        y = r.bottom + ROW_GAP;
-      }
-      if (viaWrites.length > 0) {
-        const r = named('writes', viaWrites, lane, y, refRow);
-        sections.viaWrites = r.out;
-        y = r.bottom + ROW_GAP;
-      }
-      if (viaEffects.length > 0) {
-        const r = named(
-          'effects',
-          viaEffects.map((e) => ({ e, tone: 'inherited' as const })),
-          lane,
-          y,
-          stampRow,
-        );
-        sections.viaEffects = r.out;
-        y = r.bottom + ROW_GAP;
-      }
+  add(textLabel(viaCalls, 'caps', 0, y, measure, { h: REF_H }));
+  if (calls.length + viaReads.length + viaWrites.length === 0) {
+    add(textLabel('no calls declared', 'note', lane, y, measure, { h: REF_H }));
+    y += REF_H + ROW_GAP;
+  } else {
+    if (calls.length > 0) {
+      const r = named('calls', calls, y);
+      sections.calls = r.out;
+      y = r.bottom + ROW_GAP;
+    }
+    if (viaReads.length > 0) {
+      const r = named('reads', viaReads, y);
+      sections.viaReads = r.out;
+      y = r.bottom + ROW_GAP;
+    }
+    if (viaWrites.length > 0) {
+      const r = named('writes', viaWrites, y);
+      sections.viaWrites = r.out;
+      y = r.bottom + ROW_GAP;
     }
   }
 

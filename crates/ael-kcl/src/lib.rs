@@ -1,12 +1,19 @@
 //! Structured 3-pass KCL frontend compiling `.ael/` workspaces into typed [`ael_model`] values.
 
+mod anchors;
+mod binds;
 mod cache;
 mod codegen;
 mod compiler;
 mod discovery;
+mod edge_args;
+mod extern_refs;
 mod isolation;
 mod layout;
+mod phases;
+mod references;
 mod schema_doc;
+mod steps;
 mod timeout;
 
 use std::fmt;

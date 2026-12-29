@@ -1,6 +1,6 @@
 //! Ontology-to-Rust parity tests: inspects the live parsed [`ael_kcl::OntologyReference`]
 //! (backed by embedded `schema/ael/**/*.k` and `schema/packs/**/*.k`) and verifies that all
-//! 13 core entity schemas, their declared field names, and every string-union type alias / inline
+//! core entity schemas, their declared field names, and every string-union type alias / inline
 //! discriminator match `ael-model`'s typed structs and enums.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,10 +9,8 @@ use std::str::FromStr;
 
 use ael_kcl::{ONTOLOGY_FILES, PACK_FILES, load_ontology_reference};
 use ael_model::{
-    AssumptionStatus, BoundOp, ConcurrencyModel, Confidentiality, ConfigTiming, ConstraintCategory,
-    DataIntegrity, Effect, EntityKind, FlowMode, InvariantCategory, Mechanism, Persistence,
-    Privilege, StateAccess, StateForm, TradeoffDirection, VariantArray as _, VerifierKind,
-    Visibility,
+    Confidentiality, DataIntegrity, EntityKind, InvariantCategory, Mechanism, Privilege,
+    StateAccess, TradeoffDirection, VariantArray as _, VerifierKind,
 };
 use walkdir::WalkDir;
 
@@ -120,9 +118,10 @@ fn embedded_ontology_and_pack_files_match_disk() {
 }
 
 #[test]
-fn all_13_entity_schemas_overlays_and_helpers_match_ael_model() {
+fn all_entity_schemas_overlays_and_helpers_match_ael_model() {
     let reference = load_ontology_reference();
     let mut core_schemas: BTreeMap<EntityKind, Vec<&str>> = BTreeMap::new();
+    let mut extern_fields: Vec<&str> = Vec::new();
 
     for module in &reference.modules {
         for schema in &module.schemas {
@@ -137,6 +136,11 @@ fn all_13_entity_schemas_overlays_and_helpers_match_ael_model() {
                 let kind = EntityKind::from_schema_name(&schema.name).unwrap_or_else(|| {
                     panic!("unknown Entity subclass `{}` in ontology", schema.name)
                 });
+                if schema.name == "Extern" {
+                    assert_eq!(kind, EntityKind::Component);
+                    extern_fields = non_kind;
+                    continue;
+                }
                 assert!(
                     core_schemas.insert(kind, non_kind).is_none(),
                     "duplicate core schema for {kind}"
@@ -145,7 +149,7 @@ fn all_13_entity_schemas_overlays_and_helpers_match_ael_model() {
         }
     }
 
-    // Exact 13 core entity schemas and their field names.
+    // The core entity schemas and their field names.
     assert_eq!(
         core_schemas.len(),
         EntityKind::ALL.len(),
@@ -156,12 +160,19 @@ fn all_13_entity_schemas_overlays_and_helpers_match_ael_model() {
         let kcl_fields = core_schemas
             .get(&kind)
             .unwrap_or_else(|| panic!("missing core schema for {kind}"));
+        // The compiler derives `external` from the schema, so no schema declares it.
+        let authored: Vec<&str> = kind
+            .known_fields()
+            .iter()
+            .copied()
+            .filter(|field| (kind, *field) != (EntityKind::Component, "external"))
+            .collect();
         assert_eq!(
-            kcl_fields.as_slice(),
-            kind.known_fields(),
+            kcl_fields, &authored,
             "field list mismatch for core schema `{kind}`"
         );
     }
+    assert_eq!(extern_fields, ["implements"]);
 }
 
 #[test]
@@ -192,23 +203,13 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     }
 
     check_named!("EntityKind", &EntityKind::ALL);
-    check_named!("BoundOp", BoundOp::VARIANTS);
-    check_named!("ConstraintCategory", ConstraintCategory::VARIANTS);
     check_named!("InvariantCategory", InvariantCategory::VARIANTS);
-    check_named!("Visibility", Visibility::VARIANTS);
     check_named!("Privilege", Privilege::VARIANTS);
     check_named!("DataIntegrity", DataIntegrity::VARIANTS);
     check_named!("Confidentiality", Confidentiality::VARIANTS);
     check_named!("Mechanism", Mechanism::VARIANTS);
-    check_named!("StateForm", StateForm::VARIANTS);
-    check_named!("Persistence", Persistence::VARIANTS);
     check_named!("StateAccess", StateAccess::VARIANTS);
-    check_named!("ConcurrencyModel", ConcurrencyModel::VARIANTS);
-    check_named!("Effect", Effect::VARIANTS);
-    check_named!("FlowMode", FlowMode::VARIANTS);
-    check_named!("ConfigTiming", ConfigTiming::VARIANTS);
     check_named!("TradeoffDirection", TradeoffDirection::VARIANTS);
-    check_named!("AssumptionStatus", AssumptionStatus::VARIANTS);
 
     let actual_named: BTreeSet<&str> = named_unions.keys().copied().collect();
     assert_eq!(
@@ -221,7 +222,7 @@ fn all_ontology_string_unions_match_ael_model_enums() {
         .iter()
         .find(|m| m.module == "ael.impl")
         .expect("missing `ael.impl` module in ontology reference");
-    let check_kinds: Vec<String> = ["Symbol", "Label", "File"]
+    let check_kinds: Vec<String> = ["Symbol", "File"]
         .into_iter()
         .flat_map(|schema_name| {
             let schema = impl_mod

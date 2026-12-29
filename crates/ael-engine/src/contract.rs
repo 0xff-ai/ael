@@ -519,7 +519,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let observed_imports = || {
             let mut imports = BTreeMap::<String, BTreeSet<usize>>::new();
             for span in bound.index().file_imports(file) {
-                for target in bound.import_components(span).keys() {
+                for target in bound.observed_import_components(span).keys() {
                     imports
                         .entry(target.to_string())
                         .or_default()
@@ -739,27 +739,6 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         if let Some(bindings) = self.bound.file_bindings(file) {
             local.sites.clone_from(&bindings.sites);
             local.entities.extend(&bindings.entities);
-            if let Some(span) = focus {
-                let labels = self.bound.index().file_labels(file);
-                local.sites.retain(|site| {
-                    site.label.as_ref().is_none_or(|label| {
-                        labels.iter().any(|mark| {
-                            mark.tag == label.tag
-                                && mark.line == label.line
-                                && span.bytes.contains(mark.scope)
-                        })
-                    })
-                });
-                local.entities.retain(|key| {
-                    local
-                        .sites
-                        .iter()
-                        .any(|site| site.entity == key.to_string())
-                        || anchors
-                            .iter()
-                            .any(|anchor| anchor.entities.contains(&key.to_string()))
-                });
-            }
         }
         FileAnchors { anchors, local }
     }
@@ -850,21 +829,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                                 locations.extend(matches.iter().map(location));
                             }
                             _ => locations.push((
-                                sym.file
-                                    .as_deref()
-                                    .map(|file| normalize_repo_path(file).into_owned()),
+                                self.bound.pinned_verifier_file(key, sym).map(str::to_owned),
                                 None,
                                 None,
                             )),
-                        }
-                    }
-                    (VerifierRef::Label(_), ResolvedVerifier::Label { matches }) => {
-                        locations.extend(matches.iter().map(|loc| {
-                            let span = self.bound.label_at(loc);
-                            (Some(span.file.as_str().to_owned()), Some(span.line), None)
-                        }));
-                        if locations.is_empty() {
-                            locations.push((None, None, None));
                         }
                     }
                     _ => {}
@@ -893,7 +861,7 @@ struct SymbolOwnership<'a> {
     by_owner: BTreeMap<&'a EntityKey, (Vec<String>, BTreeSet<String>)>,
 }
 
-/// Per-declaration ownership of a file with explicit `impl.symbol(...)` claims, in file order.
+/// Per-declaration ownership of a file with explicit `impl.Symbol(...)` claims, in file order.
 fn collect_symbol_ownership<'a>(
     bound: &BoundWorkspace<'a>,
     file: &str,
@@ -1003,9 +971,8 @@ fn collect_requirements<'a>(
             } else {
                 ScopeLevel::Symbol
             },
-            when: entity.config_gates().to_vec(),
+            holds_in: entity.holds_in().clone(),
             assumes: Vec::new(),
-            bounds: graph.bounds_for_entity(key),
         });
         local.entities.insert(key);
     }
@@ -1060,7 +1027,6 @@ fn verifier_pin_state(
             crate::drift::pin::compare_verifier_file_pin(bound, pin, owner, path.as_ref())
                 .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         }
-        VerifierRef::Label(_) => Some(PinState::Unavailable),
     }
 }
 
@@ -1097,7 +1063,7 @@ fn contract_notes(
         )),
         OwnershipOutcome::Irrelevant => Some((
             ContractNoteCode::IrrelevantFile,
-            "Classified as irrelevant (non-production, non-test); excluded from ownership, boundaries, labels, and drift.",
+            "Classified as irrelevant (non-production, non-test); excluded from ownership, boundaries, and drift.",
         )),
         OwnershipOutcome::Ignored => Some((
             ContractNoteCode::IgnoredFile,

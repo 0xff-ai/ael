@@ -52,7 +52,7 @@ change.Change("bad_waiver") {
     rationale = "Should be rejected."
     base = "HEAD"
     waivers = [
-        change.Waiver { rule = "drift/verifier-modified", scope = [ref.invariant("checked")], reason = "Not allowed." }
+        change.Waiver { rule = "drift/verifier-modified", scope = [ref.Invariant("checked")], reason = "Not allowed." }
     ]
 }"#;
 const VALID_WAIVER_SPEC: &str = r#"import ael.change
@@ -63,8 +63,8 @@ change.Change("mig_dep") {
     rationale = "Migration in flight."
     base = "HEAD"
     waivers = [
-        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("a")], reason = "Temporary call during split." }
-        change.Waiver { rule = "drift/signature-changed", scope = [ref.component("b")], reason = "Unused placeholder." }
+        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("a")], reason = "Temporary call during split." }
+        change.Waiver { rule = "drift/signature-changed", scope = [ref.Component("b")], reason = "Unused placeholder." }
     ]
 }"#;
 
@@ -78,7 +78,6 @@ impl Ledger {{
     }}
 
     pub fn guard_wal(&self, n: u64) -> u64 {{
-        // @ael-label wal_barrier
         if n == 0 {{
             return {zero_result};
         }}
@@ -102,25 +101,47 @@ fn requirement(text: &str) -> String {
 }
 
 fn ledger_spec() -> String {
-    kcl(
-        r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component." }
-ael.Invariant("wal_before_balance") { category = "safety", title = "Fixture", statement = "WAL must flush before balance update.", scope = [ref.component("ledger")] }
-ael.Operation(ref.component("ledger"), "transfer") { title = "Fixture", statement = "Transfer funds.", preserves = [ref.invariant("wal_before_balance")] }
-impl.Bind(ref.component("ledger")) { code = [impl.glob("src/ledger/**")] }
-impl.Bind(ref.component("ledger").operation("transfer")) { code = [impl.symbol("Ledger::transfer_count")] }
-impl.Bind(ref.invariant("wal_before_balance")) { verifiers = [impl.symbol("test_wal_before_balance"), impl.label("wal_barrier")] }"#,
-    )
+    kcl(r#"
+            ael.Component("ledger") { title = "Fixture", statement = "Ledger component.", binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}] }
+            ael.Invariant("wal_before_balance") {
+                category = "safety"
+                title = "Fixture"
+                statement = "WAL must flush before balance update."
+                scope = [ref.Component("ledger")]
+                binds = [
+                    impl.Bind {
+                        verifiers = [impl.Symbol("test_wal_before_balance")]
+                    }
+                ]
+            }
+            ael.Operation("transfer") {
+                owner = ref.Component("ledger")
+                title = "Fixture"
+                statement = "Transfer funds."
+                preserves = [ref.Invariant("wal_before_balance")]
+                binds = [impl.Bind {code = [impl.Symbol("Ledger::transfer_count")]}]
+            }
+        "#)
 }
 
 fn waiver_fixture_spec() -> String {
-    kcl(
-        r#"ael.Component("a") { title = "Fixture", statement = "Component A.", forbids = [ref.component("b")], preserves = [ref.invariant("checked")] }
-ael.Component("b") { title = "Fixture", statement = "Component B." }
-ael.Invariant("checked") { category = "safety", title = "Fixture", statement = "Checked invariant.", scope = [ref.component("a")] }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-impl.Bind(ref.invariant("checked")) { verifiers = [impl.symbol("test_checked")] }"#,
-    )
+    kcl(r#"
+        ael.Component("a") {
+            title = "Fixture"
+            statement = "Component A."
+            forbids = [ref.Component("b")]
+            preserves = [ref.Invariant("checked")]
+            binds = [impl.Bind {code = [impl.Glob("src/a.rs")]}]
+        }
+        ael.Component("b") { title = "Fixture", statement = "Component B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
+        ael.Invariant("checked") {
+            category = "safety"
+            title = "Fixture"
+            statement = "Checked invariant."
+            scope = [ref.Component("a")]
+            binds = [impl.Bind {verifiers = [impl.Symbol("test_checked")]}]
+        }
+    "#)
 }
 
 #[test]
@@ -142,17 +163,17 @@ fn structural_addition_prompts_granularity_review() {
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", "import ael\n");
     repo.commit("base");
-    repo.spec(
-        "system.k",
-        r#"import ael
-ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural addition." }
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural addition." }
+        "#,
     );
     assert!(render::diff(&worktree_diff(&repo), None).contains("Review note (granularity)"));
 }
 
 #[test]
-fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner() {
+fn diff_emits_verify_rerun_required_with_source_loc_repinned_signature_and_gate_banner() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("ledger_repo", &[])
         .spec("system.k", &ledger_spec())
@@ -195,12 +216,18 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     let pass_md = render::diff(&warning_diff, Some(FailOn::Breaking));
     assert!(pass_md.contains("**Gate:** PASS (warnings do not fail the gate)"));
 
-    repo.write("src/ledger/mod.rs", &ledger_source(2, 42));
+    repo.write(
+        "src/ledger/mod.rs",
+        &ledger_source(2, 0).replace(
+            "transfer_count(&self, n: u64) -> u64",
+            "transfer_count(&self, n: u32) -> u32",
+        ),
+    );
     let unpinned_diff = diff_since(&mut engine, &v1);
     assert!(drift_error(
         &unpinned_diff,
-        Rule::DriftLabelModified,
-        "wal_barrier"
+        Rule::DriftSignatureChanged,
+        "transfer_count"
     ));
     let fail_md = render::diff(&unpinned_diff, Some(FailOn::Breaking));
     assert!(unpinned_diff.has_breaking_changes() && fail_md.contains("**Gate:** FAIL"));
@@ -209,7 +236,9 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     let pin_txt = render::pin(&pin_report, false);
     assert!(
         pin_txt.contains("delta:     1 changed")
-            && pin_txt.contains("label `wal_barrier` on `invariant.wal_before_balance` (updated)")
+            && pin_txt
+                .contains("signature `crate::ledger::Ledger::transfer_count` on `operation.transfer` (updated)"),
+        "{pin_txt}"
     );
 
     let repinned_diff = diff_since(&mut engine, &v1);
@@ -277,14 +306,15 @@ fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_appl
 fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking() {
     let mut repo = TestRepo::new();
     repo.write(".ael/kcl.mod", &kcl_mod("\"legacy/**\""))
-        .spec(
-            "system.k",
-            &kcl(
-                r#"ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { code = [impl.glob("packages/engine/src/**")] }"#,
-            ),
-        )
-        .write("packages/engine/src/index.ts", "export const x = 1;\n");
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }
+
+                //- packages/engine/src/index.ts
+                export const x = 1;
+            "#,
+        );
     let base = GitRev::parse(repo.commit("base")).unwrap();
 
     repo.write(

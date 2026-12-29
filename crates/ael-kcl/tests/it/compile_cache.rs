@@ -18,8 +18,8 @@ change.Change("migration") {
     title = "Fixture", statement = "Migrate core."
     rationale = "Test active waivers."
     waivers = [change.Waiver {
-        rule = "arch/forbidden-effect"
-        scope = [ref.component("core")]
+        rule = "arch/forbidden-dep"
+        scope = [ref.Component("core")]
         reason = "During migration"
     }]
 }
@@ -36,7 +36,7 @@ fn workspace_value(ws: &Workspace) -> Value {
     json!({
         "graph": ws.graph,
         "changes": ws.active_changes,
-        "change_files": ws.active_changes.iter().map(|change| &change.source_file).collect::<Vec<_>>(),
+        "change_locs": ws.active_changes.iter().map(|change| &change.locs).collect::<Vec<_>>(),
         "packs": ws.packs,
         "ignore": ws.settings.ignore,
     })
@@ -123,7 +123,13 @@ fn cache_preserves_clean_workspace_and_changes_with_waivers() {
                 parsed["changes"][0]["waivers"][0]["reason"],
                 "During migration"
             );
-            assert_eq!(parsed["change_files"][0], ".ael/changes/migration.k");
+            let waiver = &parsed["change_locs"][0]["waivers"][0];
+            let file = ".ael/changes/migration.k";
+            assert_eq!(waiver["declaration"], json!({"file": file, "line": 7}));
+            assert_eq!(
+                waiver["scope"]["component.core"],
+                json!({"file": file, "line": 9})
+            );
         }
         assert_eq!(run(repo.path(), cache.path(), false), fresh);
         fs::remove_dir_all(repo.path().join(".ael/.gen")).unwrap();

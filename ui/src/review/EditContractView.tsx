@@ -12,16 +12,7 @@ import type {
 } from '../ael/schema';
 import { Anchor, Prose, RuleMark, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
-import {
-  Conditions,
-  ContractField,
-  ContractRefs,
-  ContractText,
-  Effects,
-  ForbiddenEffects,
-  ReferenceField,
-  Rules,
-} from './contractParts';
+import { ContractField, ContractRefs, ContractText, ReferenceField, Rules } from './contractParts';
 import { Section } from './parts';
 
 const PIN_STATE: Record<PinState, string> = {
@@ -81,7 +72,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
   const owners = contract.owners.filter((owner) => owner.primary);
   // An owner's purpose is shown once: where its whole-file binding or claimed declaration is.
   const shownElsewhere = (purpose: string) =>
-    contract.code_bindings?.some((site) => !site.label && site.purpose === purpose) ||
+    contract.code_bindings?.some((site) => site.purpose === purpose) ||
     contract.symbol_owners?.some((entry) => entry.purpose === purpose);
   const operations = Object.entries(contract.operations ?? {});
   const codePurpose = (entity: string, purpose?: string | null) =>
@@ -174,57 +165,37 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           <ByOwner items={contract.forbids} owner={(f) => f.declared_by}>
             {(forbids) => (
               <ul className="flex flex-col gap-1.5">
-                {forbids.map(
-                  ({ target, declared_by, per, reason, allow_explicit_type_only_imports }) => (
-                    <li key={`${target}:${declared_by}`} className="flex flex-col gap-1.5">
-                      <ContractRefs keys={[target]} tone="forbid" />
-                      {allow_explicit_type_only_imports && (
-                        <span className="t-note">Allows explicit type-only imports/exports.</span>
-                      )}
-                      {(per.length > 0 || reason) && (
-                        <dl className="flex flex-col gap-1.5">
-                          {per.length > 0 && (
-                            <ContractField label="Rules">
-                              <div className="flex flex-wrap gap-x-2 gap-y-1.5">
-                                {per.map((rule) => (
-                                  <Stamp key={rule} tone="direct">
-                                    {rule}
-                                  </Stamp>
-                                ))}
-                              </div>
-                            </ContractField>
-                          )}
-                          {reason && (
-                            <ContractField label="Reason">
-                              <Prose text={reason} />
-                            </ContractField>
-                          )}
-                        </dl>
-                      )}
-                    </li>
-                  ),
-                )}
+                {forbids.map(({ target, declared_by, per, reason }) => (
+                  <li key={`${target}:${declared_by}`} className="flex flex-col gap-1.5">
+                    <ContractRefs keys={[target]} tone="forbid" />
+                    {(per || reason) && (
+                      <dl className="flex flex-col gap-1.5">
+                        {per && (
+                          <ContractField label="Rules">
+                            <Stamp tone="direct">{per}</Stamp>
+                          </ContractField>
+                        )}
+                        {reason && (
+                          <ContractField label="Reason">
+                            <Prose text={reason} />
+                          </ContractField>
+                        )}
+                      </dl>
+                    )}
+                  </li>
+                ))}
               </ul>
             )}
           </ByOwner>
         </Section>
       )}
       <Dependencies contract={contract} />
-      <ForbiddenEffects rules={contract.forbidden_effects} />
       {contract.code_bindings && (
         <Section label="Code bindings">
           <ul className="flex flex-col gap-2">
-            {contract.code_bindings.map(({ entity, label, purpose }) => (
-              <li key={JSON.stringify([entity, label, purpose])} className="flex flex-col gap-1">
+            {contract.code_bindings.map(({ entity, purpose }) => (
+              <li key={JSON.stringify([entity, purpose])} className="flex flex-col gap-1">
                 <ContractRefs keys={[entity]} />
-                {label ? (
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
-                    <ContractText>{`@ael-label ${label.tag}`}</ContractText>
-                    <Anchor state="clean" file={file} start={label.line} end={label.line} />
-                  </div>
-                ) : (
-                  <span className="t-label">Whole file</span>
-                )}
                 {codePurpose(entity, purpose)}
               </li>
             ))}
@@ -255,7 +226,6 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         </Section>
       )}
       <Rules label="Invariants" rules={contract.invariants} />
-      <Rules label="Constraints" rules={contract.constraints} />
       {contract.assumptions && (
         <Section label="Assumptions">
           <div className="flex flex-col gap-3">
@@ -354,7 +324,7 @@ function RelatedEntities({ scope }: { scope: AlsoInScopeDto }) {
   const groups = [
     ['Operations', scope.operations],
     ['Invariants', scope.invariants],
-    ['Constraints', scope.constraints],
+    ['Requirements', scope.requirements],
     ['Decisions', scope.decisions],
   ] as const;
   return (
@@ -378,17 +348,10 @@ function Dependencies({ contract }: { contract: EditContract }) {
         <ByOwner items={dependencies} owner={(dep) => dep.from}>
           {(group) => (
             <ul className="flex flex-col gap-3">
-              {group.map(({ to, purpose, via, parts, observed_import_lines }) => (
+              {group.map(({ to, purpose, parts, observed_import_lines }) => (
                 <li key={to} className="flex min-w-0 flex-col gap-1.5">
                   <ContractRefs keys={[to]} />
                   {purpose && <Prose text={purpose} />}
-                  {via && (
-                    <dl>
-                      <ContractField label="Via">
-                        <ContractRefs keys={via} />
-                      </ContractField>
-                    </dl>
-                  )}
                   {!!observed_import_lines?.length && (
                     <dl>
                       <ContractField label="Observed import lines">
@@ -401,7 +364,6 @@ function Dependencies({ contract }: { contract: EditContract }) {
                       {Object.entries(parts).map(([id, source]) => (
                         <li key={id} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                           <ContractRefs keys={[id]} />
-                          {source.declared && <span className="t-label">declared</span>}
                           {source.declared_callers && (
                             <>
                               <span className="t-label">modeled callers</span>
@@ -469,16 +431,9 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
   return (
     <>
       <Prose text={operation.statement} />
-      <Conditions gates={operation.when} />
       {operation.description && <Prose text={operation.description} />}
       <dl className="flex flex-col gap-1.5">
-        {operation.direct_effects && (
-          <ContractField label="Direct effects">
-            <div className="flex flex-wrap gap-1.5">
-              <Effects values={operation.direct_effects} />
-            </div>
-          </ContractField>
-        )}
+        <ReferenceField label="Owner" keys={[`component.${operation.owner}`]} />
         <ReferenceField label="Satisfies" keys={operation.satisfies} />
         <ReferenceField label="Preserves" keys={operation.preserves} />
         {operation.rationale && (

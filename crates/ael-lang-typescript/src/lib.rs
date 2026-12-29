@@ -169,6 +169,7 @@ struct PreparedTopImport {
     type_only_names: Vec<String>,
     type_only: bool,
     explicit_type: bool,
+    type_position: bool,
 }
 
 struct TsExtractor<'a> {
@@ -190,6 +191,9 @@ impl<'a> TsExtractor<'a> {
         let mut flags = ImportFlags::EMPTY;
         if prepared.explicit_type {
             flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
+        }
+        if prepared.type_position {
+            flags = flags.union(ImportFlags::TYPE_POSITION);
         }
         if is_relative_ts_spec(&prepared.spec) {
             flags = flags.union(ImportFlags::RELATIVE);
@@ -263,7 +267,10 @@ impl<'a> TsExtractor<'a> {
                 bindings,
                 type_only_names,
                 type_only,
-                explicit_type: !is_module_call && ts_explicit_type_only(node, self.src),
+                explicit_type: !is_module_call
+                    && (ts_explicit_type_only(node, self.src)
+                        || is_type_import_require(node, self.src)),
+                type_position: is_module_call && type_only,
             },
         );
     }
@@ -394,13 +401,13 @@ impl<'a> TsExtractor<'a> {
         if !ts_member_chain(call_fn, self.src).is_some_and(|chain| is_ts_test_callee(&chain)) {
             return;
         }
-        let leaf = slugify_ts_test_name(strip_quotes(test_name.text(self.src)));
+        let leaf = normalize_ts_test_name(strip_quotes(test_name.text(self.src)));
         if leaf.is_empty() {
             return;
         }
 
         // Collect enclosing `describe("...")` and `@effect/vitest` `layer(...)("...")` blocks
-        // so nested suites get unique qualified test slugs.
+        // so nested suites get unique qualified test names.
         let mut suites = Vec::new();
         for anc in call.ancestors() {
             if anc.kind() == "call_expression"
@@ -413,9 +420,9 @@ impl<'a> TsExtractor<'a> {
                     .filter(|n| n.kind() == "string")
                     .map(|n| n.text(self.src))
             {
-                let slug = slugify_ts_test_name(strip_quotes(first_str));
-                if !slug.is_empty() {
-                    suites.push(slug);
+                let name = normalize_ts_test_name(strip_quotes(first_str));
+                if !name.is_empty() {
+                    suites.push(name);
                 }
             }
         }
@@ -527,6 +534,7 @@ struct TsResolveOutcome {
 impl<'a> ImportResolveCtx<'a> {
     fn resolve_request(&self, import: &ImportRef) -> TsResolveOutcome {
         let type_only = import.mode == LookupMode::Type;
+        let omit_external = type_only && import.is_erased();
         let data = import.data::<TsImportData>().unwrap();
         let raw = import.specifier.as_str();
         let bindings = data.bindings.as_ref();
@@ -537,7 +545,7 @@ impl<'a> ImportResolveCtx<'a> {
                 Ok(Some(file)) => file,
                 Ok(None) => {
                     // Outside the workspace the explicit source edge is the only evidence.
-                    if !type_only {
+                    if !omit_external {
                         resolution.add(
                             ImportDestination::External(self.index.external(raw.to_owned())),
                             None,
@@ -550,7 +558,7 @@ impl<'a> ImportResolveCtx<'a> {
                     };
                 }
                 Err(issue) => {
-                    if !type_only {
+                    if !omit_external {
                         resolution.add(
                             ImportDestination::External(self.index.external(raw.to_owned())),
                             None,
@@ -616,7 +624,13 @@ impl<'a> ImportResolveCtx<'a> {
                     || target
                         .as_deref()
                         .is_some_and(|t| Path::new(&file).parent() != Some(Path::new(t))));
-        let mut outcome = self.resolve_barrel(file.clone(), selections, retain_file, type_only);
+        let mut outcome = self.resolve_barrel(
+            file.clone(),
+            selections,
+            retain_file,
+            type_only,
+            omit_external,
+        );
         if target.is_none()
             && outcome.resolution.files.is_empty()
             && outcome.resolution.external.is_empty()
@@ -633,10 +647,11 @@ impl<'a> ImportResolveCtx<'a> {
         selections: Vec<(ExportSelection<'_>, bool)>,
         retain_file: bool,
         type_only: bool,
+        omit_external: bool,
     ) -> TsResolveOutcome {
         let mut resolver = BarrelResolver {
             ctx: self,
-            type_request: type_only,
+            omit_external,
             active: BTreeSet::new(),
             cache: BTreeMap::new(),
             cycle_cuts: 0,
@@ -646,9 +661,8 @@ impl<'a> ImportResolveCtx<'a> {
         let mut resolved = ExportTargets::default();
         for (selection, binding_type_only) in selections {
             // Forwarding can change lookup mode, never the original request's runtime status.
-            resolver.type_request = type_only || binding_type_only;
-            if let Some(targets) = resolver.resolve(file.clone(), selection, resolver.type_request)
-            {
+            let type_request = type_only || binding_type_only;
+            if let Some(targets) = resolver.resolve(file.clone(), selection, type_request) {
                 type_only_proven = type_only_proven
                     && !targets.is_empty()
                     && targets
@@ -774,6 +788,15 @@ fn ts_explicit_type_only(node: Node<'_>, src: &str) -> bool {
         && children
             .get(2)
             .is_some_and(|child| matches!(child.kind(), "*" | "namespace_export"))
+}
+
+/// Whether `node` is the clause of `import type X = require("x")`, whose modifier sits on the
+/// enclosing statement.
+fn is_type_import_require(node: Node<'_>, src: &str) -> bool {
+    node.kind() == "import_require_clause"
+        && node
+            .parent()
+            .is_some_and(|statement| has_keyword(statement, src, "type"))
 }
 
 fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
@@ -914,6 +937,7 @@ impl TypeScriptModule {
                                 type_only_names,
                                 type_only,
                                 explicit_type,
+                                type_position: false,
                             },
                         );
                     }
@@ -955,6 +979,7 @@ impl TypeScriptModule {
                             type_only_names: Vec::new(),
                             type_only,
                             explicit_type,
+                            type_position: false,
                         },
                     );
                 }
@@ -1515,12 +1540,12 @@ struct ExportCacheKey<'a> {
     file: String,
     selection: ExportSelection<'a>,
     route_type_only: bool,
-    type_request: bool,
 }
 
 struct BarrelResolver<'a> {
     ctx: &'a ImportResolveCtx<'a>,
-    type_request: bool,
+    /// The request is an erased type import, for which package edges are not recorded.
+    omit_external: bool,
     active: BTreeSet<ExportCacheKey<'a>>,
     cache: BTreeMap<ExportCacheKey<'a>, Option<ExportTargets>>,
     cycle_cuts: usize,
@@ -1552,7 +1577,6 @@ impl<'a> BarrelResolver<'a> {
             file,
             selection,
             route_type_only: type_only,
-            type_request: self.type_request,
         };
         if let Some(cached) = self.cache.get(&key) {
             return cached.clone();
@@ -1624,7 +1648,7 @@ impl<'a> BarrelResolver<'a> {
                         None if named => return None,
                         None => continue,
                     },
-                    None if bare && !self.type_request => {
+                    None if bare && !self.omit_external => {
                         let dest =
                             ImportDestination::External(self.ctx.index.external(specifier.clone()));
                         ExportTargets::singleton(
@@ -1890,7 +1914,7 @@ fn is_ts_suite_callee(func: Node<'_>, src: &str) -> bool {
     false
 }
 
-fn slugify_ts_test_name(raw: &str) -> String {
+fn normalize_ts_test_name(raw: &str) -> String {
     raw.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -2107,7 +2131,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: true,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Imports follow re-exports through barrels such as `index.ts`.",
         "A setter anchors as `Class::set_prop`.",
@@ -2160,16 +2183,6 @@ impl core::Language for TypeScriptLang {
     type FileData = TypeScriptModule;
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules {
-            label_scope_kinds: &[
-                "function_declaration",
-                "generator_function_declaration",
-                "method_definition",
-            ],
-            anonymous_scope_kinds: &[
-                "arrow_function",
-                "function_expression",
-                "generator_function",
-            ],
             signature_mode: |kind| match kind {
                 DeclKind::Interface => SignatureMode::Contract,
                 DeclKind::TypeAlias => SignatureMode::TypeExpr,

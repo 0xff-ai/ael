@@ -20,7 +20,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { aelBin, engineJson, fixtureSpec, repoRoot, runAel } from './engine.ts';
-import { fixtureName } from './fixture-name.ts';
 
 type Edit =
   | { op: 'write'; file: string; text: string }
@@ -66,13 +65,13 @@ const graph: Step = { op: 'capture', name: 'graph', args: ['inspect', '--all', '
 const pin = { op: 'run', args: ['pin'] } as const;
 const history = (key: string): Step => ({
   op: 'capture',
-  name: `history-${fixtureName(key)}`,
+  name: `history-${key}`,
   args: ['history', key, '--json'],
   select: (batch) => batch.items[0].history,
 });
 const context = (key: string): Step => ({
   op: 'capture',
-  name: `context-${fixtureName(key)}`,
+  name: `context-${key}`,
   args: ['inspect', key, '--snippets', '--json'],
 });
 
@@ -92,35 +91,53 @@ function wantStatus(report: Json, status: string): string[] {
 const wantRules = (o: Captures, wanted: readonly string[]): string[] =>
   missing('check.diagnostics', rules(o.check), wanted);
 
-const KEY_WRITE_CMD = 'operation.command_table::key_write_cmd';
+const KEY_WRITE_CMD = 'operation.key_write_cmd';
 
-/** Owned by command_table; anchors KEY_WRITE_CMD (`call`, `processCommand`) and holds the `propagate` label. */
+/** Owned by command_table; anchors KEY_WRITE_CMD (`call`, `processCommand`). */
 const SERVER_C = `int processCommand(int argc) {
     return argc;
 }
 
 void call(int flags) {
-    /* @ael-label propagate */
     (void)flags;
 }
+
+void notify(int value) {
+    (void)value;
+}
 `;
+
+/** Appends `line` after the last field of an entity in arch.k. */
+const addField = (lastField: string, line: string): Edit => ({
+  op: 'replace',
+  file: '.ael/arch.k',
+  from: `    ${lastField}\n}\n`,
+  to: `    ${lastField}\n    ${line}\n}\n`,
+});
+
+const addImport = (line: string): Edit => ({
+  op: 'replace',
+  file: '.ael/arch.k',
+  from: 'import ael\n',
+  to: `import ael\n${line}\n`,
+});
 
 /** Gives command_table its source territory, so key_write_cmd's `server::*` anchors resolve. */
 const serverSources: Step[] = [
   { op: 'write', file: 'src/server.c', text: SERVER_C },
-  {
-    op: 'write',
-    file: '.ael/ownership.k',
-    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("command_table")) {\n    code = [impl.glob("src/server.c")]\n}\n',
-  },
+  addImport('import ael.impl'),
+  addField(
+    'preserves = [ref.Invariant("deterministic_propagation"), ref.Invariant("single_threaded_keyspace")]',
+    'binds = [impl.Bind {code = [impl.Glob("src/server.c")]}]',
+  ),
 ];
 
 /** networking gains a uses edge to keyspace, which it forbids. */
 const networkingUsesKeyspace: Edit = {
   op: 'replace',
   file: '.ael/arch.k',
-  from: 'uses = [ref.component("command_table")]',
-  to: 'uses = [ref.component("command_table"), ref.component("keyspace")]',
+  from: 'uses = [ref.Component("command_table")]',
+  to: 'uses = [ref.Component("command_table"), ref.Component("keyspace")]',
 };
 
 const SCENARIOS: Scenario[] = [
@@ -137,8 +154,8 @@ const SCENARIOS: Scenario[] = [
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: 'ext.RedisCommand(ref.component("rdb"), "bgsave_cmd") {\n',
-        to: 'ext.RedisCommand(ref.component("rdb"), "bgsave_cmd") {\n    calls = [ref.component("replication").operation("psync_cmd")]\n',
+        from: 'ext.RedisCommand("bgsave_cmd") {\n    owner = ref.Component("rdb")\n',
+        to: 'ext.RedisCommand("bgsave_cmd") {\n    owner = ref.Component("rdb")\n    calls = [ref.Operation("psync_cmd")]\n',
       },
       check,
     ],
@@ -152,17 +169,22 @@ const SCENARIOS: Scenario[] = [
         op: 'append',
         file: '.ael/arch.k',
         text: `
-ael.State(ref.component("command_table"), "lazyfree_queue") {
-    form = "log"
+ael.State("lazyfree_queue") {
+    owner = ref.Component("command_table")
     title = "Lazyfree queue"
     statement = "Objects queued for background freeing."
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "A queued object is no longer visible to any command."
+    }
 }
 
-ael.Operation(ref.component("networking"), "client_kill") {
+ael.Operation("client_kill") {
+    owner = ref.Component("networking")
     title = "Client kill"
     statement = "Disconnect a client and hand its buffers to lazy free."
-    reads = [ref.component("command_table").state("lazyfree_queue")]
-    writes = [ref.component("command_table").state("lazyfree_queue")]
+    reads = [ref.State("lazyfree_queue")]
+    writes = [ref.State("lazyfree_queue")]
 }
 `,
       },
@@ -187,20 +209,6 @@ ael.Operation(ref.component("networking"), "client_kill") {
     ],
   },
   {
-    name: 'challenged-assumption',
-    intent: 'an assumption is challenged with no change motivated by it (warning only)',
-    steps: [
-      {
-        op: 'replace',
-        file: '.ael/behavior.k',
-        from: 'ael.Assumption("everysec_fsync_within_2s") {\n',
-        to: 'ael.Assumption("everysec_fsync_within_2s") {\n    status = "challenged"\n',
-      },
-      check,
-    ],
-    expect: (o) => wantRules(o, ['lint/challenged-assumption']),
-  },
-  {
     name: 'active-change',
     intent:
       'a change deprecates rdb, waives a real forbidden-dep and declares a waiver that matches nothing',
@@ -217,17 +225,17 @@ change.Change("split_io") {
     statement = "Move RDB serialization off the fork path"
     rationale = "Fork latency on large hosts breaks the sub-millisecond hot path"
     base = "main"
-    motivated_by = [ref.assumption("cow_memory_headroom")]
-    deprecates = [ref.component("rdb")]
+    motivated_by = [ref.Assumption("cow_memory_headroom")]
+    deprecates = [ref.Component("rdb")]
     waivers = [
         change.Waiver {
             rule = "arch/forbidden-dep"
-            scope = [ref.component("networking")]
+            scope = [ref.Component("networking")]
             reason = "I/O threads read keyspace directly until the split lands"
         }
         change.Waiver {
             rule = "lint/orphan-requirement"
-            scope = [ref.requirement("sub_ms_hot_path")]
+            scope = [ref.Requirement("sub_ms_hot_path")]
             reason = "Kept while the requirement is re-homed"
         }
     ]
@@ -274,14 +282,14 @@ change.Change("deprecate_keyspace") {
     title = "Deprecate keyspace"
     statement = "Deprecate keyspace while its encoding API is reworked"
     rationale = "New callers would pin the old encoding API"
-    deprecates = [ref.component("keyspace")]
+    deprecates = [ref.Component("keyspace")]
 }
 `,
       },
       {
         op: 'append',
         file: '.ael/arch.k',
-        text: '\nael.Component("cluster_bus") {\n    title = "Cluster bus"\n    statement = "Cluster gossip and slot migration."\n    uses = [ref.component("keyspace")]\n}\n',
+        text: '\nael.Component("cluster_bus") {\n    title = "Cluster bus"\n    statement = "Cluster gossip and slot migration."\n    uses = [ref.Component("keyspace")]\n}\n',
       },
       check,
     ],
@@ -366,25 +374,19 @@ change.Change("deprecate_keyspace") {
         from: 'ael = { path = ".gen/ael" }\n',
         to: 'ael = { path = ".gen/ael" }\npacks = { path = ".gen/packs" }\n\n[ael]\npacks = ["security"]\n',
       },
-      {
-        op: 'write',
-        file: '.ael/security.k',
-        text: `import packs.security as security
-import ael.ref
-
-security.Label(ref.interface("resp3")) {
-    integrity = "untrusted"
-}
-
-security.Label(ref.component("rdb")) {
-    privilege = "privileged"
-}
-
-security.Label(ref.component("keyspace").state("keyspace")) {
-    integrity = "trusted"
-}
-`,
-      },
+      addImport('import packs.security as security'),
+      addField(
+        'compatibility = "Backward-compatible with RESP2 clients by default; HELLO 3 upgrades session."',
+        'binds = [security.Bind {integrity = "untrusted"}]',
+      ),
+      addField(
+        'implements = [ref.Interface("rdb_format")]',
+        'binds = [security.Bind {privilege = "privileged"}]',
+      ),
+      addField(
+        'preserves = [ref.Invariant("no_expired_key_visible")]',
+        'binds = [security.Bind {integrity = "trusted"}]',
+      ),
       check,
     ],
     expect: (o) => wantRules(o, ['security/taint']),
@@ -407,7 +409,7 @@ security.Label(ref.component("keyspace").state("keyspace")) {
       context(KEY_WRITE_CMD),
     ],
     expect: (o) => {
-      const anchors = o[`context-${fixtureName(KEY_WRITE_CMD)}`].resolved_anchors ?? [];
+      const anchors = o[`context-${KEY_WRITE_CMD}`].resolved_anchors ?? [];
       return [
         ...wantRules(o, ['bind/unbound-file', 'bind/broken-anchor', 'drift/signature-changed']),
         ...(anchors.some((a: Json) => a.dirty) ? [] : ['context has no dirty resolved anchor']),
@@ -457,14 +459,13 @@ security.Label(ref.component("keyspace").state("keyspace")) {
         file: '.ael/behavior.k',
         text: `
 ael.Flow("bgsave_snapshot") {
-    mode = "pipeline"
     title = "BGSAVE snapshot"
     statement = "Background RDB snapshot: fork a child, serialize the keyspace, swap the file in."
-    trigger = ref.component("rdb").operation("bgsave_cmd")
+    triggered_by = [ref.Operation("bgsave_cmd")]
     steps = [
-        ael.Step(ref.component("rdb").operation("bgsave_cmd")) { on_error = ref.flow("server_cron") }
-        "child serializes the keyspace to a temporary RDB file"
-        "atomic rename of the temporary RDB over the previous snapshot"
+        ael.Step { run = ref.Operation("bgsave_cmd"), on_error = ref.Flow("server_cron") }
+        ael.Step {action = "child serializes the keyspace to a temporary RDB file"}
+        ael.Step {action = "atomic rename of the temporary RDB over the previous snapshot"}
     ]
 }
 `,
@@ -486,7 +487,7 @@ ael.Flow("bgsave_snapshot") {
   },
   {
     name: 'needs-pin',
-    intent: "pin key_write_cmd's anchors, then bind the `propagate` label without repinning",
+    intent: "pin key_write_cmd's anchors, then bind a new symbol without repinning",
     steps: [
       ...serverSources,
       // Provide stub definitions for the remaining Redis example code and verifier anchors so `ael pin`
@@ -523,40 +524,18 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: '        impl.symbol("server::processCommand")\n',
-        to: '        impl.symbol("server::processCommand")\n        impl.label("propagate")\n',
+        from: '                impl.Symbol("server::processCommand")\n',
+        to: '                impl.Symbol("server::processCommand")\n                impl.Symbol("server::notify")\n',
       },
       check,
     ],
-    // Only the new label should be missing from `.ael/ael.pins`.
+    // Only the new symbol should be missing from `.ael/ael.pins`.
     expect: (o) => [
       ...wantRules(o, ['pin/needs-update']),
       ...(o.check.diagnostics ?? [])
-        .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('propagate'))
+        .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('notify'))
         .map((d: Json) => `pinned anchor flagged: ${d.message}`),
     ],
-  },
-  {
-    name: 'label-modified',
-    intent: 'key_write_cmd binds the `propagate` label in call(); the labeled section is edited',
-    steps: [
-      ...serverSources,
-      {
-        op: 'replace',
-        file: '.ael/behavior.k',
-        from: '        impl.symbol("server::processCommand")\n',
-        to: '        impl.symbol("server::processCommand")\n        impl.label("propagate")\n',
-      },
-      { op: 'commit', message: 'add server sources and label propagation' },
-      {
-        op: 'replace',
-        file: 'src/server.c',
-        from: '    (void)flags;\n',
-        to: '    if (flags) return;\n',
-      },
-      check,
-    ],
-    expect: (o) => wantRules(o, ['drift/label-modified']),
   },
   {
     name: 'verifier-modified',
@@ -570,8 +549,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/intent.k',
-        from: 'verifiers = [impl.symbol("aof::test_aof_always_durable")]',
-        to: 'verifiers = [impl.file("tests/integration/aof.tcl")]',
+        from: 'verifiers = [impl.Symbol("aof::test_aof_always_durable")]',
+        to: 'verifiers = [impl.File("tests/integration/aof.tcl")]',
       },
       pin,
       { op: 'commit', message: 'bind the aof durability verifier and pin it' },
@@ -584,35 +563,6 @@ ael.Flow("bgsave_snapshot") {
       check,
     ],
     expect: (o) => wantRules(o, ['drift/verifier-modified']),
-  },
-  {
-    name: 'unverified-measure',
-    intent: 'sub_ms_hot_path bounds a latency measure that no verifier covers (warning only)',
-    steps: [
-      {
-        op: 'append',
-        file: '.ael/intent.k',
-        text: `
-ael.Measure("command_latency_p99") {
-    title = "Command latency p99"
-    statement = "99th-percentile server-side latency of single-key commands."
-    scope = [ref.component("command_table")]
-    unit = "ms"
-}
-`,
-      },
-      {
-        op: 'replace',
-        file: '.ael/intent.k',
-        from: 'statement = "Single-key memory-resident reads and writes complete in sub-millisecond latency."\n',
-        to: 'statement = "Single-key memory-resident reads and writes complete in sub-millisecond latency."\n    bounds = [ael.Bound { measure = ref.measure("command_latency_p99"), op = "<", limit = 1 }]\n',
-      },
-      check,
-    ],
-    expect: (o) => [
-      ...wantRules(o, ['lint/unverified-measure']),
-      ...wantStatus(o.check, 'evaluated'),
-    ],
   },
   {
     name: 'duplicate-id',
@@ -631,11 +581,11 @@ ael.Measure("command_latency_p99") {
     name: 'invalid-bind',
     intent: 'the external os_kernel component claims repository files',
     steps: [
-      {
-        op: 'write',
-        file: '.ael/ownership.k',
-        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("os_kernel")) {\n    code = [impl.glob("src/kernel/**")]\n}\n',
-      },
+      addImport('import ael.impl'),
+      addField(
+        'statement = "OS kernel providing epoll/kqueue, copy-on-write fork(), and fsync()."',
+        'binds = [impl.Bind {code = [impl.Glob("src/kernel/**")]}]',
+      ),
       check,
     ],
     expect: (o) => wantRules(o, ['spec/invalid-bind']),
@@ -654,11 +604,11 @@ change.Change("rework_keyspace") {
     title = "Rework keyspace"
     statement = "Rework keyspace encodings"
     rationale = "Listpack limits block large hashes"
-    deprecates = [ref.component("keyspace")]
+    deprecates = [ref.Component("keyspace")]
     waivers = [
         change.Waiver {
             rule = "arch/deprecated-caller"
-            scope = [ref.component("replication")]
+            scope = [ref.Component("replication")]
             reason = "Replication keeps reading keyspace during the rework"
         }
     ]

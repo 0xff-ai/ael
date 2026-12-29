@@ -22,8 +22,8 @@ fn spec_with_glob(layout: Layout, spec_glob: &str) -> String {
         r#"ael.Component("spec_core") {{
     title = "Formal specification core"
     statement = "The specification core defines the contracts that guide changes to the runtime."
+    binds = [impl.Bind {{code = [impl.Glob("{spec_glob}")]}}]
 }}
-impl.Bind(ref.component("spec_core")) {{ code = [impl.glob("{spec_glob}")] }}
 "#
     );
     let app_component = match layout {
@@ -32,8 +32,8 @@ impl.Bind(ref.component("spec_core")) {{ code = [impl.glob("{spec_glob}")] }}
 ael.Component("app") {
     title = "Application code"
     statement = "The application component contains the Go entry point for the runtime."
+    binds = [impl.Bind {code = [impl.Glob("cmd/**")]}]
 }
-impl.Bind(ref.component("app")) { code = [impl.glob("cmd/**")] }
 "#
         }
         Layout::LeanOnly => "",
@@ -128,18 +128,27 @@ fn non_source_assets_are_not_reported_as_unowned_files() {
 #[test]
 fn python_conftest_at_repo_root_is_not_reported_as_unowned() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            "import ael\nimport ael.impl\nimport ael.ref\n\n\
-             ael.Component(\"app\") {\n    title = \"App\"\n    statement = \"Python app.\"\n}\n\
-             impl.Bind(ref.component(\"app\")) { code = [impl.glob(\"src/app/**\")] }\n",
-        )
-        .write("src/app/__init__.py", "def run():\n    return 1\n")
-        .write(
-            "conftest.py",
-            "import pytest\n\n@pytest.fixture\ndef client():\n    return 1\n",
-        );
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("app") {
+                title = "App"
+                statement = "Python app."
+                binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+            }
+
+            //- src/app/__init__.py
+            def run():
+                return 1
+
+            //- conftest.py
+            import pytest
+
+            @pytest.fixture
+            def client():
+                return 1
+        "#,
+    );
     repo.commit("python repo with root conftest");
 
     let check: Value = ael!(&repo, "check", "--strict", "--json").ok().json();

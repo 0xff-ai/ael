@@ -1,5 +1,5 @@
 //! Symbol-first component ownership precedence, hierarchical unclaimed-code diagnostics, and
-//! component-level `impl.file` / `impl.symbol` validation.
+//! component-level `impl.File` / `impl.Symbol` validation.
 
 use std::collections::BTreeSet;
 
@@ -49,11 +49,7 @@ fn file(path: &str) -> CodeRef {
     CodeRef::File(FileRef::new(path))
 }
 
-fn symbol(name: &str, path: &str) -> CodeRef {
-    CodeRef::Symbol(SymbolRef::in_file(name, path))
-}
-
-fn unscoped_symbol(name: &str) -> CodeRef {
+fn symbol(name: &str) -> CodeRef {
     CodeRef::Symbol(SymbolRef::new(name))
 }
 
@@ -100,7 +96,7 @@ fn ownership_precedence_ties_and_file_queries() {
         ["component.narrow"]
     );
 
-    // Stage 2: explicit component `impl.file` outranks every glob.
+    // Stage 2: explicit component `impl.File` outranks every glob.
     components.push(component("exact_file"));
     binds.push(comp_bind("exact_file", vec![file(path)]));
     let g = graph(components.clone(), binds.clone());
@@ -119,9 +115,9 @@ fn ownership_precedence_ties_and_file_queries() {
         ]
     );
 
-    // Stage 3: explicit component `impl.symbol` outranks `impl.file` and globs.
+    // Stage 3: explicit component `impl.Symbol` outranks `impl.File` and globs.
     components.push(component("exact_symbol"));
-    binds.push(comp_bind("exact_symbol", vec![symbol("target", path)]));
+    binds.push(comp_bind("exact_symbol", vec![symbol("target")]));
     let g = graph(components.clone(), binds.clone());
     let bound = BoundWorkspace::in_memory(&g, &index);
     assert_eq!(ids(bound.symbol_owners(&span)), ["component.exact_symbol"]);
@@ -151,7 +147,7 @@ fn ownership_precedence_ties_and_file_queries() {
     components.push(component("file_tie"));
     components.push(component("symbol_tie"));
     binds.push(comp_bind("file_tie", vec![file(path)]));
-    binds.push(comp_bind("symbol_tie", vec![symbol("target", path)]));
+    binds.push(comp_bind("symbol_tie", vec![symbol("target")]));
     let g = graph(components, binds);
     let bound = BoundWorkspace::in_memory(&g, &index);
     assert_eq!(
@@ -182,7 +178,7 @@ fn component_inheritance_checks_file_and_symbol_code_entries() {
     ];
     let binds = vec![
         comp_bind("parent_file", vec![file(path)]),
-        comp_bind("parent_symbol", vec![symbol("alpha", path)]),
+        comp_bind("parent_symbol", vec![symbol("alpha")]),
     ];
     let g = graph(components, binds);
     let bound = BoundWorkspace::in_memory(&g, &index);
@@ -220,11 +216,8 @@ fn claimed_class_symbol_owns_nested_members_until_overridden() {
     let g = graph(
         vec![component("auth"), component("override_member")],
         vec![
-            comp_bind("auth", vec![symbol("AuthMiddleware", path)]),
-            comp_bind(
-                "override_member",
-                vec![symbol("AuthMiddleware.verify", path)],
-            ),
+            comp_bind("auth", vec![symbol("AuthMiddleware")]),
+            comp_bind("override_member", vec![symbol("AuthMiddleware.verify")]),
         ],
     );
     let bound = BoundWorkspace::in_memory(&g, &index);
@@ -236,7 +229,7 @@ fn claimed_class_symbol_owns_nested_members_until_overridden() {
 
     let g = graph(
         vec![component("auth")],
-        vec![comp_bind("auth", vec![symbol("AuthMiddleware", path)])],
+        vec![comp_bind("auth", vec![symbol("AuthMiddleware")])],
     );
     let bound = BoundWorkspace::in_memory(&g, &index);
     assert_eq!(ids(bound.symbol_owners(&method_span)), ["component.auth"]);
@@ -292,11 +285,7 @@ fn component_file_and_symbol_anchor_errors_and_no_signature_pins() {
         vec![component("c")],
         vec![comp_bind(
             "c",
-            vec![
-                file("src/missing.txt"),
-                symbol("missing_fn", "src/lib.rs"),
-                unscoped_symbol("dup"),
-            ],
+            vec![file("src/missing.txt"), symbol("missing_fn"), symbol("dup")],
         )],
     );
     let bound = BoundWorkspace::in_memory(&g, &index);
@@ -345,23 +334,17 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
     let entities = vec![component("gateway"), component("auth"), {
         entity(json!({
             "kind": "operation",
-            "id": "auth::verify_jwt",
-            "component": {"kind": "component", "id": "auth"},
+            "id": "verify_jwt",
+            "owner": {"kind": "component", "id": "auth"},
             "statement": "Verify a bearer token."
         }))
     }];
     let binds = vec![
         comp_bind("gateway", vec![glob("src/server/**")]),
-        comp_bind(
-            "auth",
-            vec![
-                glob("src/auth/**"),
-                symbol("verify_jwt", "src/server/middleware.ts"),
-            ],
-        ),
+        comp_bind("auth", vec![glob("src/auth/**"), symbol("verify_jwt")]),
         ImplBinding {
-            code: vec![unscoped_symbol("verify_jwt")],
-            ..empty_bind(ael_model::EntityKind::Operation, "auth::verify_jwt")
+            code: vec![symbol("verify_jwt")],
+            ..empty_bind(ael_model::EntityKind::Operation, "verify_jwt")
         },
     ];
     let graph = graph(entities, binds);
@@ -386,7 +369,7 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
     ));
     assert!(auth_files.contains("src/auth/login.ts"));
     assert!(auth_files.contains("src/server/middleware.ts"));
-    let op_key = ael_model::EntityKey::new(ael_model::EntityKind::Operation, "auth::verify_jwt");
+    let op_key = ael_model::EntityKey::new(ael_model::EntityKind::Operation, "verify_jwt");
     let (resolution, _) = bound.resolve_symbol_for(&op_key, &SymbolRef::new("verify_jwt"));
     assert!(matches!(resolution, AnchorResolution::Unique(_)));
     let diagnostics = bound.verify_anchors();
@@ -530,8 +513,8 @@ fn unowned_sibling_suggests_only_unambiguous_file_owners() {
             .unwrap();
         assert_eq!(finding.severity(), ael_model::Severity::Error);
         assert!(finding.message().contains("component.exact"), "{finding:?}");
-        assert!(finding.message().contains(r#"impl.file("src/new.rs")"#));
-        assert!(finding.message().contains(r#"impl.glob("src/*")"#));
+        assert!(finding.message().contains(r#"impl.File("src/new.rs")"#));
+        assert!(finding.message().contains(r#"impl.Glob("src/*")"#));
     }
     assert_hint(check.diagnostics());
     assert_hint(&diff.drift_findings);
@@ -543,7 +526,7 @@ fn unowned_sibling_suggests_only_unambiguous_file_owners() {
         .find(|d| d.rule == Rule::BindUnboundFile)
         .unwrap();
     assert!(finding.message.contains("component.exact"));
-    assert!(!finding.message.contains("impl.glob"));
+    assert!(!finding.message.contains("impl.Glob"));
     repo.write("src/another.rs", "fn other() {}\n");
     let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
     assert_eq!(
@@ -583,10 +566,13 @@ fn sibling_hint_respects_boundaries_and_literal_directories() {
     let spec = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.component("cli")] }
-ael.Component("cli") { title = "Cli", statement = "Cli." }
-impl.Bind(ref.component("core")) { code = [impl.file("src/[core]/owned.ts")] }
-impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+    forbids = [ref.Component("cli")]
+    binds = [impl.Bind {code = [impl.File("src/[core]/owned.ts")]}]
+}
+ael.Component("cli") { title = "Cli", statement = "Cli.", binds = [impl.Bind {code = [impl.File("src/cli.ts")]}] }
 "#;
     let message = || {
         let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
@@ -599,7 +585,7 @@ impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
             .clone()
     };
     repo.spec("system.k", spec);
-    assert!(message().contains(r#"impl.glob("src/[[]core[]]/*")"#));
+    assert!(message().contains(r#"impl.Glob("src/[[]core[]]/*")"#));
     repo.write(
         "src/[core]/new.ts",
         "import { cli } from '../cli'; export const x = cli;",
@@ -608,8 +594,9 @@ impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
     repo.write("src/[core]/new.ts", "export const x = 1;");
     repo.spec(
         "system.k",
-        &format!(
-            "{spec}\nimpl.Bind(ref.component(\"cli\")) {{ code = [impl.glob(\"**/special.ts\")] }}"
+        &spec.replace(
+            r#"impl.File("src/cli.ts")"#,
+            r#"impl.File("src/cli.ts"), impl.Glob("**/special.ts")"#,
         ),
     );
     repo.write("src/special.ts", "export const special = 1;");

@@ -14,8 +14,7 @@ const LIB: &str = "crates/secret/src/lib.rs";
 const MANIFEST: &str = "crates/secret/Cargo.toml";
 const CARGO: &str = "crates/caller/Cargo.toml";
 const API: &str = "export const run = 1;";
-const ALLOWED: &str = r#"ael.Component("allowed") {title="Allowed",statement="Public API."}
-impl.Bind(ref.component("allowed")) {code = [impl.glob("**/allowed/**")]}"#;
+const ALLOWED: &str = r#"ael.Component("allowed") {title="Allowed",statement="Public API.", binds = [impl.Bind {code = [impl.Glob("**/allowed/**")]}]}"#;
 type Files<'a> = &'a [(&'a str, &'a str)];
 type Routes<'a> = &'a [(usize, &'a str)];
 type Edges = Vec<(String, usize, EntityKey)>;
@@ -179,7 +178,7 @@ fn assert_edit_parity(
     (e, b)
 }
 fn setup(glob: &str, extra: &str, files: Files) -> TestRepo {
-    let binding = format!("code = [impl.glob('{glob}')]");
+    let binding = format!("code = [impl.Glob('{glob}')]");
     let r = boundary("**/caller/**", &binding, extra);
     for &(path, data) in files {
         r.write(path, data);
@@ -196,7 +195,7 @@ const CALLER: (&str, &str) = (
     &[(2,"caller"),(3,"secret")],"crates/caller/tests/check.rs","use secret::hidden;\n#[test] fn works() { hidden(); }",
     &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,"pub fn hidden() {}"),(TASK,"pub trait Task { fn id(&self) -> u32; }\npub(crate) fn run() {}")])]
 #[case::typescript_node(TS,"export {};","import type { Task } from '@api';\nimport { Task as Value } from '@api';",
-    &[(1,"secret"),(2,"secret")],"caller/main.test.ts","import { Task } from '../secret/core.js';\ntest('works', () => new Task());",
+    &[(2,"secret")],"caller/main.test.ts","import { Task } from '../secret/core.js';\ntest('works', () => new Task());",
     &[("package.json",r#"{"type":"module"}"#),("tsconfig.json",r#"{"compilerOptions":{"baseUrl":".","paths":{"@api":["./allowed/index.ts"]}}}"#),
       ("secret/core.js","export class Task {}"),("secret/core.d.ts","export declare class Task {}"),("allowed/index.ts","export { Task } from '../secret/core.js';")])]
 #[case::go_module("caller/main.go","package main","package main\nimport _ \"example.com/app/allowed\"\nimport _ \"example.com/lib\"\n",
@@ -221,12 +220,12 @@ fn corpus(
     let public = file != RS && !file.ends_with(".py");
     let mut r = setup("**/secret/**", if public { ALLOWED } else { "" }, files);
     if file.ends_with(".c") {
-        let io = "ael.Component('stdio.h') { title='IO',statement='Standard IO.',external=True }";
+        let io = "ael.Extern('stdio.h') { title='IO',statement='Standard IO.' }";
         r.spec("io.k", &kcl(io));
     }
     r.write(file, initial);
     if file == RS {
-        operation(&r, "caller", "impl.symbol('Task'),impl.symbol('run')");
+        operation(&r, "caller", "impl.Symbol('Task'),impl.Symbol('run')");
         pin(&r, 2);
     }
     let verifier = Some((test, body));
@@ -271,9 +270,9 @@ fn corpus(
     &[WORKSPACE,(CARGO,"[package]\nname='caller'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nreal-crate={path='../dir_alias'}"),
       ("crates/dir_alias/Cargo.toml","[package]\nname='real-crate'\nversion='0.1.0'\n[lib]\nname='real_lib'"),
       ("crates/dir_alias/src/lib.rs","pub fn secret() {}"),(RS,"use dir_alias::secret;")])]
-#[case::manifest_only("crates/secret/**","impl.symbol('secret')",(MANIFEST,format!("{PROVIDER}[lib]\nname='real_lib'")),&[],SECRET,
+#[case::manifest_only("crates/secret/**","impl.Symbol('secret')",(MANIFEST,format!("{PROVIDER}[lib]\nname='real_lib'")),&[],SECRET,
     &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,"pub fn secret() {}"),(RS,HIDDEN)])]
-#[case::custom_library("crates/secret/**","impl.symbol('Root')",(MANIFEST,format!("{CUSTOM}path='custom/entry.rs'")),&[],&[(1,"secret"),(2,"secret")],
+#[case::custom_library("crates/secret/**","impl.Symbol('Root')",(MANIFEST,format!("{CUSTOM}path='custom/entry.rs'")),&[],&[(1,"secret"),(2,"secret")],
     &[WORKSPACE,CALLER,(MANIFEST,CUSTOM),("crates/secret/custom/entry.rs","pub mod inner; pub struct Root;"),
       ("crates/secret/custom/inner.rs","pub struct Token;"),(RS,"use secret_lib::inner::Token;\nuse secret_lib::Root;")])]
 #[case::dependency("crates/secret/**","",(CARGO,DEP.replace("allowed","secret")),PUBLIC,SECRET,
@@ -320,7 +319,7 @@ fn provider_mutations(
         node(files)
     };
     if edit.0 == "tsconfig.json" {
-        operation(&r, "allowed", "impl.symbol('run')");
+        operation(&r, "allowed", "impl.Symbol('run')");
         pin(&r, 1);
     }
     assert_edit_parity(&mut r, TS, FileEdit::Write(edit.0, edit.1), from, to, None);
@@ -332,12 +331,11 @@ fn owned_barrel_edit_reroutes_gateway_and_ignore_excludes_sources_and_manifests(
         (TS, "import { run } from '../gateway';"),
         (GATE, "export { run } from './allowed/api';"),
     ]);
-    r.spec(
-        "barrel.k",
-        &kcl(
-            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway.ts")] }"#,
-        ),
+    r.write_fixture(
+        r#"
+            //- .ael/barrel.k
+            ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }
+        "#,
     );
     configure(&r, "ignore=['fixtures/**']");
     r.write("fixtures/bad.rs", "fn broken(")
@@ -439,12 +437,11 @@ fn dirty_typescript_edit_clears_drift_and_matches_revision_diff() {
 fn ignore_round_trip() {
     let mut r = node(&[(TS, "import { run } from '../gateway';")]);
     r.write(GATE, "export { run } from './secret/api';");
-    r.spec(
-        "barrel.k",
-        &kcl(
-            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway.ts")] }"#,
-        ),
+    r.write_fixture(
+        r#"
+            //- .ael/barrel.k
+            ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }
+        "#,
     );
     let mut b = commit(&mut r);
     let mut e = open_engine(&r);
@@ -477,12 +474,15 @@ impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway.ts")] }"#,
     ("caller/api.ts","export interface Job { id: string }"),("caller/code.ts","export type Code = \"a\" | \"c\";")])]
 fn contract_signatures(#[case] changes: Files) {
     let mut r = TestRepo::new();
-    let spec = kcl(
-        r#"ael.Component("caller") { title="Caller",statement="Task contracts." }
-ael.Operation(ref.component("caller"), "contracts") { title="Contracts", statement="Type contracts." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
-impl.Bind(ref.component("caller").operation("contracts")) { code = [impl.symbol("Task"), impl.symbol("Job"), impl.symbol("Code")] }"#,
-    );
+    let spec = kcl(r#"
+            ael.Component("caller") { title="Caller",statement="Task contracts.", binds = [impl.Bind {code = [impl.Glob("caller/**")]}] }
+            ael.Operation("contracts") {
+                owner = ref.Component("caller")
+                title="Contracts"
+                statement="Type contracts."
+                binds = [impl.Bind {code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")]}]
+            }
+        "#);
     r.with_kcl_mod("corpus", &[]).spec("system.k", &spec);
     r.write("caller/api.rs", "pub trait Task { fn id(&self) -> u32; }");
     r.write("caller/api.ts", "export interface Job { id: number }");

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ael_ast::normalize_repo_path;
 use ael_model::views::contract::UnverifiedGap;
-use ael_model::{ConfigGateSpec, EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Regime, VerifierRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -26,8 +26,6 @@ pub enum Question {
     InvariantWithoutEvidence { entity: EntityKey },
     #[serde(rename = "vet/unresolved-verifier")]
     UnresolvedVerifier { entity: EntityKey },
-    #[serde(rename = "vet/unconditioned-config-ref")]
-    UnconditionedConfigRef { entity: EntityKey },
     #[serde(rename = "vet/missing-file-purpose")]
     MissingFilePurpose { entity: EntityKey, file: String },
     #[serde(rename = "vet/sole-file-evidence")]
@@ -41,9 +39,9 @@ pub struct FileClaim {
     pub statement: String,
     pub description: Option<String>,
     pub scope: Vec<EntityKey>,
-    pub when: Vec<ConfigGateSpec>,
+    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
+    pub holds_in: BTreeSet<Regime>,
     pub assumes: Vec<EntityKey>,
-    pub bounds: Vec<ParsedBound>,
     pub pre: Vec<String>,
     pub post: Vec<String>,
     pub errors: BTreeMap<String, String>,
@@ -112,11 +110,7 @@ pub(super) struct Review {
 }
 
 impl Review {
-    pub fn collect(
-        bound: &BoundWorkspace<'_>,
-        focus: &BTreeSet<String>,
-        include_config: bool,
-    ) -> Self {
+    pub fn collect(bound: &BoundWorkspace<'_>, focus: &BTreeSet<String>) -> Self {
         let graph = bound.graph();
         let subjects = if focus.is_empty() {
             graph.entities.keys().collect()
@@ -173,7 +167,7 @@ impl Review {
         let evidence = files
             .into_iter()
             .map(|(file, (claims, all_purposed))| {
-                // Non-AST test files (.tcl, .sh, .sql) expose neither symbol nor @ael-label
+                // Non-AST test files (.tcl, .sh, .sql) expose no symbols
                 // anchors, so whole-file bindings with explicit purposes are already as
                 // narrow as AEL can anchor.
                 if ael_langs::builtins()
@@ -189,18 +183,6 @@ impl Review {
                 FileEvidence { file, claims }
             })
             .collect();
-        // A continuation from the compact report must keep the same question offsets.
-        if include_config {
-            for &key in &subjects {
-                if key.kind == EntityKind::Config
-                    && !graph.incoming(key).iter().any(|e| e.rel == EdgeRel::When)
-                {
-                    questions.push(Question::UnconditionedConfigRef {
-                        entity: key.clone(),
-                    });
-                }
-            }
-        }
         Self {
             binding_advisories: BindingAdvisory::collect(bound, &subjects),
             gaps: UnverifiedGap::collect(graph, subjects),
@@ -216,7 +198,7 @@ fn unconnected(graph: &Graph, key: &EntityKey) -> bool {
         graph
             .incoming(&owner)
             .iter()
-            .any(|e| e.rel == EdgeRel::Component && e.src.kind == EntityKind::Operation)
+            .any(|e| e.rel == EdgeRel::Owner && e.src.kind == EntityKind::Operation)
     }) && !graph
         .incoming(key)
         .iter()
@@ -287,9 +269,8 @@ fn file_claim(
             statement: entity.statement.clone(),
             description: entity.description.clone(),
             scope: targets(EdgeRel::Scope),
-            when: graph.entity_config_gates(key),
+            holds_in: entity.holds_in().clone(),
             assumes: targets(EdgeRel::Assumes),
-            bounds: graph.bounds_for_entity(key),
             pre,
             post,
             errors,

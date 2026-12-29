@@ -8,7 +8,7 @@ The spec lives in `.ael/` as typed KCL. Context declarations are anonymous and o
 
 Suppose an offline importer needs to post entries without linking an HTTP server. Record that outcome as a `Requirement`. A `Decision` explains why the ledger handles validation and which alternatives the team rejected. The ledger component forbids a dependency on the server. Its posting operation describes what happens when validation fails.
 
-`impl.Bind` connects these claims to the repository.
+An `impl.Bind` in the `binds` of an entity connects its claim to the repository.
 
 - `code` globs assign files to components. If a ledger file imports the server, AEL can identify both owners and report the forbidden dependency.
 - `code` anchors an entity to its implementation. If the posting symbol disappears, its anchor fails to resolve.
@@ -20,7 +20,7 @@ Run `ael contract <file>` before editing to see the file's owner, restrictions a
 
 AEL checks field types, references and the rules in `ael doc rules`. It sees dependencies in indexed imports and declared relationships. A dependency injected at runtime can escape both. See `ael doc languages` for the languages AEL indexes.
 
-`ael pin` records anchored signatures, verifiers and `@ael-label` sections. A change to a pinned item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
+`ael pin` records anchored signatures and verifiers. A change to a pinned item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
 
 ## Who accepts changes
 
@@ -36,7 +36,7 @@ Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewe
 ├── system.k           # optional Context (ael.System, ael.Term) and cross-subsystem claims
 ├── <subsystem>/*.k    # local entities and bindings
 ├── ext/*.k            # repo-local schema extensions
-├── changes/<slug>.k   # one active migration
+├── changes/<id>.k   # one active migration
 ├── ael.pins           # written by ael pin
 └── .gen/              # generated schemas, excluded from commits
 ```

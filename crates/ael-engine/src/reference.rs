@@ -140,7 +140,7 @@ pub fn manifest() -> ManifestReference {
     }
 }
 
-/// Render `ael doc languages` from the built-in registry: extensions, `@ael-label` comment forms,
+/// Render `ael doc languages` from the built-in registry: extensions,
 /// symbol separators and per-language notes.
 #[must_use]
 pub fn render_languages() -> String {
@@ -149,7 +149,6 @@ pub fn render_languages() -> String {
     );
     for meta in ael_langs::builtins().languages() {
         let extensions = code_list(meta.extensions.iter().map(|ext| format!(".{ext}")));
-        let label_forms = code_list(meta.label_comment_forms);
         let separator = if meta.accepts_dot_anchor_separator {
             "`::` or `.`"
         } else {
@@ -157,7 +156,6 @@ pub fn render_languages() -> String {
         };
         let _ = writeln!(out, "\n## {}\n", meta.display_name);
         let _ = writeln!(out, "- Extensions: {extensions}");
-        let _ = writeln!(out, "- Label comments: {label_forms}");
         let _ = writeln!(out, "- Symbol separator: {separator}");
         for note in meta.notes {
             let _ = writeln!(out, "- {note}");
@@ -177,7 +175,7 @@ fn ensure_trailing_newline(text: &str) -> String {
 /// Live metadata for a single AEL rule extracted from [`Rule::ALL`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RuleDoc {
-    pub slug: String,
+    pub id: String,
     pub category: RuleCategory,
     pub severity: Severity,
     pub waivable: bool,
@@ -198,17 +196,17 @@ pub struct RulesReference {
 /// One `ael vet` advisory, from [`DepthAdvisory::TABLE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DepthAdvisoryDoc {
-    pub slug: String,
+    pub id: String,
     pub statement: String,
 }
 
 /// Load the live AEL rule registry from [`Rule::ALL`], optionally filtered by an
 /// exact [`RuleCategory`] name (case-insensitive, e.g. `"security"`, `"arch"`) or an exact
-/// [`Rule`] slug (case-insensitive, e.g. `"security/taint"`, `"arch/visibility"`).
+/// [`Rule`] ID (case-insensitive, e.g. `"security/taint"`, `"arch/forbidden-dep"`).
 ///
 /// # Errors
 /// Returns [`EngineError::InvalidInput`] if `filter` is non-empty and matches neither a known
-/// category nor a known rule slug.
+/// category nor a known rule ID.
 pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
     let Some(query) = filter.map(str::trim).filter(|q| !q.is_empty()) else {
         return Ok(RulesReference {
@@ -239,7 +237,7 @@ pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
 
     let categories = RuleCategory::VARIANTS.iter().map(AsRef::as_ref).join(", ");
     Err(EngineError::InvalidInput(format!(
-        "unknown rule or category `{query}` (available categories: {categories}; example rule slug: `security/taint`)"
+        "unknown rule or category `{query}` (available categories: {categories}; example rule ID: `security/taint`)"
     )))
 }
 
@@ -249,7 +247,7 @@ impl RulesReference {
     pub fn render_compact_table(&self) -> String {
         let mut out = String::from("# AEL rules index\n\n");
         out.push_str(
-            "Use `ael doc <category|rule-slug>` (or `ael doc rules --full`) for fix and escalation guidance.\n\n",
+            "Use `ael doc <category|rule-id>` (or `ael doc rules --full`) for fix and escalation guidance.\n\n",
         );
         out.push_str("| Rule | Category | Severity | Waivable | Statement |\n");
         out.push_str("| --- | --- | --- | --- | --- |\n");
@@ -264,7 +262,7 @@ impl RulesReference {
             let _ = writeln!(
                 out,
                 "| `{}` | `{}` | `{severity}` | {waivable} | {statement} |",
-                rule.slug,
+                rule.id,
                 rule.category.as_ref()
             );
         }
@@ -299,7 +297,7 @@ impl RulesReference {
                 };
                 let waivable = if rule.waivable { "yes" } else { "no" };
 
-                let _ = writeln!(out, "\n### `{}`\n", rule.slug);
+                let _ = writeln!(out, "\n### `{}`\n", rule.id);
                 let _ = writeln!(out, "{}\n", rule.statement);
                 let _ = writeln!(out, "- **Default severity:** `{severity}`");
                 let _ = writeln!(out, "- **Waivable:** {waivable}");
@@ -312,7 +310,7 @@ impl RulesReference {
         out
     }
 
-    /// Append the `ael vet` advisories as a list. Rule slugs stay the only first-column
+    /// Append the `ael vet` advisories as a list. Rule IDs stay the only first-column
     /// table cells, because `ui/src/ael/schema.live.test.ts` reads them from there.
     fn render_advisories(&self, out: &mut String) {
         if self.advisories.is_empty() {
@@ -321,7 +319,7 @@ impl RulesReference {
         out.push_str("\n## Modeling advisories\n\n");
         out.push_str("`ael vet` reports these advisories. They do not affect its exit status.\n\n");
         for advisory in &self.advisories {
-            let _ = writeln!(out, "- `{}`: {}", advisory.slug, advisory.statement);
+            let _ = writeln!(out, "- `{}`: {}", advisory.id, advisory.statement);
         }
     }
 }
@@ -329,8 +327,8 @@ impl RulesReference {
 fn depth_advisory_docs() -> Vec<DepthAdvisoryDoc> {
     DepthAdvisory::TABLE
         .iter()
-        .map(|&(slug, statement)| DepthAdvisoryDoc {
-            slug: slug.to_owned(),
+        .map(|&(id, statement)| DepthAdvisoryDoc {
+            id: id.to_owned(),
             statement: statement.to_owned(),
         })
         .collect()
@@ -339,7 +337,7 @@ fn depth_advisory_docs() -> Vec<DepthAdvisoryDoc> {
 fn rule_to_doc(rule: Rule) -> RuleDoc {
     let (fix_in_code, escalate_hint) = rule.guidance();
     RuleDoc {
-        slug: rule.as_str().to_owned(),
+        id: rule.as_str().to_owned(),
         category: rule.category(),
         severity: rule.default_severity(),
         waivable: rule.is_waivable(),
@@ -355,7 +353,7 @@ const fn category_summary(category: RuleCategory) -> &'static str {
             "Structural, referential, and read-only integrity of `.ael/` specs (non-waivable errors)."
         }
         RuleCategory::Arch => {
-            "Architectural boundary, dependency, state-access, effect, invariant-coverage, and deprecation rules."
+            "Architectural boundary, dependency, state-access, invariant-coverage, and deprecation rules."
         }
         RuleCategory::Security => {
             "Opt-in Security Pack trust-boundary, taint, and secret-isolation rules."
@@ -364,7 +362,7 @@ const fn category_summary(category: RuleCategory) -> &'static str {
             "Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; `bind/unbound-file` is non-waivable)."
         }
         RuleCategory::Drift => {
-            "Blocking changes to signatures, labels or verifiers. Only signature changes allow scoped waivers."
+            "Blocking changes to signatures or verifiers. Only signature changes allow scoped waivers."
         }
         RuleCategory::Pin => "Non-waivable warnings to review bindings and refresh the pins.",
         RuleCategory::Verify => "Warnings to rerun verifiers for affected invariants.",
@@ -394,12 +392,12 @@ mod tests {
                 .all(|r| r.category == RuleCategory::Security)
         );
 
-        let single = rules_reference(Some("arch/visibility")).expect("exact rule slug filter");
+        let single = rules_reference(Some("arch/forbidden-dep")).expect("exact rule ID filter");
         assert_eq!(single.rules.len(), 1);
-        assert_eq!(single.rules[0].slug, "arch/visibility");
+        assert_eq!(single.rules[0].id, "arch/forbidden-dep");
 
         let md = single.render_markdown();
-        assert!(md.contains("arch/visibility"));
+        assert!(md.contains("arch/forbidden-dep"));
 
         let err = rules_reference(Some("not-a-rule")).expect_err("unknown rule must fail");
         assert!(matches!(err, EngineError::InvalidInput(_)));
@@ -416,9 +414,6 @@ mod tests {
             );
             for ext in meta.extensions {
                 assert!(md.contains(&format!("`.{ext}`")), "missing `.{ext}`");
-            }
-            for form in meta.label_comment_forms {
-                assert!(md.contains(&format!("`{form}`")), "missing `{form}`");
             }
             for note in meta.notes {
                 assert!(md.contains(&format!("- {note}\n")), "missing note: {note}");
@@ -443,8 +438,8 @@ mod tests {
     }
 
     #[test]
-    fn depth_advisory_display_takes_its_slug_from_the_table() {
-        let entity: ael_model::EntityKey = "state.fixture::cold".parse().expect("entity key");
+    fn depth_advisory_display_takes_its_id_from_the_table() {
+        let entity: ael_model::EntityKey = "state.cold".parse().expect("entity key");
         let advisories = [
             DepthAdvisory::NoTransitions {
                 entity: entity.clone(),
@@ -458,10 +453,10 @@ mod tests {
                 glob: "src/**".to_owned(),
             },
         ];
-        for (advisory, (slug, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {
-            assert_eq!(advisory.slug(), slug);
+        for (advisory, (id, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {
+            assert_eq!(advisory.id(), id);
             assert!(
-                advisory.to_string().starts_with(&format!("{slug}: ")),
+                advisory.to_string().starts_with(&format!("{id}: ")),
                 "{advisory}"
             );
         }

@@ -13,22 +13,25 @@ use serde_json::{Value, json};
 
 const API: &str = "src/api.rs";
 const SERVICE: &str = "pub trait Service {\n type Item: Send;\n const SIZE: usize = 1;\n fn handle(&self, x: u8) -> u32;\n fn count() -> u32 { 1 }\n}\n";
-const SYMBOL: &str = "impl.symbol('Service')";
-const MEMBER: &str = "impl.symbol('Service'),impl.symbol('Service::handle')";
-const SPLIT: &str = "ael.Operation(ref.component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.component('api').operation('call')) { code=[impl.symbol('Service::handle')] }";
+const SYMBOL: &str = "impl.Symbol('Service')";
+const MEMBER: &str = "impl.Symbol('Service'),impl.Symbol('Service::handle')";
+const SPLIT: &str = "ael.Operation('call') {\n    owner = ref.Component('api')\n    title='Call'\n    statement='Handle a request.'\n    binds = [impl.Bind {code=[impl.Symbol('Service::handle')]}]\n}";
 fn bind(r: &TestRepo, code: &str, extra: &str) {
     let anchor = if code.trim().is_empty() {
         String::new()
     } else {
         format!(
-            r#"ael.Operation(ref.component("api"), "bind_target") {{ title="Bind Target", statement="Anchored code." }}
-impl.Bind(ref.component("api").operation("bind_target")) {{ code = [{code}] }}
+            r#"ael.Operation("bind_target") {{
+    owner = ref.Component("api")
+    title="Bind Target"
+    statement="Anchored code."
+    binds = [impl.Bind {{code = [{code}]}}]
+}}
 "#
         )
     };
     let spec = format!(
-        r#"ael.Component("api") {{ title="API", statement="Service API." }}
-impl.Bind(ref.component("api")) {{ code = [impl.glob("src/**")] }}
+        r#"ael.Component("api") {{ title="API", statement="Service API.", binds = [impl.Bind {{code = [impl.Glob("src/**")]}}] }}
 {anchor}
 {extra}"#
     );
@@ -101,12 +104,12 @@ const TS: &str =
     "export interface Service { get(id: number): string }\nexport type Code = \"a  b\" | \"c\";";
 #[rstest]
 #[case::trait_format(API,SYMBOL,"",SERVICE.into(),&[("{ 1 }","{ 2 }"),("x: u8)","\n x: u8, // comment\n )")],&[])]
-#[case::typescript_contracts("src/api.ts","impl.symbol('Service'),impl.symbol('Code')","",TS.into(),&[("number","string"),("a  b","a b")],&[1,2])]
-#[case::typescript_format("src/api.ts","impl.symbol('Service'),impl.symbol('Code')","",TS.into(),&[("number)","number, /* id */)"),(" | ","\n | ")],&[])]
+#[case::typescript_contracts("src/api.ts","impl.Symbol('Service'),impl.Symbol('Code')","",TS.into(),&[("number","string"),("a  b","a b")],&[1,2])]
+#[case::typescript_format("src/api.ts","impl.Symbol('Service'),impl.Symbol('Code')","",TS.into(),&[("number)","number, /* id */)"),(" | ","\n | ")],&[])]
 #[case::nested(API,MEMBER,"",SERVICE.into(),&[("u32;","u64;")],&[4])]
 #[case::header(API,MEMBER,"",SERVICE.into(),&[("u32;","u64;"),("Service","Service: Sync")],&[1,4])]
 #[case::split(API,SYMBOL,SPLIT,SERVICE.into(),&[("= 1","= 2"),("u8","u16")],&[1,4])]
-#[case::adjacent(API,"impl.symbol('Service'),impl.symbol('sibling')","",format!("{} pub fn sibling(x: u8) {{}}",SERVICE.trim_end()),
+#[case::adjacent(API,"impl.Symbol('Service'),impl.Symbol('sibling')","",format!("{} pub fn sibling(x: u8) {{}}",SERVICE.trim_end()),
     &[("= 1","= 2"),("sibling(x: u8","sibling(x: u16")],&[1,6])]
 fn member_span(
     #[case] file: &str,
@@ -126,12 +129,15 @@ fn member_span(
     r.write(file, &edit);
     changed(&mut e, lines);
     if extra == SPLIT {
-        r.spec("changes/handle.k",r#"import ael.change
-import ael.ref
-change.Change("handle") {
- title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
- waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.component("api").operation("call")], reason="Accept the wider argument." }]
-}"#);
+        r.write_fixture(
+            r#"
+                //- .ael/changes/handle.k
+                change.Change("handle") {
+                 title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
+                 waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.Operation("call")], reason="Accept the wider argument." }]
+                }
+            "#,
+        );
         changed(&mut e, &[1]);
     }
 }
@@ -186,16 +192,31 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
 }
 #[rstest]
 #[case::stale(vec![(API,SERVICE.replace("Service","Service: Sync"))],&["Service"])]
-#[case::verifiers(vec![("tests/spec.rs","#[test] fn safe() { assert!(false); }".into()),("proof.txt","different".into()),
-    ("src/guard.rs","// @ael-label guard\nfn guard() { changed(); }".into())],&["tests::spec::safe","proof.txt","guard"])]
+#[case::verifiers(vec![("tests/spec.rs","#[test] fn safe() { assert!(false); }".into()),("proof.txt","different".into())],&["tests::spec::safe","proof.txt"])]
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
-    r.spec("proof.k",&kcl(r#"ael.Invariant("safe") { category="safety", title="Safe", statement="Safe.", scope=[ref.component("api")] }
-impl.Bind(ref.invariant("safe")) { verifiers=[impl.symbol("tests::spec::safe"),impl.file("proof.txt"),impl.label("guard")] }"#));
-    r.write("tests/spec.rs", "#[test] fn safe() { assert!(true); }");
-    r.write("proof.txt", "proof");
-    let guard = "// @ael-label guard\nfn guard() { work(); }";
-    r.write("src/guard.rs", guard);
+    r.write_fixture(
+        r#"
+            //- .ael/proof.k
+            ael.Invariant("safe") {
+                category="safety"
+                title="Safe"
+                statement="Safe."
+                scope=[ref.Component("api")]
+                binds = [
+                    impl.Bind {
+                        verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt")]
+                    }
+                ]
+            }
+
+            //- tests/spec.rs
+            #[test] fn safe() { assert!(true); }
+
+            //- proof.txt
+            proof
+        "#,
+    );
     e.pin().unwrap();
     let base = legacy(&mut r, true);
     let old = pins(&r);
@@ -217,7 +238,7 @@ impl.Bind(ref.invariant("safe")) { verifiers=[impl.symbol("tests::spec::safe"),i
         assert!(!r.path(PINS).exists());
     } else {
         e.pin().unwrap();
-        assert_eq!(e.diff(&base, &Worktree).unwrap().pinned_changes.len(), 3);
+        assert_eq!(e.diff(&base, &Worktree).unwrap().pinned_changes.len(), 2);
     }
 }
 #[test]
@@ -232,7 +253,7 @@ fn edit_scheme() {
     legacy(&mut r, false);
     assert_eq!(state(&mut e), SignatureChanged);
     changed(&mut e, &[1]);
-    bind(&r, "impl.symbol('crate::api')", "");
+    bind(&r, "impl.Symbol('crate::api')", "");
     e.pin().unwrap();
     assert_eq!(state(&mut e), Match);
 }
@@ -284,51 +305,13 @@ fn migration_changes(#[case] status: PinnedChangeStatus) {
     }
 }
 #[test]
-fn scheme_partial_label() {
-    let (mut r, mut e) = fixture();
-    bind(&r, "impl.label('gate'),impl.symbol('Service')", "");
-    let tag = "// @ael-label gate\n";
-    let src = format!("{tag}{SERVICE}");
-    r.write(API, &src);
-    e.pin().unwrap();
-    let base = commit(&mut r);
-    let old = pins(&r);
-    r.write(API, &format!("{src}{tag}"));
-    let head = commit(&mut r);
-    assert!(!e.pins_are_current().unwrap());
-    let check = e.check(&accepted_opts()).unwrap();
-    let ds = check.diagnostics();
-    let mut labels = ds.iter().filter(|d| d.rule == DriftLabelModified);
-    assert!(labels.any(|d| d.loc.as_ref().unwrap().line == 8));
-    for d in snapshot_diffs(&mut e, &base, head) {
-        assert_diag(&d.drift_findings, DriftLabelModified, None, "", "label");
-        assert!(d.pinned_changes.is_empty());
-    }
-    for result in [e.pin(), e.migrate_pins()] {
-        assert!(result.unwrap_err().to_string().contains("gate"));
-        assert_eq!(pins(&r), old);
-    }
-    let edited = src.replace("{ 1 }", "{ 2 }");
-    r.write(API, &edited);
-    e.pin().unwrap();
-    let d = e.diff(&base, &Worktree).unwrap();
-    assert_eq!(d.pinned_changes.len(), 1);
-    assert_eq!(d.pinned_changes[0].status, Repinned);
-    r.write(API, &format!("{edited}{tag}"));
-    let d = e.diff(&base, &Worktree).unwrap();
-    assert!(d.pinned_changes.is_empty());
-    let ds = d.drift_findings;
-    assert_diag(&ds, DriftLabelModified, None, "gate", "partial");
-}
-#[test]
 fn readonly_scheme_summary() {
     let (mut r, _) = fixture();
     for (scheme, key, h) in [(1, "old", "a"), (2, "new", "b")] {
         let data = json!({"scheme":scheme,"entities":{"component.api":{
         "signatures":{"Service":{"file":API,"signature_hash":h},(key):{"file":API}},
         "verifier_symbols":{"verify":{"file":API,"signature_hash":h,"body_hash":h}},
-        "verifier_files":{"proof.txt":{"content_hash":h}},
-        "labels":{"guard":{"scope_hashes":[h]}}
+        "verifier_files":{"proof.txt":{"content_hash":h}}
         }}});
         r.write(PINS, &data.to_string());
         if scheme == 1 {
@@ -338,7 +321,7 @@ fn readonly_scheme_summary() {
     let git = GitRepo::new(r.root());
     let msg = &git.check_readonly_spec(&GitRev::head()).unwrap()[0].message;
     assert!(msg.contains("pin scheme 1 → 2"));
-    let keys = ["old", "new", "verify", "proof.txt", "guard"];
+    let keys = ["old", "new", "verify", "proof.txt"];
     assert!(keys.iter().all(|s| msg.contains(s)));
     assert!(!msg.contains("Service"));
 }

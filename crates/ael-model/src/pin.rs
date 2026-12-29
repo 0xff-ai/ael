@@ -1,11 +1,12 @@
 //! Pure structural pinfile data model (`.ael/ael.pins`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
-use crate::entity::EntityKey;
+use crate::Graph;
+use crate::entity::{EntityKey, ModelParseError, SymbolRef};
 
 /// Fingerprint algorithms supported by this reader. The wire retains unknown versions
 /// so callers can diagnose unsupported pinfiles separately from malformed JSON.
@@ -45,12 +46,45 @@ const fn default_pin_scheme() -> u32 {
 /// Canonical `.ael/ael.pins` structural fingerprint snapshot (BLAKE3 digests).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "WirePinfile")]
 pub struct Pinfile {
-    #[serde(default = "default_pin_scheme")]
     pub scheme: u32,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub entities: BTreeMap<EntityKey, PinnedEntity>,
+    /// Keys of the entries that were read and whose entity kind this version of AEL does not have,
+    /// such as `constraint.old`. No spec can declare such an entity, so nothing compares the entry
+    /// with the code, and writing the pinfile drops it.
+    #[serde(skip)]
+    pub unknown_entities: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct WirePinfile {
+    #[serde(default = "default_pin_scheme")]
+    scheme: u32,
+    #[serde(default)]
+    entities: BTreeMap<String, PinnedEntity>,
+}
+
+impl TryFrom<WirePinfile> for Pinfile {
+    type Error = ModelParseError;
+
+    fn try_from(wire: WirePinfile) -> Result<Self, Self::Error> {
+        let mut pin = Self::with_scheme(wire.scheme);
+        for (key, entry) in wire.entities {
+            match key.parse() {
+                Ok(key) => {
+                    pin.entities.insert(key, entry);
+                }
+                Err(ModelParseError::UnknownEnumValue { .. }) => {
+                    pin.unknown_entities.insert(key);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(pin)
+    }
 }
 
 impl Default for Pinfile {
@@ -76,6 +110,7 @@ impl Pinfile {
         Self {
             scheme,
             entities: BTreeMap::new(),
+            unknown_entities: BTreeSet::new(),
         }
     }
 
@@ -84,14 +119,46 @@ impl Pinfile {
         PinScheme::try_from(self.scheme)
     }
 
-    /// True when any pinned entry requires parsing source ASTs (signatures, verifier symbols, or labels).
+    /// True when any pinned entry requires parsing source ASTs (signatures or verifier symbols).
     #[must_use]
     pub fn requires_source(&self) -> bool {
-        self.entities.values().any(|entry| {
-            !entry.signatures.is_empty()
-                || !entry.verifier_symbols.is_empty()
-                || !entry.labels.is_empty()
-        })
+        self.entities
+            .values()
+            .any(|entry| !entry.signatures.is_empty() || !entry.verifier_symbols.is_empty())
+    }
+
+    /// Entries keyed by `<owner>::<id>`, the ID that operations and states had before `owner` was a
+    /// field, mapped to the key the entity has in `graph`.
+    ///
+    /// Lists only entities whose current key has no entry of its own.
+    #[must_use]
+    pub fn owner_qualified_keys(&self, graph: &Graph) -> BTreeMap<EntityKey, EntityKey> {
+        graph
+            .entities
+            .values()
+            .filter(|entity| !self.entities.contains_key(&entity.key))
+            .filter_map(|entity| {
+                let owner = entity.owner()?;
+                let old = EntityKey::new(
+                    entity.key.kind,
+                    format!("{}::{}", owner.key().id, entity.key.id),
+                );
+                self.entities
+                    .contains_key(&old)
+                    .then(|| (old, entity.key.clone()))
+            })
+            .collect()
+    }
+
+    /// Move each entry in `renames` from its old key to its new one, replacing an entry there.
+    #[must_use]
+    pub fn with_renamed_entities(mut self, renames: &BTreeMap<EntityKey, EntityKey>) -> Self {
+        for (old, new) in renames {
+            if let Some(entry) = self.entities.remove(old) {
+                self.entities.insert(new.clone(), entry);
+            }
+        }
+        self
     }
 
     /// Total number of pinned `code` symbol signatures across all entities.
@@ -108,17 +175,10 @@ impl Pinfile {
             .map(|e| e.verifier_symbols.len() + e.verifier_files.len())
             .sum()
     }
-
-    /// Total number of pinned `@ael-label` anchors across all entities.
-    #[must_use]
-    pub fn total_labels(&self) -> usize {
-        self.entities.values().map(|e| e.labels.len()).sum()
-    }
 }
 
 /// Pinned BLAKE3 digests for a single AEL entity's `impl.Bind` entries: the signatures of its
-/// anchored `code` symbols, its verifiers, and its `@ael-label` sections. Code bodies and `code`
-/// files are not pinned.
+/// anchored `code` symbols and its verifiers. Code bodies and `code` files are not pinned.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedEntity {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -127,28 +187,55 @@ pub struct PinnedEntity {
     pub verifier_files: BTreeMap<String, PinnedFile>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub verifier_symbols: BTreeMap<String, PinnedSymbol>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub labels: BTreeMap<String, PinnedLabel>,
 }
 
 impl PinnedEntity {
-    /// True iff this entity has no pinned signatures, verifiers, or labels.
+    /// File pinned for the `code` anchor `symbol`, or `None` unless exactly one signature has
+    /// that name.
+    #[must_use]
+    pub fn code_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        let files = self.signatures.iter().map(|(name, pin)| (name, &pin.file));
+        only_match(symbol, files)
+    }
+
+    /// File pinned for the verifier `symbol`, or `None` unless exactly one verifier symbol has
+    /// that name.
+    #[must_use]
+    pub fn verifier_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        let files = self
+            .verifier_symbols
+            .iter()
+            .map(|(name, pin)| (name, &pin.file));
+        only_match(symbol, files)
+    }
+
+    /// True iff this entity has no pinned signatures or verifiers.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.signatures.is_empty()
             && self.verifier_files.is_empty()
             && self.verifier_symbols.is_empty()
-            && self.labels.is_empty()
     }
 }
 
-/// Pinned BLAKE3 file content digest for an `impl.file(...)` verifier.
+fn only_match<'a>(
+    symbol: &SymbolRef,
+    files: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Option<&'a str> {
+    let mut matches = files.filter(|(canonical, _)| symbol.matches_canonical(canonical));
+    match (matches.next(), matches.next()) {
+        (Some((_, file)), None) => Some(file),
+        _ => None,
+    }
+}
+
+/// Pinned BLAKE3 file content digest for an `impl.File(...)` verifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedFile {
     pub content_hash: String,
 }
 
-/// Pinned BLAKE3 signature digest for an anchored `code` `impl.symbol(...)` entry, keyed by
+/// Pinned BLAKE3 signature digest for an anchored `code` `impl.Symbol(...)` entry, keyed by
 /// canonical AST symbol name (including the source module when namespaces span files).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSignature {
@@ -180,7 +267,7 @@ impl PartialEq for PinnedSignature {
 
 impl Eq for PinnedSignature {}
 
-/// Pinned BLAKE3 signature and AST body token digests for an `impl.symbol(...)` verifier,
+/// Pinned BLAKE3 signature and AST body token digests for an `impl.Symbol(...)` verifier,
 /// keyed by the same full name as a signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedSymbol {
@@ -189,11 +276,4 @@ pub struct PinnedSymbol {
     pub signature_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_hash: Option<String>,
-}
-
-/// Pinned `@ael-label` BLAKE3 AST scope hash multiset (sorted) for an `impl.label(...)` entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinnedLabel {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scope_hashes: Vec<String>,
 }

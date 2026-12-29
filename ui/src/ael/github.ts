@@ -136,7 +136,8 @@ function isSpecInputPath(path: string): boolean {
   if (rel === '' || rel.includes('..')) return false;
   const segments = rel.split('/');
   if (segments.some((seg) => seg === '' || seg.startsWith('.'))) return false;
-  if (rel === 'kcl.mod' || rel === 'kcl.mod.lock') return true;
+  // The pins locate each bound symbol: the browser has no source index to resolve them.
+  if (rel === 'kcl.mod' || rel === 'kcl.mod.lock' || rel === 'ael.pins') return true;
   if (rel.endsWith('.k')) return true;
   // Local KCL packages under `.ael/` may also carry nested `kcl.mod` files.
   const leaf = segments[segments.length - 1];

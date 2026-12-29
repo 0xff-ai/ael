@@ -2,10 +2,13 @@
 //! and static `id` collision detection.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, Rule, SourceLoc};
+use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, PackId, Rule, SourceLoc};
 use kcl_ast::ast::{CallExpr, ConfigExpr, Expr, SchemaExpr, Stmt};
 
+use crate::binds::{BindIndex, ModuleScope, detached_binds, disabled_pack_imports};
+use crate::edge_args::callee_name;
 use crate::layout::ParsedModule;
 
 /// Inheritance index mapping repo-local extension schemas (from `.ael/ext/*.k` or local files)
@@ -104,26 +107,97 @@ impl SchemaHierarchy {
         out
     }
 
-    /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
-    /// through `self` and emitting [`Rule::SpecDuplicateId`] diagnostics for duplicate
-    /// `id` within an [`EntityKind`].
+    /// Scan parsed change modules for `change.Change` declarations, or repo-local subclasses, in
+    /// source order.
     #[must_use]
-    pub fn discover_entities(
+    pub(crate) fn discover_changes(&self, modules: &[ParsedModule]) -> Vec<DiscoveredChange> {
+        let is_change = |name: &str| (name.rsplit('.').next() == Some("Change")).then_some(());
+        let mut out = Vec::new();
+        for parsed in modules {
+            for stmt in &parsed.module.body {
+                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
+                    let name = schema_expr.name.node.get_name();
+                    if self.resolve_via(&name, is_change).is_none() {
+                        continue;
+                    }
+                    let waiver_lines = match find_config_value(&schema_expr.config.node, "waivers")
+                    {
+                        Some(Expr::List(list)) => list.elts.iter().map(|item| item.line).collect(),
+                        _ => Vec::new(),
+                    };
+                    out.push(DiscoveredChange {
+                        id: extract_entity_id(schema_expr),
+                        waiver_lines,
+                        loc: SourceLoc {
+                            file: parsed.path.clone(),
+                            line,
+                        },
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Fields declared by repo-local extensions of `ael.Regime`, direct or indirect, in module and
+    /// declaration order.
+    #[must_use]
+    pub(crate) fn discover_regime_fields(&self, modules: &[ParsedModule]) -> Vec<RegimeField> {
+        let is_regime = |name: &str| (name.rsplit('.').next() == Some("Regime")).then_some(());
+        let mut out = Vec::new();
+        for parsed in modules {
+            for stmt in &parsed.module.body {
+                let Stmt::Schema(schema) = &stmt.node else {
+                    continue;
+                };
+                // Resolve the parent: the extension itself is usually named `Regime` too.
+                if schema
+                    .parent_name
+                    .as_ref()
+                    .and_then(|parent| self.resolve_via(&parent.node.get_name(), is_regime))
+                    .is_none()
+                {
+                    continue;
+                }
+                for member in &schema.body {
+                    if let Stmt::SchemaAttr(attr) = &member.node {
+                        out.push(RegimeField {
+                            name: attr.name.node.clone(),
+                            loc: SourceLoc {
+                                file: parsed.path.clone(),
+                                line: member.line,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
+    /// through `self`. A second literal `id` within an [`EntityKind`] is a
+    /// [`Rule::SpecDuplicateId`] at its own location that names the location of the first.
+    /// Also indexes the `binds` of each declaration.
+    #[must_use]
+    pub(crate) fn discover_entities(
         &self,
         modules: &[ParsedModule],
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Vec<DiscoveredEntity> {
+    ) -> (Vec<DiscoveredEntity>, BindIndex) {
         let mut out = Vec::new();
-        let mut seen_ids: BTreeSet<EntityKey> = BTreeSet::new();
+        let mut binds = BindIndex::default();
+        let mut first_locs: BTreeMap<EntityKey, SourceLoc> = BTreeMap::new();
 
         for parsed in modules {
+            let scope = ModuleScope::new(parsed);
             for stmt in &parsed.module.body {
                 for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
                     let name = schema_expr.name.node.get_name();
                     let Some(kind) = self.resolve(&name) else {
                         continue;
                     };
-                    let Some(raw_id) = extract_entity_id(kind, schema_expr) else {
+                    let Some(raw_id) = extract_entity_id(schema_expr) else {
                         continue;
                     };
                     let Ok(id) = EntityId::try_from(raw_id) else {
@@ -135,17 +209,25 @@ impl SchemaHierarchy {
                     };
 
                     let key = EntityKey::from_id(kind, id);
-                    if !seen_ids.insert(key.clone()) {
+                    if let Some(first) = first_locs.get(&key) {
                         diagnostics.push(
                             Diagnostic::new(
                                 Rule::SpecDuplicateId,
-                                format!("duplicate entity id `{}` for kind `{kind}`", key.id),
+                                format!(
+                                    "duplicate entity id `{}` for kind `{kind}`, first declared at {}:{}",
+                                    key.id,
+                                    first.file.display(),
+                                    first.line
+                                ),
                             )
                             .with_entity(key.clone())
                             .with_loc(Some(loc.clone())),
                         );
+                    } else {
+                        first_locs.insert(key.clone(), loc.clone());
                     }
 
+                    binds.insert(key.clone(), loc.clone(), schema_expr, &scope);
                     out.push(DiscoveredEntity { key, loc });
                 }
             }
@@ -153,73 +235,45 @@ impl SchemaHierarchy {
 
         out.sort_by(|a, b| a.key.cmp(&b.key));
 
-        out
+        (out, binds)
     }
 
-    /// Scan parsed KCL modules for `impl.Bind(...)` and `security.Label(...)` blocks and capture
-    /// their exact `(file, line)` declaration locations per target [`EntityKey`].
-    #[must_use]
-    pub(crate) fn discover_overlays(&self, modules: &[ParsedModule]) -> DiscoveredOverlays {
-        let mut overlays = DiscoveredOverlays::default();
-
+    /// Reports every `Bind` that stands outside an entity, and every import of a pack that is not
+    /// enabled. Returns the files that have one: evaluating them would add follow-up errors.
+    pub(crate) fn check_bind_placement(
+        modules: &[ParsedModule],
+        packs_path: Option<&Path>,
+        enabled: &BTreeSet<PackId>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> BTreeSet<PathBuf> {
+        let mut files = BTreeSet::new();
         for parsed in modules {
-            let mut ref_vars: BTreeMap<String, EntityKey> = BTreeMap::new();
-            for stmt in &parsed.module.body {
-                if let Stmt::Assign(assign) = &stmt.node
-                    && let Some(target_var) =
-                        assign.targets.first().map(|t| t.node.get_name().to_owned())
-                    && let Some(key) = extract_ref_entity_key(&assign.value.node, &ref_vars)
-                {
-                    ref_vars.insert(target_var, key);
-                }
-
-                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
-                    let name = schema_expr.name.node.get_name();
-                    let dest = if name == "Bind" || name.ends_with(".Bind") {
-                        &mut overlays.impl_binds
-                    } else if (name == "Label" || name.ends_with(".Label")) && name != "impl.Label"
-                    {
-                        &mut overlays.security_binds
-                    } else {
-                        continue;
-                    };
-                    let target_expr = schema_expr.args.first().map(|a| &a.node).or_else(|| {
-                        schema_expr.kwargs.iter().find_map(|kw| {
-                            matches!(kw.node.arg.node.get_name().as_str(), "ref" | "target")
-                                .then(|| kw.node.value.as_ref())
-                                .flatten()
-                                .map(|v| &v.node)
-                        })
-                    });
-                    let Some(target_expr) = target_expr else {
-                        continue;
-                    };
-                    let Some(key) = extract_ref_entity_key(target_expr, &ref_vars) else {
-                        continue;
-                    };
-                    dest.entry(key).or_default().push(SourceLoc {
-                        file: parsed.path.clone(),
-                        line,
-                    });
-                }
+            let mut found = disabled_pack_imports(parsed, packs_path, enabled);
+            let ref_vars = ref_variables(parsed);
+            found.extend(detached_binds(parsed, &ModuleScope::new(parsed), |expr| {
+                extract_ref_entity_key(expr, &ref_vars)
+            }));
+            if !found.is_empty() {
+                files.insert(parsed.path.clone());
+                diagnostics.extend(found);
             }
         }
-
-        for map in [&mut overlays.impl_binds, &mut overlays.security_binds] {
-            for locs in map.values_mut() {
-                locs.sort();
-                locs.dedup();
-            }
-        }
-        overlays
+        files
     }
 }
 
-/// Statically discovered `(file, line)` declaration locations for overlay blocks.
-#[derive(Debug, Default)]
-pub(crate) struct DiscoveredOverlays {
-    pub(crate) impl_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
-    pub(crate) security_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
+/// References to entities that top-level variables of one module hold.
+fn ref_variables(parsed: &ParsedModule) -> BTreeMap<String, EntityKey> {
+    let mut variables = BTreeMap::new();
+    for stmt in &parsed.module.body {
+        if let Stmt::Assign(assign) = &stmt.node
+            && let Some(target) = assign.targets.first()
+            && let Some(key) = extract_ref_entity_key(&assign.value.node, &variables)
+        {
+            variables.insert(target.node.get_name().to_owned(), key);
+        }
+    }
+    variables
 }
 
 /// Statically discovered entity metadata prior to KCL evaluation.
@@ -227,6 +281,23 @@ pub(crate) struct DiscoveredOverlays {
 pub struct DiscoveredEntity {
     pub key: EntityKey,
     pub loc: SourceLoc,
+}
+
+/// Statically discovered `change.Change` prior to KCL evaluation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveredChange {
+    /// Argument of the declaration, when written as a string literal.
+    pub(crate) id: Option<String>,
+    /// Line of each entry of `waivers`, when written as a list.
+    pub(crate) waiver_lines: Vec<u64>,
+    pub(crate) loc: SourceLoc,
+}
+
+/// Field declared by a repo-local extension of `ael.Regime`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RegimeField {
+    pub(crate) name: String,
+    pub(crate) loc: SourceLoc,
 }
 
 /// Core Context declaration kind (`ael.System` or `ael.Term`).
@@ -285,43 +356,14 @@ fn collect_schema_exprs<'a>(expr: &'a Expr, line: u64, out: &mut Vec<(&'a Schema
     }
 }
 
-fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<String> {
-    if matches!(
-        kind,
-        EntityKind::State | EntityKind::Operation | EntityKind::Config
-    ) {
-        let comp_expr = schema_expr.args.first().map(|a| &a.node).or_else(|| {
-            schema_expr.kwargs.iter().find_map(|kw| {
-                (kw.node.arg.node.get_name() == "comp")
-                    .then(|| kw.node.value.as_ref().map(|v| &v.node))
-                    .flatten()
-            })
-        })?;
-        let slug_expr = schema_expr.args.get(1).map(|a| &a.node).or_else(|| {
-            schema_expr.kwargs.iter().find_map(|kw| {
-                (kw.node.arg.node.get_name() == "slug")
-                    .then(|| kw.node.value.as_ref().map(|v| &v.node))
-                    .flatten()
-            })
-        })?;
-        let comp = extract_ref_entity_key(comp_expr, &BTreeMap::new())
-            .filter(|key| key.kind == EntityKind::Component)?;
-        let Expr::StringLit(slug_lit) = slug_expr else {
-            return None;
-        };
-        if slug_lit.value.is_empty() {
-            return None;
-        }
-        return Some(format!("{}::{}", comp.id, slug_lit.value));
-    }
-
+fn extract_entity_id(schema_expr: &SchemaExpr) -> Option<String> {
     if let Some(first_arg) = schema_expr.args.first()
         && let Expr::StringLit(lit) = &first_arg.node
     {
         return Some(lit.value.clone());
     }
     for kw in &schema_expr.kwargs {
-        if kw.node.arg.node.get_name() == "slug"
+        if kw.node.arg.node.get_name() == "_id"
             && let Some(val) = &kw.node.value
             && let Expr::StringLit(lit) = &val.node
         {
@@ -340,7 +382,7 @@ fn call_string_arg(call: &CallExpr) -> Option<&str> {
         })
         .or_else(|| {
             call.keywords.iter().find_map(|kw| {
-                matches!(kw.node.arg.node.get_name().as_str(), "slug" | "id")
+                matches!(kw.node.arg.node.get_name().as_str(), "id" | "_id")
                     .then(|| kw.node.value.as_ref())
                     .flatten()
                     .and_then(|val| match &val.node {
@@ -358,54 +400,14 @@ fn extract_ref_entity_key(
     match expr {
         Expr::Identifier(ident) => ref_vars.get(&ident.get_name()).cloned(),
         Expr::Call(call) => {
-            let arg_slug = call_string_arg(call)?;
-            if arg_slug.is_empty() {
+            let id = call_string_arg(call)?;
+            if id.is_empty() {
                 return None;
             }
-            let scoped_kind = |attr: &str| match attr {
-                "operation" => Some(EntityKind::Operation),
-                "state" => Some(EntityKind::State),
-                "config" => Some(EntityKind::Config),
-                _ => None,
-            };
-            match &call.func.node {
-                Expr::Selector(sel) => {
-                    let attr = sel
-                        .attr
-                        .node
-                        .names
-                        .last()
-                        .map(|n| n.node.as_str())
-                        .unwrap_or("");
-                    if let Some(kind) = scoped_kind(attr) {
-                        let comp = extract_ref_entity_key(&sel.value.node, ref_vars)
-                            .filter(|key| key.kind == EntityKind::Component)?;
-                        let id = EntityId::try_from(format!("{}::{arg_slug}", comp.id)).ok()?;
-                        Some(EntityKey::from_id(kind, id))
-                    } else {
-                        let kind = kind_from_ref_helper(attr)?;
-                        let id = EntityId::try_from(arg_slug.to_owned()).ok()?;
-                        Some(EntityKey::from_id(kind, id))
-                    }
-                }
-                Expr::Identifier(ident) => {
-                    let full = ident.get_name();
-                    if let Some((prefix, attr)) = full.rsplit_once('.')
-                        && let Some(kind) = scoped_kind(attr)
-                        && let Some(comp) = ref_vars
-                            .get(prefix)
-                            .filter(|key| key.kind == EntityKind::Component)
-                    {
-                        let id = EntityId::try_from(format!("{}::{arg_slug}", comp.id)).ok()?;
-                        return Some(EntityKey::from_id(kind, id));
-                    }
-                    let leaf = full.rsplit('.').next().unwrap_or(&full);
-                    let kind = kind_from_ref_helper(leaf)?;
-                    let id = EntityId::try_from(arg_slug.to_owned()).ok()?;
-                    Some(EntityKey::from_id(kind, id))
-                }
-                _ => None,
-            }
+            let callee = callee_name(call)?;
+            let kind = EntityKind::from_schema_name(&callee)?;
+            let id = EntityId::try_from(id.to_owned()).ok()?;
+            Some(EntityKey::from_id(kind, id))
         }
         Expr::Schema(schema) => {
             let name = schema.name.node.get_name();
@@ -423,13 +425,7 @@ fn extract_ref_entity_key(
     }
 }
 
-fn kind_from_ref_helper(name: &str) -> Option<EntityKind> {
-    EntityKind::ALL
-        .into_iter()
-        .find(|kind| kind.as_str() == name)
-}
-
-fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
+pub(crate) fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
     let Expr::Config(ConfigExpr { items }) = expr else {
         return None;
     };
@@ -454,81 +450,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discover_impl_binds_resolves_direct_scoped_alias_and_list_refs() {
+    fn entities_in_a_list_are_located_at_their_own_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let ael_dir = dir.path().join(".ael");
-        std::fs::create_dir_all(&ael_dir).unwrap();
-        std::fs::write(
-            ael_dir.join("kcl.mod"),
-            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nael = { path = \".gen/ael\" }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            ael_dir.join("system.k"),
-            r#"import ael
-import ael.impl
-import ael.ref
-
-core = ref.component("core")
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(core, "run") { title = "Run", statement = "Run." }
-ael.Operation(core, "stop") { title = "Stop", statement = "Stop." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
-impl.Bind(core.operation("stop")) { code = [impl.symbol("stop")] }
-extra = [impl.Bind(core) { code = [impl.file("src/extra.rs")] }]
-"#,
-        )
-        .unwrap();
-        let ws = crate::load_workspace(dir.path()).unwrap();
-        let comp: EntityKey = "component.core".parse().unwrap();
-        let run: EntityKey = "operation.core::run".parse().unwrap();
-        let stop: EntityKey = "operation.core::stop".parse().unwrap();
-        let comp_lines: Vec<_> = ws.graph.impl_bindings[&comp]
-            .locs
-            .iter()
-            .map(|l| l.line)
-            .collect();
-        assert_eq!(comp_lines, vec![9, 12]);
-        assert_eq!(ws.graph.impl_bindings[&run].locs[0].line, 10);
-        assert_eq!(ws.graph.impl_bindings[&stop].locs[0].line, 11);
-    }
-
-    #[test]
-    fn discover_list_entities_and_security_label_locs() {
-        let dir = tempfile::tempdir().unwrap();
-        crate::init_workspace_with_ignores(
-            dir.path(),
-            Some("demo"),
-            &[ael_model::PackId::Security],
-            &[],
-        )
-        .unwrap();
+        crate::init_workspace_with_ignores(dir.path(), Some("demo"), &[], &[]).unwrap();
         std::fs::write(
             dir.path().join(".ael/system.k"),
             r#"import ael
-import ael.ref
-import packs.security as security
 
 components = [
     ael.Component("alpha") { title = "Alpha", statement = "Alpha." }
     ael.Component("beta") { title = "Beta", statement = "Beta." }
 ]
-security.Label(ref.component("missing")) { privilege = "privileged" }
 "#,
         )
         .unwrap();
         let ws = crate::load_workspace(dir.path()).unwrap();
-        let alpha: EntityKey = "component.alpha".parse().unwrap();
-        let beta: EntityKey = "component.beta".parse().unwrap();
-        assert_eq!(ws.graph.entities[&alpha].loc.as_ref().unwrap().line, 6);
-        assert_eq!(ws.graph.entities[&beta].loc.as_ref().unwrap().line, 7);
-        let unresolved = ws
-            .graph
-            .diagnostics
-            .iter()
-            .find(|d| d.rule == Rule::SpecUnresolvedRef)
-            .expect("security.Label unresolved ref");
-        assert_eq!(unresolved.loc.as_ref().unwrap().line, 9);
+        for (key, line) in [("component.alpha", 4), ("component.beta", 5)] {
+            let key: EntityKey = key.parse().unwrap();
+            assert_eq!(ws.graph.entities[&key].loc.as_ref().unwrap().line, line);
+        }
     }
 }

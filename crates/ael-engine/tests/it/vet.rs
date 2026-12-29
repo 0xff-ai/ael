@@ -1,6 +1,6 @@
 use crate::open_engine;
 use ael_engine::{VetOptions, init_workspace_with_auto_ignores};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::TestRepo;
 
 #[test]
 fn vet_handles_empty_workspace_without_k_files() {
@@ -31,19 +31,17 @@ fn vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals
         )
         .write("src/core/sub/b.ts", "export const b = 2;\n");
     init_workspace_with_auto_ignores(repo.root(), Some("nested_demo"), &[], &[]).unwrap();
-    repo.spec(
-        "system.k",
-        &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core parent." }
-ael.Component("core_sub") {
-    title = "Core Sub", statement = "Nested child subsystem."
-    parent = ref.component("core"), uses = [ref.component("axios")]
-}
-ael.Component("axios") { title = "Axios", statement = "External HTTP client.", external = True }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("core_sub")) { code = [impl.glob("src/core/sub/**")] }
-impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
-"#),
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Core", statement = "Core parent.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+            ael.Component("core_sub") {
+                title = "Core Sub", statement = "Nested child subsystem."
+                parent = ref.Component("core"), uses = [ref.Extern("axios")]
+                binds = [impl.Bind {code = [impl.Glob("src/core/sub/**")]}]
+            }
+            ael.Extern("axios") { title = "Axios", statement = "External HTTP client.", binds = [impl.Bind {code = [impl.Package("axios")]}] }
+        "#,
     );
 
     let mut engine = open_engine(&repo);
@@ -69,29 +67,89 @@ impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
     assert_eq!(row("core_sub").owned_files, 2);
 }
 
+/// An erased import confirms a declared `uses` edge, but asks for no new one.
+#[test]
+fn erased_imports_confirm_declared_uses_without_adding_divergences() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("erased", &[])
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App", statement = "Caller."
+                    uses = [ref.Component("types")], forbids = [ref.Component("private")]
+                    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+                }
+                ael.Component("types") { title = "Types", statement = "Shared types.", binds = [impl.Bind {code = [impl.Glob("types/**")]}] }
+                ael.Component("private") { title = "Private", statement = "Implementation.", binds = [impl.Bind {code = [impl.Glob("private/**")]}] }
+
+                //- types/api.ts
+                export type Id = string;
+
+                //- private/api.ts
+                export type Secret = string;
+
+                //- app/main.ts
+                import type { Id } from '../types/api';
+                import type { Secret } from '../private/api';
+            "#,
+        );
+    let mut engine = open_engine(&repo);
+    let edges = |rows: &[ael_engine::VetEdgeRow]| -> Vec<_> {
+        rows.iter()
+            .map(|row| (row.from.clone(), row.to.clone()))
+            .collect()
+    };
+    let edge = |to: &str| ("app".to_owned(), to.to_owned());
+
+    let erased = engine.vet(&VetOptions::default()).unwrap();
+    assert_eq!(edges(&erased.agreements.items), [edge("types")]);
+    assert!(edges(&erased.divergences.items).is_empty());
+    assert!(erased.absences.items.is_empty());
+    assert!(erased.failing_forbids.items.is_empty());
+
+    // The contract lists source imports, so an erased one stays visible to a reader.
+    let contract = engine.edit_contracts(&["app/main.ts".into()]).unwrap();
+    let wire = serde_json::to_value(contract).unwrap();
+    assert_eq!(
+        wire["items"][0]["contract"]["dependencies"][0]["observed_import_lines"],
+        serde_json::json!([1])
+    );
+
+    repo.write(
+        "app/main.ts",
+        "import type { Id } from '../types/api';\nimport { type Secret } from '../private/api';\n",
+    );
+    let inline = open_engine(&repo).vet(&VetOptions::default()).unwrap();
+    assert_eq!(edges(&inline.divergences.items), [edge("private")]);
+    assert_eq!(inline.failing_forbids.items.len(), 1);
+}
+
 #[test]
 fn vet_notes_umbrella_header_mediated_c_absences() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("c_umbrella", &[])
-        .write("src/b.h", "int b_fn(void);\n")
-        .write("src/server.h", "#include \"b.h\"\n")
-        .write(
-            "src/a.c",
-            "#include \"server.h\"\nint a_fn(void) { return b_fn(); }\n",
-        )
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("comp_a") {
-    title = "A", statement = "Calls B through umbrella header."
-    uses = [ael.Use(ref.component("comp_b")) { purpose = "Runtime call via server.h." }]
-}
-ael.Component("comp_b") { title = "B", statement = "B header." }
-ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
-impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
-impl.Bind(ref.component("comp_b")) { code = [impl.glob("src/b.h")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
-"#),
+        .write_fixture(
+            r#"
+                //- src/b.h
+                int b_fn(void);
+
+                //- src/server.h
+                #include "b.h"
+
+                //- src/a.c
+                #include "server.h"
+                int a_fn(void) { return b_fn(); }
+
+                //- .ael/system.k
+                ael.Component("comp_a") {
+                    title = "A", statement = "Calls B through umbrella header."
+                    uses = [ref.Component("comp_b", purpose = "Runtime call via server.h.")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a.c")]}]
+                }
+                ael.Component("comp_b") { title = "B", statement = "B header.", binds = [impl.Bind {code = [impl.Glob("src/b.h")]}] }
+                ael.Component("umbrella") { title = "Umbrella", statement = "Shared header.", binds = [impl.Bind {code = [impl.Glob("src/server.h")]}] }
+            "#,
         );
 
     let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
@@ -102,4 +160,44 @@ impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
         .find(|row| row.from == "comp_a" && row.to == "comp_b")
         .unwrap();
     assert_eq!(absence.transitive, 1);
+}
+
+#[test]
+fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("shared_id", &[])
+        .write_fixture(
+            r#"
+                //- src/api.ts
+                import { put } from './store';
+                export const api = put;
+
+                //- src/store.ts
+                export const put = 1;
+
+                //- .ael/system.k
+                ael.Interface("store") { title = "Store", statement = "Accepts jobs.", mechanism = "api" }
+                ael.Component("store") {
+                    title = "Store"
+                    statement = "Stores jobs."
+                    implements = [ref.Interface("store")]
+                    binds = [impl.Bind {code = [impl.Glob("src/store.ts")]}]
+                }
+                ael.Component("api") {
+                    title = "API"
+                    statement = "Submits jobs."
+                    uses = [ref.Interface("store")]
+                    binds = [impl.Bind {code = [impl.Glob("src/api.ts")]}]
+                }
+            "#,
+        );
+    let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
+    assert!(report.agreements.items.is_empty());
+    let undeclared: Vec<_> = report
+        .divergences
+        .items
+        .iter()
+        .map(|row| (row.from.as_str(), row.to.as_str()))
+        .collect();
+    assert_eq!(undeclared, [("api", "store")]);
 }

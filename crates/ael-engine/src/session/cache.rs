@@ -1314,17 +1314,15 @@ mod tests {
     fn shared_engine_cache_reuses_workspace_index_and_propagates_edits() {
         let mut repo = ael_testkit::TestRepo::new();
         repo.with_kcl_mod("shared", &[]);
-        repo.spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core module.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 
-ael.Component("core") { title = "Core", statement = "Core module." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-"#,
+                //- src/lib.rs
+                pub fn alpha() -> i32 { 1 }
+            "#,
         );
-        repo.write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();
@@ -1393,23 +1391,29 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
             "[package]\nname = \"ws_gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("ws_gen", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("a") { title = "A", statement = "A.", uses = [ref.component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub mod a;\npub mod b;\n")
-        .write(
-            "src/a.rs",
-            "use crate::b::helper;\npub fn run() { helper(); }\n",
-        )
-        .write("src/b.rs", "pub fn helper() {}\n");
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") {
+                    title = "A"
+                    statement = "A."
+                    uses = [ref.Component("b")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")]}]
+                }
+                ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
+
+                //- src/lib.rs
+                pub mod a;
+                pub mod b;
+
+                //- src/a.rs
+                use crate::b::helper;
+                pub fn run() { helper(); }
+
+                //- src/b.rs
+                pub fn helper() {}
+            "#,
+        );
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();
@@ -1425,31 +1429,33 @@ impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
         let gen1 = checker.live.workspace_generation;
 
         // Reader compiles an intermediate workspace W2 while checker still holds W1.
-        repo.spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("a") { title = "A", statement = "A v2.", uses = [ref.component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-"#,
-            ),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") {
+                    title = "A"
+                    statement = "A v2."
+                    uses = [ref.Component("b")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")]}]
+                }
+                ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
+            "#,
         );
         let _ = reader.map().unwrap();
 
         // Now add a `forbids` violation in W3 with zero source edits. Checker must invalidate
         // `clean_sources` via monotonic `workspace_generation` (never raw pointer identity).
-        repo.spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("a") { title = "A", statement = "A v3.", forbids = [ref.component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-"#,
-            ),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") {
+                    title = "A"
+                    statement = "A v3."
+                    forbids = [ref.Component("b")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")]}]
+                }
+                ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
+            "#,
         );
         let after = checker
             .check(&crate::CheckOptions {
@@ -1476,16 +1482,15 @@ impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
             "[package]\nname = \"vet_race\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("vet_race", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub fn run() {}\n");
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+
+                //- src/lib.rs
+                pub fn run() {}
+            "#,
+        );
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();

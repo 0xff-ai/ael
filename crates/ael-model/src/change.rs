@@ -1,13 +1,12 @@
 //! Pure graph-level `Change` migration rules: reference validation, `arch/deprecated-caller`
-//! base-revision inbound deprecation ratchet, `lint/challenged-assumption` tracking, and scoped
-//! self-expiring rule waivers.
+//! base-revision inbound deprecation ratchet, and scoped self-expiring rule waivers.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, SourceLoc};
-use crate::entity::{AssumptionStatus, EntityKey};
+use crate::entity::EntityKey;
 use crate::graph::{EdgeRel, Graph};
 use crate::rule::Rule;
 use crate::workspace::{Change, WaiverRule, Workspace};
@@ -43,18 +42,15 @@ pub struct ChangeReport {
 }
 
 impl Change {
-    /// Validate this [`Change`]'s entity references and ensure every waiver names a valid waivable rule slug.
+    /// Validate this [`Change`]'s entity references and ensure every waiver names a valid waivable rule ID.
     #[must_use]
     pub fn validate_against(&self, graph: &Graph) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
-        let loc = self.source_file.as_ref().map(|file| SourceLoc {
-            file: file.clone(),
-            line: 1,
-        });
+        let declaration = &self.locs.declaration;
 
-        for (field, targets) in [
-            ("motivated_by", &self.motivated_by),
-            ("deprecates", &self.deprecates),
+        for (field, targets, locs) in [
+            ("motivated_by", &self.motivated_by, &self.locs.motivated_by),
+            ("deprecates", &self.deprecates, &self.locs.deprecates),
         ] {
             for target in targets {
                 if !graph.entities.contains_key(target) {
@@ -66,14 +62,18 @@ impl Change {
                                 self.id
                             ),
                         )
-                        .with_loc(loc.clone()),
+                        .with_loc(locs.get(target).or(declaration.as_ref()).cloned()),
                     );
                 }
             }
         }
 
-        for waiver in &self.waivers {
-            if let Some(diag) = waiver.rule.validate(&self.id, loc.clone()) {
+        for (index, waiver) in self.waivers.iter().enumerate() {
+            let locs = self.locs.waivers.get(index);
+            let loc = locs
+                .and_then(|locs| locs.declaration.as_ref())
+                .or(declaration.as_ref());
+            if let Some(diag) = waiver.rule.validate(&self.id, loc.cloned()) {
                 diagnostics.push(diag);
             }
             if waiver.scope.is_empty() {
@@ -85,7 +85,7 @@ impl Change {
                             self.id, waiver.rule
                         ),
                     )
-                    .with_loc(loc.clone()),
+                    .with_loc(loc.cloned()),
                 );
             }
             for scope_key in &waiver.scope {
@@ -98,7 +98,11 @@ impl Change {
                                 self.id, scope_key
                             ),
                         )
-                        .with_loc(loc.clone()),
+                        .with_loc(
+                            locs.and_then(|locs| locs.scope.get(scope_key))
+                                .or(loc)
+                                .cloned(),
+                        ),
                     );
                 }
             }
@@ -142,12 +146,8 @@ impl Change {
                         .entities
                         .get(&edge.src)
                         .and_then(|e| e.loc.clone())
-                        .or_else(|| {
-                            self.source_file.as_ref().map(|file| SourceLoc {
-                                file: file.clone(),
-                                line: 1,
-                            })
-                        });
+                        .or_else(|| self.locs.deprecates.get(deprecated_key).cloned())
+                        .or_else(|| self.locs.declaration.clone());
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::ArchDeprecatedCaller,
@@ -168,43 +168,13 @@ impl Change {
 }
 
 impl Workspace {
-    /// Validate active [`Change`] references and ensure every waiver names a valid waivable rule slug.
+    /// Validate active [`Change`] references and ensure every waiver names a valid waivable rule ID.
     #[must_use]
     pub fn validate_changes(&self) -> Vec<Diagnostic> {
         self.active_changes
             .iter()
             .flat_map(|chg| chg.validate_against(&self.graph))
             .collect()
-    }
-
-    /// Enforce `lint/challenged-assumption`: every challenged `Assumption` must have at least one
-    /// active [`Change`] listing it in `motivated_by`.
-    #[must_use]
-    pub fn evaluate_challenged_assumptions(&self) -> Vec<Diagnostic> {
-        let motivated: BTreeSet<&EntityKey> = self
-            .active_changes
-            .iter()
-            .flat_map(|chg| chg.motivated_by.iter())
-            .collect();
-
-        let mut diagnostics = Vec::new();
-        for (key, entity) in &self.graph.entities {
-            let Some(asm) = entity.as_assumption() else {
-                continue;
-            };
-            if asm.status != AssumptionStatus::Challenged || motivated.contains(key) {
-                continue;
-            }
-            diagnostics.push(
-                Diagnostic::new(
-                    Rule::LintChallengedAssumption,
-                    format!("{key} is marked `challenged` with no active `Change` motivated by it"),
-                )
-                .with_entity(key.clone())
-                .with_loc(entity.loc.clone()),
-            );
-        }
-        diagnostics
     }
 
     /// Apply scoped waivers from `self.active_changes` to `diagnostics`, removing waived diagnostics

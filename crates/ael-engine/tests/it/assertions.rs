@@ -1,4 +1,4 @@
-//! Stable diagnostic assertion helpers bound via `impl.file(...)` in `.ael/system.k`
+//! Stable diagnostic assertion helpers bound via `impl.File(...)` in `.ael/system.k`
 //! so weakening assertion primitives fails `drift/verifier-modified`.
 
 use std::fmt::Debug;

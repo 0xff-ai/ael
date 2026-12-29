@@ -6,8 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::core::ImportFlags;
-use ael_ast::model::{ImportResolution, TypeOnlyOrigin};
+use ael_ast::model::ImportResolution;
 use ael_ast::resolve::LookupMode;
 use ael_ast::{IgnoreFilter, NamedImport, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
@@ -19,12 +18,12 @@ use anyhow::Result;
 use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
 use crate::drift::anchors::governing_decision;
 use crate::drift::git_drift::RevisionPins;
-use crate::drift::pin::{PinnedCoverage, SignatureGroups};
+use crate::drift::pin::SignatureGroups;
 use crate::drift::pipeline::ChangeEvidence;
 use crate::git::{DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::PINS_REL_PATH;
 
-/// Comparison base for live signature and `@ael-label` critical-section drift checks.
+/// Comparison base for live signature drift checks.
 #[derive(Debug, Clone, Copy)]
 pub struct DriftBase<'a> {
     pub rev: &'a GitRev,
@@ -70,12 +69,11 @@ pub(crate) struct CodeVerifyOutcome {
     pub changed_files: Option<Vec<String>>,
 }
 
-/// Mode distinguishing live-workspace drift checks against a base `SymbolIndex` + `PinnedCoverage`
-/// from two-revision `ael diff` checks that already hold a bound `before` workspace.
+/// Mode distinguishing live-workspace drift checks against a base `SymbolIndex` from
+/// two-revision `ael diff` checks that already hold a bound `before` workspace.
 pub(crate) enum DriftMode<'a> {
     Workspace {
         before: &'a SymbolIndex,
-        pinned_coverage: &'a PinnedCoverage,
     },
     Revisions {
         before: &'a BoundWorkspace<'a>,
@@ -100,15 +98,11 @@ impl<'a> CodeDriftComparer<'a> {
         base: &'a GitRev,
         before: &'a SymbolIndex,
         after: &'a BoundWorkspace<'a>,
-        pinned_coverage: &'a PinnedCoverage,
     ) -> Self {
         Self {
             repo_root,
             base,
-            mode: DriftMode::Workspace {
-                before,
-                pinned_coverage,
-            },
+            mode: DriftMode::Workspace { before },
             after,
         }
     }
@@ -142,8 +136,7 @@ impl<'a> CodeDriftComparer<'a> {
         }
     }
 
-    /// Run live workspace signature and `@ael-label` drift checks for `changed_files` relative
-    /// to `self.base`.
+    /// Run live workspace signature drift checks for `changed_files` relative to `self.base`.
     pub(crate) fn check_base_drift(
         &self,
         changed_files: Vec<String>,
@@ -151,38 +144,24 @@ impl<'a> CodeDriftComparer<'a> {
         diagnostics: &mut Vec<Diagnostic>,
         groups: &mut SignatureGroups,
     ) {
-        let DriftMode::Workspace {
-            before,
-            pinned_coverage,
-        } = self.mode
-        else {
-            unreachable!("workspace drift requires pin coverage")
+        let DriftMode::Workspace { before } = self.mode else {
+            unreachable!("workspace drift requires a base index")
         };
         let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
-        evidence
-            .semantic_changes(&pinned_coverage.labels)
-            .apply_check_policy(evidence.base, self.after, pin, diagnostics, groups);
+        evidence.semantic_changes().apply_check_policy(
+            evidence.base,
+            self.after,
+            pin,
+            diagnostics,
+            groups,
+        );
     }
 
     fn has_potential_base_drift(&self, ignore: &IgnoreFilter, pin: Option<&Pinfile>) -> bool {
-        let has_labels = self.after.graph().impl_bindings.values().any(|binding| {
-            binding.code_label_refs().next().is_some()
-                || binding
-                    .verifiers
-                    .iter()
-                    .any(|check| matches!(check, ael_model::VerifierRef::Label(_)))
-        });
-        let mut files: BTreeSet<_> = self.after.concrete_files().collect();
-        if has_labels {
-            files.extend(
-                self.before_index()
-                    .labels()
-                    .iter()
-                    .chain(self.after.index().labels())
-                    .map(|label| label.file.as_str()),
-            );
-        }
-        let files: Vec<_> = files
+        let files: Vec<_> = self
+            .after
+            .concrete_files()
+            .collect::<BTreeSet<_>>()
             .into_iter()
             .filter(|file| {
                 self.after.index().is_enabled_source(file)
@@ -325,14 +304,14 @@ impl ForbiddenBoundary {
     }
 
     pub(crate) fn governing_decisions(&self, graph: &Graph) -> Vec<GoverningDecision> {
-        let per: Vec<_> = self
+        let per = self
             .origin
             .entry
             .per
-            .iter()
-            .map(ael_model::ForbidRule::key)
-            .collect();
-        let mut keys: BTreeSet<_> = per
+            .as_ref()
+            .map(ael_model::ForbidRule::key);
+        // A bare forbid cites no rule, so no decision explains it.
+        let keys: BTreeSet<_> = per
             .iter()
             .flat_map(|target| graph.incoming(target))
             .filter(|edge| {
@@ -342,25 +321,6 @@ impl ForbiddenBoundary {
             .map(|edge| &edge.src)
             .chain(per.iter().filter(|key| key.kind == EntityKind::Decision))
             .collect();
-        if per.is_empty() {
-            // A bare forbid has no cited policy. A decision governing its declared target
-            // can explain the boundary when the decision is itself motivated by a constraint.
-            keys.extend(
-                graph
-                    .incoming(&self.origin.entry.key())
-                    .iter()
-                    .filter(|edge| {
-                        edge.rel == EdgeRel::Affects && edge.src.kind == EntityKind::Decision
-                    })
-                    .filter(|edge| {
-                        graph.outgoing(&edge.src).iter().any(|motivation| {
-                            motivation.rel == EdgeRel::MotivatedBy
-                                && motivation.dst.kind == EntityKind::Constraint
-                        })
-                    })
-                    .map(|edge| &edge.src),
-            );
-        }
         keys.into_iter()
             .filter_map(|key| governing_decision(graph, key))
             .collect()
@@ -696,7 +656,7 @@ impl<'a> BoundWorkspace<'a> {
     }
 
     /// Verify workspace source anchors, `.ael/ael.pins`, ownership/drift rules, forbidden source
-    /// imports, and signature/label drift relative to `base`.
+    /// imports, and signature drift relative to `base`.
     #[must_use]
     #[cfg(any(test, feature = "test-support"))]
     pub fn verify_code(&self, base: &DriftBase<'_>, ignore: &IgnoreFilter) -> Vec<Diagnostic> {
@@ -732,10 +692,10 @@ impl<'a> BoundWorkspace<'a> {
         } else {
             self.verify_anchors_expecting_source(expect_source)
         };
-        let (pinned_coverage, mut groups) = if let Some(pin) = loaded_pin {
+        let mut groups = if let Some(pin) = loaded_pin {
             let outcome = self.verify_pins(pin);
             diagnostics.extend(outcome.diagnostics);
-            (outcome.coverage, outcome.groups)
+            outcome.groups
         } else {
             if let Err(err) = &pins {
                 let is_legacy = crate::spec_fs::SpecDir::is_legacy_lock_error(err);
@@ -756,7 +716,7 @@ impl<'a> BoundWorkspace<'a> {
             } else if self.has_inventory() {
                 diagnostics.extend(self.missing_pin_diagnostic());
             }
-            (PinnedCoverage::default(), SignatureGroups::default())
+            SignatureGroups::default()
         };
 
         let mut forbidden_imports = ForbiddenImports::default();
@@ -786,7 +746,7 @@ impl<'a> BoundWorkspace<'a> {
                     base,
                     ignore,
                     loaded_pin,
-                    (&pinned_coverage, &mut groups),
+                    &mut groups,
                     clean,
                     &mut diagnostics,
                 ) {
@@ -816,14 +776,14 @@ impl<'a> BoundWorkspace<'a> {
     }
 
     /// One `pin/needs-update` warning when `.ael/ael.pins` is missing but the spec binds
-    /// signatures, verifiers, or labels that it would record.
+    /// signatures or verifiers that it would record.
     fn missing_pin_diagnostic(&self) -> Option<Diagnostic> {
         let unpinned = self.verify_pins(&Pinfile::new()).diagnostics.len();
         (unpinned > 0).then(|| {
             Diagnostic::new(
                 Rule::PinNeedsUpdate,
                 format!(
-                    "`{PINS_REL_PATH}` is missing. The spec binds {unpinned} signature(s), verifier(s), or label(s) that are not pinned. Run `ael pin`."
+                    "`{PINS_REL_PATH}` is missing. The spec binds {unpinned} signature(s) or verifier(s) that are not pinned. Run `ael pin`."
                 ),
             )
         })
@@ -832,7 +792,7 @@ impl<'a> BoundWorkspace<'a> {
     pub(super) fn unowned_source(&self, file: &str, prefix: &str) -> Diagnostic {
         let mut message = if crate::anchor_recipe::file_only(self.index(), file) {
             format!(
-                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind by file with `{}`",
+                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind the file in the component that owns it: `binds = [impl.Bind {{code = [{}]}}]`",
                 crate::anchor_recipe::file_recipe(file)
             )
         } else {
@@ -1032,9 +992,8 @@ impl<'a> BoundWorkspace<'a> {
         let mut inline_hits = BTreeMap::new();
         let mut mixed_cache = MixedFileCache::default();
         for span in self.index().file_imports(file) {
-            // A proven typing guard is type-only: it never runs at runtime, so it
-            // cannot violate a runtime dependency firewall.
-            if self.index().import_type_only_origin(span) == TypeOnlyOrigin::ProvenTypingGuard {
+            // `forbids` covers dependencies that exist when the program runs.
+            if span.is_erased_import() {
                 continue;
             }
             let inline = span.is_inline_import();
@@ -1065,9 +1024,6 @@ impl<'a> BoundWorkspace<'a> {
                     let Some((declared_by, entry)) = forbids.origin(target) else {
                         continue;
                     };
-                    if exempt_type_only_import(span, entry) {
-                        continue;
-                    }
                     let pair = (*source, declared_by, entry);
                     if inline {
                         ForbiddenHit::record(
@@ -1179,22 +1135,13 @@ impl<'a> BoundWorkspace<'a> {
             components,
         } = cache;
         let forbids = graph.component_forbids(source);
-        let forbidden = |span: &SymbolSpan, target: &&EntityKey| {
-            *target != source
-                && forbids
-                    .origin(target)
-                    .is_some_and(|(_, entry)| !exempt_type_only_import(span, entry))
-        };
+        let forbidden = |target: &&EntityKey| *target != source && forbids.origin(target).is_some();
         let violating: Vec<_> = self
             .index()
             .file_named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
-            .filter(|import| {
-                self.import_components(import.span)
-                    .keys()
-                    .any(|target| forbidden(import.span, target))
-            })
+            .filter(|import| self.import_components(import.span).keys().any(forbidden))
             .collect();
         let needs_value = violating
             .iter()
@@ -1263,9 +1210,7 @@ impl<'a> BoundWorkspace<'a> {
             let targets = components
                 .entry(std::ptr::from_ref(import.span))
                 .or_insert_with(|| self.import_components(import.span));
-            if targets.keys().any(|target| forbidden(import.span, target))
-                || !self.declares_all(import.span, &facade_names)
-            {
+            if targets.keys().any(forbidden) || !self.declares_all(import.span, &facade_names) {
                 continue;
             }
             if let Some((target, _)) = targets.iter().find(|(target, precedence)| {
@@ -1304,7 +1249,7 @@ impl<'a> BoundWorkspace<'a> {
         base: &DriftBase<'_>,
         ignore: &IgnoreFilter,
         pin: Option<&Pinfile>,
-        (pinned_coverage, groups): (&PinnedCoverage, &mut SignatureGroups),
+        groups: &mut SignatureGroups,
         clean: Option<&mut CleanSources>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Option<Vec<String>>> {
@@ -1325,13 +1270,7 @@ impl<'a> BoundWorkspace<'a> {
             }
         };
 
-        let comparer = CodeDriftComparer::for_workspace(
-            repo_root,
-            base.display_rev,
-            before,
-            self,
-            pinned_coverage,
-        );
+        let comparer = CodeDriftComparer::for_workspace(repo_root, base.display_rev, before, self);
         // A worktree status can only select which source files to compare. When the complete
         // set of relevant anchor files cannot produce drift, no subset from Git can produce it.
         if base.cached_index.is_some() {
@@ -1371,11 +1310,4 @@ impl<'a> BoundWorkspace<'a> {
 fn is_type_reference(span: &SymbolSpan) -> bool {
     span.import_ref()
         .is_some_and(|import| import.mode == LookupMode::Type)
-}
-
-fn exempt_type_only_import(span: &SymbolSpan, entry: &ael_model::ComponentForbid) -> bool {
-    entry.allow_explicit_type_only_imports
-        && span
-            .import_ref()
-            .is_some_and(|import| import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL))
 }

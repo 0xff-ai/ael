@@ -37,9 +37,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
-use ael_model::{
-    ComponentForbid, ComponentUse, ConfigGateSpec, EntityKind, ParsedBound, ParsedTradeoff,
-};
+use ael_model::{ComponentForbid, ComponentUse, Entity, EntityKind, ParsedTradeoff, Regime};
 use askama::Template;
 use itertools::Itertools as _;
 
@@ -50,15 +48,12 @@ pub(crate) use ael_engine::render::{code_list, md_cell};
 pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
     match kind {
         EntityKind::Requirement => "Requirement",
-        EntityKind::Constraint => "Constraint",
         EntityKind::Invariant => "Invariant",
-        EntityKind::Measure => "Measure",
         EntityKind::Component => "Component",
         EntityKind::Interface => "Interface",
         EntityKind::State => "State",
         EntityKind::Operation => "Operation",
         EntityKind::Flow => "Flow",
-        EntityKind::Config => "Config",
         EntityKind::Decision => "Decision",
         EntityKind::Tradeoff => "Tradeoff",
         EntityKind::Assumption => "Assumption",
@@ -89,52 +84,36 @@ struct CompileWarningTemplate<'a> {
     compile_errors: &'a [String],
 }
 
-/// Format a [`ConfigGateSpec`] with optional default and timing metadata.
-#[must_use]
-fn format_config_gate(gate: &ConfigGateSpec) -> String {
-    let mut meta = Vec::new();
-    if let Some(default_val) = &gate.default_value {
-        meta.push(format!("default: {default_val}"));
-    }
-    if let Some(set_at) = &gate.set_at {
-        meta.push(format!("set_at: {set_at}"));
-    }
-    let values = gate.gate.any_of.join(", ");
-    if meta.is_empty() {
-        format!("`{}` in [{values}]", gate.gate.config)
-    } else {
-        format!("`{}` in [{values}] ({})", gate.gate.config, meta.join(", "))
-    }
+/// Format a [`Regime`] as a condition: `` `mode` is `a`, `b` or `c` and `level` is `d` ``.
+fn format_regime(regime: &Regime) -> String {
+    regime
+        .fields()
+        .iter()
+        .map(|(field, values)| {
+            let quoted: Vec<_> = values.iter().map(|value| format!("`{value}`")).collect();
+            let alternatives = match quoted.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+                _ => quoted.concat(),
+            };
+            format!("`{field}` is {alternatives}")
+        })
+        .join(" and ")
 }
 
-/// Format a slice of [`ConfigGateSpec`] entries joined by ` && `.
-#[must_use]
-fn format_config_gates(gates: &[ConfigGateSpec]) -> String {
-    gates.iter().map(format_config_gate).join(" && ")
-}
-
-fn threshold(bound: &ParsedBound) -> String {
-    let mut text = format!("{} {}", bound.bound.op, bound.bound.limit);
-    if let Some(unit) = &bound.unit {
-        let _ = write!(text, " {unit}");
+/// Regimes in which a guarantee holds, or `None` if it always holds.
+fn holds_in_detail(regimes: &BTreeSet<Regime>) -> Option<DetailItem> {
+    let mut conditions: Vec<String> = regimes.iter().map(format_regime).collect();
+    match conditions.len() {
+        0 => None,
+        1 => Some(DetailItem::line(format!(
+            "holds only when {}",
+            conditions.remove(0)
+        ))),
+        _ => Some(DetailItem::unordered(
+            "holds only when any of these is true:",
+            conditions,
+        )),
     }
-    if let Some(workload) = &bound.bound.workload {
-        let _ = write!(text, " (workload: {workload})");
-    }
-    text
-}
-
-fn format_bound_inline(bound: &ParsedBound, show_owner: bool) -> String {
-    let expression = format!("`{}` {}", bound.bound.measure, threshold(bound));
-    if show_owner {
-        format!("`{}` bounds {expression}", bound.owner)
-    } else {
-        expression
-    }
-}
-
-fn format_measure_bound_inline(bound: &ParsedBound) -> String {
-    format!("`{}` {}", bound.owner, threshold(bound))
 }
 
 /// Format a set of items distinguishing direct members from transitive members.
@@ -142,20 +121,14 @@ fn format_measure_bound_inline(bound: &ParsedBound) -> String {
 fn format_direct_and_transitive<T: Ord + fmt::Display>(
     direct: &BTreeSet<T>,
     all: &BTreeSet<T>,
-    backtick: bool,
 ) -> String {
     let formatted: Vec<String> = all
         .iter()
         .map(|item| {
-            let base = if backtick {
+            if direct.contains(item) {
                 format!("`{item}`")
             } else {
-                item.to_string()
-            };
-            if direct.contains(item) {
-                base
-            } else {
-                format!("{base} (transitive)")
+                format!("`{item}` (transitive)")
             }
         })
         .collect();
@@ -210,18 +183,10 @@ pub(super) fn tradeoff_details(trd: &ParsedTradeoff) -> Vec<DetailItem> {
         )));
     }
     for side in &trd.spec.sides {
-        let children = if side.measures.is_empty() {
-            Vec::new()
-        } else {
-            vec![format!("measures: {}", code_list(&side.measures))]
-        };
-        details.push(DetailItem::unordered(
-            format!(
-                "side `{}` [{}]: {}",
-                side.item, side.direction, side.explanation
-            ),
-            children,
-        ));
+        details.push(DetailItem::line(format!(
+            "side `{}` [{}]: {}",
+            side.item, side.direction, side.explanation
+        )));
     }
     if !trd.spec.assumes.is_empty() {
         details.push(DetailItem::line(format!(
@@ -275,9 +240,6 @@ pub(super) fn render_tradeoff_body(
             "  - `{}` (**{}**): {}",
             side.item, side.direction, side.explanation
         );
-        if !side.measures.is_empty() {
-            let _ = writeln!(out, "    - **Measures:** {}", code_list(&side.measures));
-        }
     }
     if !trd.spec.assumes.is_empty() {
         let _ = writeln!(out, "- **Assumes:** {}", code_list(&trd.spec.assumes));
@@ -298,40 +260,30 @@ pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
     out.push('\n');
 }
 
-/// Format a [`ComponentUse`] dependency context suffix (`[via: ...; parts: ...] — purpose`).
-///
-/// Returns an empty string when the entry has no annotations (`is_bare()`).
-#[must_use]
-fn format_component_use_context(entry: &ComponentUse, backtick: bool) -> String {
-    let mut meta = Vec::new();
-    if !entry.via.is_empty() {
-        let via = format_ref_list(&entry.via, backtick);
-        meta.push(format!("via: {via}"));
-    }
-    if !entry.parts.is_empty() {
-        let parts = format_ref_list(&entry.parts, backtick);
-        meta.push(format!("parts: {parts}"));
-    }
-    let mut out = String::new();
-    if !meta.is_empty() {
-        let _ = write!(out, " [{}]", meta.join("; "));
-    }
-    if let Some(purpose) = entry.purpose.as_deref()
-        && !purpose.is_empty()
-    {
-        let _ = write!(out, " — {purpose}");
-    }
-    out
+/// ` [owner: <component>]` for an operation or state, and nothing for every other kind.
+fn owner_tag(entity: &Entity) -> String {
+    entity
+        .owner()
+        .map(|owner| format!(" [owner: {}]", owner.key().id))
+        .unwrap_or_default()
 }
 
-/// Format a [`ComponentUse`] entry as a single compact line (`` `target` [via: ...; parts: ...] — purpose``).
+/// Format a [`ComponentUse`] dependency context suffix (`— purpose`).
+///
+/// Returns an empty string when the entry has no context (`has_context()`).
+#[must_use]
+fn format_component_use_context(entry: &ComponentUse) -> String {
+    entry
+        .purpose
+        .as_deref()
+        .map(|purpose| format!(" — {purpose}"))
+        .unwrap_or_default()
+}
+
+/// Format a [`ComponentUse`] entry as a single compact line (`` `target` — purpose``).
 #[must_use]
 fn format_component_use_inline(entry: &ComponentUse) -> String {
-    format!(
-        "`{}`{}",
-        entry.target,
-        format_component_use_context(entry, true)
-    )
+    format!("`{}`{}", entry.target, format_component_use_context(entry))
 }
 
 fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {
@@ -344,16 +296,13 @@ fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {
 
 /// Format a [`ComponentForbid`] prohibition context suffix (`[per: ...] — reason`).
 ///
-/// Returns an empty string when the entry has no annotations (`is_bare()`).
+/// Returns an empty string when the entry has no context (`has_context()`).
 #[must_use]
 fn format_component_forbid_context(entry: &ComponentForbid, backtick: bool) -> String {
     let mut out = String::new();
-    if entry.allow_explicit_type_only_imports {
-        out.push_str(" [allows explicit type-only imports/exports]");
-    }
-    if !entry.per.is_empty() {
-        let rules = format_ref_list(&entry.per, backtick);
-        let _ = write!(out, " [per: {rules}]");
+    if let Some(rule) = &entry.per {
+        let rule = format_ref_list(std::slice::from_ref(rule), backtick);
+        let _ = write!(out, " [per: {rule}]");
     }
     if let Some(reason) = entry.reason.as_deref()
         && !reason.is_empty()
@@ -417,8 +366,4 @@ fn git_status(git: &ael_engine::GitHistoryStatus) -> String {
 
 fn cycle_marker(in_cycle: bool) -> &'static str {
     if in_cycle { "yes" } else { "—" }
-}
-
-fn alternatives(values: &[String]) -> String {
-    values.iter().map(|value| format!("`{value}`")).join(" or ")
 }

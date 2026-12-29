@@ -30,7 +30,6 @@ pub static META: LanguageMeta = LanguageMeta {
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     collapse_build_variants: false,
-    label_comment_forms: &["// @ael-label <tag>", "/// @ael-label <tag>"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:blood\"]` under `[ael]` in `.ael/kcl.mod`.",
         "Use the active namespace and owner: `shop.cart.Line.total` or `shop::cart::Line::total`. Bind `test \"empty cart\"` as `shop.cart.empty_cart`, or `shop.cart.test.empty_cart` if the file already declares that name.",
@@ -645,7 +644,7 @@ impl Language for BloodLang {
             }
             tree = parse_input(&grammar, &text)?;
         }
-        // Use the same interpolation tree for references, verifier bodies and labels.
+        // Use the same interpolation tree for references and verifier bodies.
         if let Some(expanded) = references::expose_interpolations(&tree, &text)
             && let Some(parsed) = self.parse_source(path, &expanded)
             && (tree.root_node().has_error() || !parsed.root_node().has_error())
@@ -662,8 +661,6 @@ impl Language for BloodLang {
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules {
             comment_kinds: &["line_comment", "doc_comment"],
-            label_scope_kinds: &["fn_item", "test_item"],
-            anonymous_scope_kinds: &["closure"],
             hidden_literal_kinds: &[
                 "string_content",
                 "escape_sequence",

@@ -14,16 +14,16 @@ If `.ael/` is missing or has no `.k` spec yet, report the absence. Follow `ael s
 ## Before editing
 
 1. From the repository root, run `ael map` and `ael check </dev/null`. If the baseline exits 3 (`spec/readonly`), report pending `.ael/` edits. Write nothing until the user resolves them or confirms work may proceed with them pending. Confirmation never authorizes acceptance. Record existing findings and leave unrelated drift alone.
-2. Run `ael contract <file>` before editing each path, including tests and planned files. Repeat as the patch grows. Note ownership, forbidden imports and effects, pinned signatures, pinned `@ael-label` sections and bound verifiers. Report unbound production files.
+2. Run `ael contract <file>` before editing each path, including tests and planned files. Repeat as the patch grows. Note ownership, forbidden imports, pinned signatures and bound verifiers. Report unbound production files.
 3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Review the rationale and rejected alternatives. For new capabilities or changed promises, also run `ael inspect --kind requirement` and `ael inspect --kind decision`.
 
    Read active `Change` files in `.ael/changes/*.k` (and check `ael history <id>`). A `Waiver` relaxes only its named rule within its scope. `deprecates` blocks new callers. Proposals and pending tasks grant no authority to break active commitments.
 
-4. Read code and test assertions on both sides of each boundary. What promise could a local edit silently break? After a timeout, can the caller safely retry? Trace failure paths even when signatures stay unchanged. Unchecked commitments still apply.
+4. Read code and test assertions on both sides of each boundary. What promise could a local edit silently break? After a timeout, can the caller safely retry? Does it change what survives a failure, what a concurrent reader sees or how old a copy can be? Compare that with the `guarantees` that `ael inspect <id>` prints for each state you touch. Trace failure paths even when signatures stay unchanged. Unchecked commitments still apply.
 
 ## Implement
 
-5. Keep `.ael/`, its pin file, pinned signatures, `@ael-label` sections and bound verifiers read-only. Never run `ael pin` here or weaken a promise to silence a failure.
+5. Keep `.ael/`, its pin file, pinned signatures and bound verifiers read-only. Never run `ael pin` here or weaken a promise to silence a failure.
 
    If a protected revision is needed, including changes to `code` or `forbids`, check authorization. Without it, report the conflict, IDs and smallest necessary revision, then stop. With it, switch to `ael skill show edit`. Complete verification and handoff there without resuming routine coding.
 

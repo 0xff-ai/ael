@@ -4,6 +4,7 @@ import {
   type ComponentUse,
   EdgeRel,
   type EntityKey,
+  type FlowTrigger,
   type ResolvedAnchor,
   Rule,
   ShowReport,
@@ -38,13 +39,16 @@ export const CORE_EDGE_RELS = EdgeRel.options[0].options;
 
 export type CoreEdgeRel = (typeof CORE_EDGE_RELS)[number];
 
-type RulePrefix<Slug> = Slug extends `${infer Prefix}/${string}` ? Prefix : never;
+type RulePrefix<Id> = Id extends `${infer Prefix}/${string}` ? Prefix : never;
 export type RuleCategory = RulePrefix<Rule>;
 export const RuleCategory = z.enum([
   ...new Set(Rule.options.map((rule) => rule.split('/')[0] as RuleCategory)),
 ]);
 
-export const useTarget = (u: ComponentUse): EntityRef => ('target' in u ? u.target : u);
-export const forbidTarget = (f: ComponentForbid): EntityRef => ('target' in f ? f.target : f);
+export const useTarget = ({ kind, id }: ComponentUse): EntityRef => ({ kind, id });
+export const triggerSource = ({ kind, id }: FlowTrigger): EntityRef => ({ kind, id });
+export const forbidTarget = ({ kind, id }: ComponentForbid): EntityRef => ({ kind, id });
+export const isExplained = (f: ComponentForbid): boolean =>
+  f.per !== undefined || f.reason !== undefined;
 
-export { bodyOf, type KindBody, stepMeta } from './body';
+export { bodyOf, guaranteeAnswers, type KindBody, ownerOf } from './body';

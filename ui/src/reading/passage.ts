@@ -34,7 +34,7 @@ const FIELD_ORDER = [
 /** Body fields a diagram draws: they are one `diagram` field, placed together. */
 const DIAGRAMMED: Partial<Record<EntityKind, ReadonlySet<string>>> = {
   state: new Set(['phases', 'transitions']),
-  flow: new Set(['steps', 'trigger', 'watches', 'recovers']),
+  flow: new Set(['steps', 'triggered_by', 'recovers']),
   tradeoff: new Set(['sides', 'via']),
 };
 
@@ -101,6 +101,10 @@ export function kindFields(kind: EntityKind): FieldDef[] {
   if (cached !== undefined) return cached;
   const densities: Readonly<Record<string, Density>> = DENSITY[kind];
   const body = Object.keys(KIND_SPEC[kind].shape).filter((f) => !DIAGRAMMED[kind]?.has(f));
+  const bodyDefs = (keep: (f: string) => boolean): FieldDef[] =>
+    body.filter(keep).map((f) => bodyDef(f, densities[f] ?? 'full'));
+  // `holds_in` qualifies the statement, so it follows it.
+  const qualifies = (f: string): boolean => f === 'holds_in';
   const prose: ReadonlySet<string> = new Set(PROSE);
   const def = (id: (typeof FIELD_ORDER)[number]): FieldDef => ({
     id,
@@ -108,8 +112,10 @@ export function kindFields(kind: EntityKind): FieldDef[] {
     density: GENERIC_DENSITY[id],
   });
   const fields: FieldDef[] = [
-    ...PROSE.map(def),
-    ...body.map((f) => bodyDef(f, densities[f] ?? 'full')),
+    def('statement'),
+    ...bodyDefs(qualifies),
+    ...PROSE.filter((f) => f !== 'statement').map(def),
+    ...bodyDefs((f) => !qualifies(f)),
     ...(DIAGRAM_NAME[kind] === undefined ? [] : [def('diagram')]),
     ...FIELD_ORDER.filter((f) => !prose.has(f) && f !== 'diagram').map(def),
   ];
@@ -155,6 +161,7 @@ function presentDefinitions(d: ShowEntityDetail, groups: RelGroup[]): FieldDef[]
   const present = new Set<FieldId>(['id']);
   for (const f of PROSE) if (!isEmptyValue(entity[f])) present.add(f);
   for (const f of [
+    ...sheet.heading,
     ...sheet.prose.map((p) => p.field),
     ...sheet.table.map((r) => r.field),
     ...sheet.section,

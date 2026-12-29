@@ -10,40 +10,39 @@ Look for reasoning in architecture decision records (ADRs), pull request discuss
 
 | Claim | Evidence to look for |
 | --- | --- |
-| `Requirement` | An outcome that a caller relies on across implementations. |
-| `Constraint` | A platform, policy or compatibility limit in CI, manifests or wire schemas. |
-| `Invariant` | A property a regression test, crash test or safety comment protects. |
-| `Measure` and `Bound` | A measured quantity and an explicit budget, quota or threshold with units. |
+| `Requirement` | An outcome that a caller relies on across implementations, including a latency or throughput target. A condition someone imposes: a platform in the CI matrix, a supported version in a manifest, a policy document. |
+| `Invariant` | A property a regression test, crash test or safety comment protects. A limit that one step can break: a quota in a manifest, or compatibility with a wire schema or file format. |
 | `Decision` | A choice still in force and the reason it shapes today's boundaries. |
 
-Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
+`ael doc authoring` has the questions that separate a requirement from an invariant.
+
+Set `scope = [ref.Component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
 
 ## Map ownership with `ael vet`
 
 1. Sketch boundaries from entry points, build manifests, deployment units and owners. Identify what can change behind each interface.
 2. Run `ael scan --path src --limit 20`. Compare imports and file groups with your sketch. Follow the continuation commands for truncated sections.
 3. Run `ael init` if needed. Draft components and `code` globs in `.ael/system.k`. Use `[ael] ignore` to exempt generated, vendored and test files from production ownership. Ignored tests stay indexed for symbol verifiers.
-4. Run `ael vet` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime.
+4. Run `ael vet` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime. A type-only import confirms a declared edge, but `ael vet` does not ask you to declare one for it.
 5. Check `ael vet --section cochange` and `ael vet --section cohesion` for files that move together or belong elsewhere. Recheck your sample after moving a boundary.
-6. Explain each intended prohibition with a `reason` or a governing rule in `Forbid.per`. A one-way dependency alone tells you little about the cost of the reverse edge, while leaf foundation components (allocators, containers, codecs) often warrant upward `forbids` so umbrella headers or flat packages never pull runtime state into reusable primitives. Run `ael check` to exercise the rule.
+6. Explain each intended prohibition on its reference in `forbids`: `per` when it follows from a recorded requirement, invariant or decision, `reason` for a local explanation. A one-way dependency alone tells you little about the cost of the reverse edge, while leaf foundation components (allocators, containers, codecs) often warrant upward `forbids` so umbrella headers or flat packages never pull runtime state into reusable primitives. Run `ael check` to exercise the rule.
 
-For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.glob("raft_*.go"), impl.glob("log.go")]` and transport might own `[impl.glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
+For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.Glob("raft_*.go"), impl.Glob("log.go")]` and transport might own `[impl.Glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
 
 ## Build references
 
-Use `ref.<kind>("id")` for top-level entities. Chain operations, state and configuration from the owning component.
+A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_first")` is `ref.Decision("log_first")`, and `ael.Extern("etcd")` is `ref.Extern("etcd")`. `ael check` rejects `ref.Component` for a target declared with `ael.Extern`, and the reverse. An ID is unique within its kind across the whole spec, so give two components' operations different names, such as `append_entry` and `append_frame`.
 
     import ael.ref
-    ref.component("c").operation("op")
-    ref.component("c").state("journal")
-    ref.component("c").config("sync_mode")
-    ref.requirement("offline_posting")
-    ref.decision("transport_independence")
+    ref.Operation("op")
+    ref.State("journal")
+    ref.Requirement("offline_posting")
+    ref.Decision("transport_independence")
 
 ## Record dependency debt
 
-- **Active migration.** Declare the intended `Forbid`. In `.ael/changes/<slug>.k`, use `Change.waivers` to cover the existing violation. Name the rule, the narrowest responsible scope and the work that removes the waiver. See `ael doc workflow`.
-- **Tolerated coupling.** Describe the actual dependency with `Use` and document the tradeoff. If evidence calls a premise into question, mark the `Assumption` with `status = "challenged"` and reference it in an active `Change.motivated_by`. A challenged assumption grants no waiver.
+- **Active migration.** Declare the intended prohibition in `forbids`. In `.ael/changes/<id>.k`, use `Change.waivers` to cover the existing violation. Name the rule, the narrowest responsible scope and the work that removes the waiver. See `ael doc workflow`.
+- **Tolerated coupling.** List the actual dependency in `uses` with a `purpose`, and document the tradeoff. If evidence calls a premise into question, reference the `Assumption` in an active `Change.motivated_by`.
 
 ## Follow the costly changes
 
@@ -69,12 +68,17 @@ Put the two existing owners in `.ael/system.k`.
 ```kcl
 import ael
 import ael.impl
-import ael.ref
 
-ael.Component("accounts") { title = "Accounts", statement = "The accounts component maintains balances for every committed ledger entry." }
-ael.Component("api") { title = "HTTP server", statement = "The HTTP server accepts posting requests from external ledger clients." }
-impl.Bind(ref.component("accounts")) { code = [impl.glob("src/accounts/**")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
+ael.Component("accounts") {
+    title = "Accounts"
+    statement = "The accounts component maintains balances for every committed ledger entry."
+    binds = [impl.Bind {code = [impl.Glob("src/accounts/**")]}]
+}
+ael.Component("api") {
+    title = "HTTP server"
+    statement = "The HTTP server accepts posting requests from external ledger clients."
+    binds = [impl.Bind {code = [impl.Glob("src/api/**")]}]
+}
 ```
 
 Add the three files from `ael doc authoring`. Trace the write through the ledger and compare its declared call with the imports the index found.
@@ -83,7 +87,7 @@ Add the three files from `ael doc authoring`. Trace the write through the ledger
 ael vet --component ledger
 ael map
 ael contract --full src/ledger/posting.rs
-ael inspect operation.ledger::post_entry
+ael inspect operation.post_entry
 ```
 
 ## Review and pin

@@ -314,17 +314,13 @@ fn code_contracts_and_test_bodies_are_pinned_independently() {
         service Clock { fn now() -> i32 }
         layer Local: Clock { fn now() -> i32 { 1 } }
         impl<T: Codec> Codec for Vec<T> { fn encode() { 1 } }
-        fn read() -> i32 needs { Clock } {
-            // @ael-label read-clock
-            Clock.now()
-        }
+        fn read() -> i32 needs { Clock } { Clock.now() }
         test "Read clock: 1!" { assert read() == 1 }
         prop "Count grows"(n: i32) where n < 10 { assert n + 1 > n }
         test "Parse args" { parse_args() }
         fn parse_args() {}
     "#;
     let mut i = REGISTRY.test_index(&[(file, code)]);
-    assert_eq!(i.file_labels(file)[0].tag, "read-clock");
     assert_eq!(i.file_test_entries(file).len(), 3);
     assert_eq!(i.resolve("core.parse_args").count(), 1);
     let collision = i.resolve_verification_target_in(Some(file), "core.test.parse_args");
@@ -383,13 +379,9 @@ fn contracts_distinguish_default_operations_but_not_their_implementations() {
 }
 
 #[test]
-fn expression_separators_affect_test_and_label_pins() {
+fn expression_separators_affect_test_pins() {
     let file = "values.blood";
     let code = r#"
-        fn count() -> u64 { // @ael-label size
-            let values: Vec<i32> = [4 - 1]
-            values.len()
-        }
         test "size" { let values: Vec<i32> = [4 - 1]; assert values.len() == 1; return }
     "#;
     for (before, expr, changed) in [
@@ -403,10 +395,6 @@ fn expression_separators_affect_test_and_label_pins() {
             file,
             &code.replace("4 - 1", expr).replace("return }", "return\n}"),
         )]);
-        assert_eq!(
-            original.file_labels(file)[0].scope_hash != next.file_labels(file)[0].scope_hash,
-            changed
-        );
         assert_eq!(
             original.file_test_entries(file)[0].body_hash()
                 != next.file_test_entries(file)[0].body_hash(),
@@ -1079,28 +1067,21 @@ second  line"
 }
 
 #[test]
-fn canonical_names_respect_scope_and_labels_follow_the_hashed_declaration() {
+fn canonical_names_respect_code_and_verification_scope() {
     let file = "checks.blood";
     let mut i = REGISTRY.test_index(&[(
         file,
         r#"
         test "run" { assert true }
         namespace a
-        // @ael-label before-test
-        test "read me" { assert true } fn run() { // @ael-label guard
-            work()
-        }
+        test "read me" { assert true } fn run() { work() }
         namespace b.a
-        test "read-me" { // @ael-label test-only
-            assert false
-        }
+        test "read-me" { assert false }
     "#,
     )]);
     for name in ["a.read_me", "b.a.read_me"] {
         assert_eq!(i.resolve_verification_target_in(Some(file), name).len(), 1);
     }
-    assert_eq!(i.file_labels(file).len(), 1);
-    assert_eq!(i.file_labels(file)[0].tag, "guard");
     let code = i.resolve_scoped(&Default::default(), "run");
     assert_eq!(code.len(), 1);
     assert_eq!(code[0].canonical_name(), "a::run");
