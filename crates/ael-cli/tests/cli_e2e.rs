@@ -5859,6 +5859,13 @@ fn removed_v02_flags_emit_migration_hints() {
         let stderr = out.stderr();
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let not_utf8 = std::ffi::OsStr::from_bytes(b"loc\xff");
+        ael!(&repo).arg(not_utf8).exits(2);
+    }
 }
 
 #[test]

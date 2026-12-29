@@ -738,7 +738,11 @@ fn main() -> ExitCode {
         Err(err) => {
             let _ = err.print();
             if err.exit_code() != 0
-                && let Some(hint) = legacy_cli_hint(std::env::args().skip(1))
+                && let Some(hint) = legacy_cli_hint(
+                    std::env::args_os()
+                        .skip(1)
+                        .map(|arg| arg.to_string_lossy().into_owned()),
+                )
             {
                 eprintln!("hint: {hint}");
             }
