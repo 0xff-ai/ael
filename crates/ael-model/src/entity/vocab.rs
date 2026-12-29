@@ -230,7 +230,7 @@ pub enum VerifierKind {
     File,
 }
 
-/// Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.
+/// Direction of impact for a `TradeoffSide` matching `schema/ael/reasoning.k`.
 #[derive(
     Debug,
     Clone,

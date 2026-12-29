@@ -306,7 +306,7 @@ macro_rules! define_entities {
                 }
             };
 
-            /// Kind-constrained reference to an entity of kind [`EntityKind::$variant`].
+            #[doc = concat!("Kind-constrained reference to an entity of kind [`EntityKind::", stringify!($variant), "`].")]
             pub type $ref_alias = TypedRef<$tag>;
         )+
     };

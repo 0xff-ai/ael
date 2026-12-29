@@ -2760,7 +2760,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a `TradeoffSide` matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -6529,7 +6529,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a `TradeoffSide` matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -6888,7 +6888,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a `TradeoffSide` matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -9194,7 +9194,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a `TradeoffSide` matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -12482,7 +12482,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a `TradeoffSide` matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
