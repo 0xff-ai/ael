@@ -56,8 +56,14 @@ run = "bun run scripts/release.ts cut"
 description = "Install ui/ dependencies from ui/bun.lock (frozen)"
 run = "bun install --cwd ui --frozen-lockfile"
 
+[tasks.build]
+description = "Build the debug ael binary with the current Workbench embedded"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["ui-build"]
+run = "cargo build --bin ael --features ael-cli/embed-ui"
+
 [tasks.build-ael]
-description = "Build the debug ael binary (the UI schema, Vitest and Playwright suites run it)"
+description = "Build the CLI without the Workbench for schema generation and tests"
 env = { AEL_NO_DAEMON = "1" }
 run = "cargo build --bin ael"
 

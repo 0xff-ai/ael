@@ -782,17 +782,10 @@ async fn serve_static(State(state): State<Arc<DaemonState>>, uri: Uri) -> Respon
             is_hashed_asset(req_path),
         );
     }
-    if !is_static_asset_request(req_path) {
-        if let Some(index) = embedded_asset("index.html") {
-            return static_response(Path::new("index.html"), Body::from(index), false);
-        }
-        if cfg!(feature = "embed-ui") {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "This binary was built without ui/dist. Build the Workbench and rebuild ael, or pass --ui-dir.\n",
-            )
-                .into_response();
-        }
+    if !is_static_asset_request(req_path)
+        && let Some(index) = embedded_asset("index.html")
+    {
+        return static_response(Path::new("index.html"), Body::from(index), false);
     }
     StatusCode::NOT_FOUND.into_response()
 }

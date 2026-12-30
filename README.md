@@ -129,13 +129,18 @@ mkdir -p ~/.local/bin
 curl -fsSL https://github.com/0xff-ai/ael/releases/download/nightly/ael-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin
 ```
 
-**From source** (requires [Bun](https://bun.sh) for the embedded Workbench UI):
+**From source** with the embedded Workbench (requires [Bun](https://bun.sh)):
 
 ```sh
 git clone https://github.com/0xff-ai/ael.git && cd ael
-bun install --cwd ui && bun run --cwd ui build
-cargo install --path crates/ael-cli
+bun install --cwd ui --frozen-lockfile && bun run --cwd ui build
+cargo install --path crates/ael-cli --features embed-ui
 ```
+
+For a CLI-only install, skip the Bun step and omit `--features embed-ui`.
+During development, `mise run build` builds the current Workbench and embeds it in
+`target/debug/ael`. Plain `cargo build` leaves the Workbench out even if `ui/dist` exists.
+You can still serve a separate build with `ael serve --ui-dir ui/dist`.
 
 **Manual setup:** run `ael doc onboarding` for the manual workflow and `ael doc authoring` for risk tiers and entity sizing.
 

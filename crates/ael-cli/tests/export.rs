@@ -215,7 +215,7 @@ fn export_without_a_workbench_or_bad_ui_dir_is_a_usage_error() {
         assert!(!site.exists());
     }
 
-    if cfg!(not(ael_embedded_ui)) {
+    if cfg!(not(feature = "embed-ui")) {
         let refused = export(repo.root(), &[site.to_str().unwrap()]).exits(2);
         assert!(refused.stderr().contains("--ui-dir"), "{refused}");
         assert!(!site.exists());
