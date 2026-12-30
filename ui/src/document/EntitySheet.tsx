@@ -1,15 +1,18 @@
 // One entity as a typeset specification page: breadcrumb, heading, the statement and when it
 // holds, description and rationale, the prose fields, the field table, the kind's section, then
 // extension fields under the subtype's label.
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { staticDemo } from '../ael/api';
 import { regimesOf } from '../ael/body';
-import { type EntityKind, keyOf, layerOf } from '../ael/keys';
+import type { EntityKind } from '../ael/keys';
+import { keyOf, layerOf } from '../ael/keys';
 import type { Entity, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { CapsLabel, HoldsIn, KindIcon, Prose, useScope } from '../atoms';
 import { FieldValue } from './FieldValue';
-import { classifyFields, type FieldRow, fieldLabel } from './fields';
+import type { FieldRow } from './fields';
+import { classifyFields, fieldLabel } from './fields';
 import { Group, Row, Rows } from './layout';
 import { SourceSnippet } from './SourceSnippet';
 import { useSections } from './sections';

@@ -10,8 +10,10 @@ import type { Density } from '../document/fields';
 import type { ItemStyle } from './DocItem';
 import { DocSection } from './DocSection';
 import { ExpansionMemoryProvider } from './Inline';
-import { entitiesOf, type Section } from './order';
-import { Passage, type PassageProps } from './PassageView';
+import type { Section } from './order';
+import { entitiesOf } from './order';
+import type { PassageProps } from './PassageView';
+import { Passage } from './PassageView';
 import { PassageWindowProvider, usePassageWindow, Windowed } from './window';
 
 interface ReadingDocumentProps {
@@ -33,13 +35,20 @@ const NONE: readonly AgentDiagnostic[] = [];
 /** The check's findings by entity, once per report rather than once per passage. */
 function findingsByEntity(check: CheckReport | undefined): Map<string, AgentDiagnostic[]> {
   const by = new Map<string, AgentDiagnostic[]>();
-  if (check === undefined) return by;
+  if (check === undefined) {
+    return by;
+  }
   for (const d of check.diagnostics) {
-    if (d.entity === null) continue;
+    if (d.entity === null) {
+      continue;
+    }
     const key = keyOf(d.entity);
     const list = by.get(key);
-    if (list === undefined) by.set(key, [d]);
-    else list.push(d);
+    if (list === undefined) {
+      by.set(key, [d]);
+    } else {
+      list.push(d);
+    }
   }
   return by;
 }

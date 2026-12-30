@@ -1,8 +1,8 @@
+import type { Icon } from '@phosphor-icons/react';
 import {
   CubeIcon,
   DatabaseIcon,
   FlowArrowIcon,
-  type Icon,
   LightningIcon,
   PlugsConnectedIcon,
   QuestionIcon,

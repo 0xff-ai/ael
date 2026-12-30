@@ -1,25 +1,14 @@
 // Blast radius: what one operation touches. Reads feed the operation plate from the left,
 // writes leave it to the right; what its calls reach sits underneath.
 import type { Graph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { OperationFootprint, OperationSpec } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import {
-  type Box,
-  chevron,
-  type Drawing,
-  extent,
-  flowRow,
-  type Label,
-  labelLane,
-  REF_H,
-  type Rect,
-  refWidth,
-  type Stroke,
-  textLabel,
-  wrap,
-} from './geometry';
-import { LINE, type Measure } from './measure';
+import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
+import { chevron, extent, flowRow, labelLane, REF_H, refWidth, textLabel, wrap } from './geometry';
+import type { Measure } from './measure';
+import { LINE } from './measure';
 
 const BLAST_WIDTH = 640;
 
@@ -119,7 +108,9 @@ export function layoutBlastRadius(
 
   // An empty side is left blank: a caption over nothing reads as missing data.
   const side = (keys: readonly EntityKey[], caption: string, edge: 'right' | 'left') => {
-    if (keys.length === 0) return [];
+    if (keys.length === 0) {
+      return [];
+    }
     let y = (H - columnH(keys.length)) / 2;
     const caps = textLabel(caption, 'caps', 0, y, measure);
     caps.box.x = edge === 'right' ? readsW - caps.box.w : writesX;

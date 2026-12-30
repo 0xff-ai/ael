@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +34,9 @@ async function waitForPid(path) {
   for (let attempt = 0; attempt < 200; attempt++) {
     if (existsSync(path)) {
       const pid = Number(readFileSync(path, 'utf8').trim());
-      if (Number.isInteger(pid) && pid > 0) return pid;
+      if (Number.isInteger(pid) && pid > 0) {
+        return pid;
+      }
     }
     await delay(25);
   }
@@ -46,10 +55,13 @@ function isAlive(pid) {
 try {
   for (const [target, platform, os] of platforms) {
     mkdirSync(join(binaries, target), { recursive: true });
-    writeFileSync(join(binaries, target, binaryName(os)), `#!/bin/sh
+    writeFileSync(
+      join(binaries, target, binaryName(os)),
+      `#!/bin/sh
 printf '%s:%s\\n' '${platform}' "$1"
 exit "$2"
-`);
+`,
+    );
   }
   const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
   const args = [stage, '--version', '2.3.4', '--binaries-dir', binaries];
@@ -93,7 +105,9 @@ exit "$2"
   assert.equal(manifest('ael').homepage, 'https://ael.sh');
   const stagedReadme = readFileSync(join(scope, 'ael', 'README.md'), 'utf8');
   assert.ok(
-    stagedReadme.includes('https://raw.githubusercontent.com/0xff-ai/ael/v2.3.4/assets/og-light.png'),
+    stagedReadme.includes(
+      'https://raw.githubusercontent.com/0xff-ai/ael/v2.3.4/assets/og-light.png',
+    ),
     'staged README should rewrite relative asset URLs to tag-pinned GitHub raw URLs',
   );
   assert.doesNotMatch(stagedReadme, /src(?:set)?="assets\//);
@@ -146,11 +160,15 @@ exit "$2"
     ].join('\n'),
   );
 
-  const [, host] = platforms.find(([, , os, cpu]) => os === process.platform && cpu === process.arch);
+  const [, host] = platforms.find(
+    ([, , os, cpu]) => os === process.platform && cpu === process.arch,
+  );
   const shim = join(scope, 'ael', wrapper.bin.ael);
   for (const code of [0, 37]) {
     const run = spawnSync(process.execPath, [shim, 'argument with spaces', String(code)], {
-      cwd: root, env, encoding: 'utf8',
+      cwd: root,
+      env,
+      encoding: 'utf8',
     });
     assert.equal(run.status, code, run.stderr);
     assert.equal(run.stdout, `${host}:argument with spaces\n`);
@@ -159,18 +177,27 @@ exit "$2"
   // (b) SIGTERM to the wrapper must reach the child and terminate both, orphaning nothing.
   const pidfile = join(root, 'child.pid');
   const hostBinary = join(scope, `ael-${host}`, 'bin', 'ael');
-  writeFileSync(hostBinary, `#!/bin/sh
+  writeFileSync(
+    hostBinary,
+    `#!/bin/sh
 echo $$ > '${pidfile}'
 while :; do sleep 0.05; done
-`);
+`,
+  );
   chmodSync(hostBinary, 0o755);
   const wrapperProcess = spawn(process.execPath, [shim], { cwd: root, env, stdio: 'ignore' });
-  const exited = new Promise((resolve) => wrapperProcess.on('exit', (code, signal) => resolve({ code, signal })));
+  const exited = new Promise((resolve) =>
+    wrapperProcess.on('exit', (code, signal) => resolve({ code, signal })),
+  );
   const childPid = await waitForPid(pidfile);
   assert.ok(isAlive(childPid), 'child should be running before SIGTERM');
   wrapperProcess.kill('SIGTERM');
   const result = await exited;
-  assert.equal(result.signal, 'SIGTERM', `wrapper should die of SIGTERM, got ${JSON.stringify(result)}`);
+  assert.equal(
+    result.signal,
+    'SIGTERM',
+    `wrapper should die of SIGTERM, got ${JSON.stringify(result)}`,
+  );
   await delay(100);
   assert.ok(!isAlive(childPid), `wrapper SIGTERM orphaned child ${childPid}`);
 
@@ -198,10 +225,16 @@ while :; do sleep 0.05; done
   }
 
   rmSync(join(scope, `ael-${host}`), { recursive: true });
-  const missing = spawnSync(process.execPath, [shim, '--version'], { cwd: root, env, encoding: 'utf8' });
+  const missing = spawnSync(process.execPath, [shim, '--version'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, new RegExp(`@0xff-ai/ael-${host}`));
-  console.log('npm staging, docs, binary resolution, argument forwarding, exit status, and signal forwarding passed');
+  console.log(
+    'npm staging, docs, binary resolution, argument forwarding, exit status, and signal forwarding passed',
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

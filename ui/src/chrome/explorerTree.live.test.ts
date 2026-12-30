@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { entitiesOf, ORDERS, orderDocument } from '../reading/order';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
-import { type ExplorerNode, explorerKeys, explorerTree, openFor } from './explorerTree';
+import type { ExplorerNode } from './explorerTree';
+import { explorerKeys, explorerTree, openFor } from './explorerTree';
 
 /** Every entity node whose own key reappears anywhere beneath it. */
 function selfChildren(nodes: readonly ExplorerNode[]): string[] {

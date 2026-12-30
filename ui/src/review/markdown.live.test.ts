@@ -60,7 +60,9 @@ describe('parseSpans', () => {
 
   it('round-trips every line of the live Markdown', () => {
     for (const markdown of [full.markdown, diff.markdown]) {
-      for (const line of markdown.split('\n')) expect(unparseSpans(parseSpans(line))).toBe(line);
+      for (const line of markdown.split('\n')) {
+        expect(unparseSpans(parseSpans(line))).toBe(line);
+      }
     }
   });
 });

@@ -85,7 +85,9 @@ const LONG_TOKEN = 20;
  * scrolls sideways; spaces wrap as ever.
  */
 export function Breakable({ text }: { text: string }) {
-  if (!text.split(/\s+/).some((t) => t.length >= LONG_TOKEN)) return text;
+  if (!text.split(/\s+/).some((t) => t.length >= LONG_TOKEN)) {
+    return text;
+  }
   return text.split(/(\s+)/).map((token, i) =>
     token.length < LONG_TOKEN ? (
       token

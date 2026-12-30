@@ -6,7 +6,9 @@ import { groupDiagnostics, ruleGroup } from './diagnostics';
 it('orders categories by registry, rules by first occurrence and findings by input', () => {
   const report = fixture('scenarios/forbidden-dep/check.json', CheckReport);
   const [first] = report.diagnostics;
-  if (!first) throw new Error('expected a forbidden dependency');
+  if (!first) {
+    throw new Error('expected a forbidden dependency');
+  }
   const second = { ...first, message: 'another dependency' };
   const undeclared = { ...first, rule: 'arch/undeclared-call' } as const;
   const duplicate = { ...first, rule: 'spec/duplicate-id' } as const;
@@ -22,14 +24,18 @@ it('orders categories by registry, rules by first occurrence and findings by inp
 
 it('keeps waivers out of active findings', () => {
   const report = fixture('scenarios/active-change/check.json', CheckReport);
-  if (report.status !== 'evaluated') throw new Error('expected an evaluated change');
+  if (report.status !== 'evaluated') {
+    throw new Error('expected an evaluated change');
+  }
   expect(groupDiagnostics({ ...report, waived: [] })).toEqual({ groups: [], waived: [] });
   expect(groupDiagnostics(report)).toEqual({ groups: [], waived: report.waived });
 });
 
 it('hoists only guidance shared by every finding of a rule', () => {
   const [first] = fixture('scenarios/undeclared-call/check.json', CheckReport).diagnostics;
-  if (!first?.governing_decisions?.length) throw new Error('expected a governed call');
+  if (!first?.governing_decisions?.length) {
+    throw new Error('expected a governed call');
+  }
   const second = { ...first, message: 'another call' };
   const common = ruleGroup([first, second]);
   expect(common.fix).toBe(first.fix_in_code);

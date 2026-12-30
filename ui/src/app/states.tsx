@@ -1,7 +1,9 @@
 // Loading and failure in the document column. No spinners: a note appears only when reading
 // takes longer than PENDING_MS, and failures are a plain sentence naming what went wrong.
-import { type ErrorComponentProps, useRouterState } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useState } from 'react';
+import type { ErrorComponentProps } from '@tanstack/react-router';
+import { useRouterState } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { ErrorMessage } from '../atoms';
 
 /** Quiet period before a pending note shows; the router's `pendingMs` uses the same value. */

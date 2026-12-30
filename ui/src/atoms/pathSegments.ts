@@ -6,6 +6,8 @@
 export function pathSegments(path: string, suffix = ''): string[] {
   const segments = path.match(/.*?(?:\/|::)|.+$/g) ?? [];
   const last = segments.length - 1;
-  if (suffix === '' || last < 0) return segments;
+  if (suffix === '' || last < 0) {
+    return segments;
+  }
   return [...segments.slice(0, last), `${segments[last]}${suffix}`];
 }

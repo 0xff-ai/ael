@@ -22,21 +22,11 @@ import {
   ShieldWarningIcon,
 } from '@phosphor-icons/react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
-import { type EntityKind, type Layer, layerOf } from '../ael/keys';
+import type { EntityKind, Layer } from '../ael/keys';
+import { layerOf } from '../ael/keys';
 import { DIFF_LETTER } from '../ael/marks';
 import { atMap, carried } from '../ael/moves';
 import type { ShellSearch } from '../ael/search';
@@ -48,22 +38,15 @@ import { layerText } from '../atoms/layer';
 import { useScope } from '../atoms/scope';
 import type { Box, Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
-import { type AtlasGeometry, elbow, FRAME_HEAD, type PlacedNode } from './elk';
+import type { AtlasGeometry, PlacedNode } from './elk';
+import { elbow, FRAME_HEAD } from './elk';
 import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './focus';
 import { markWords, spotClass } from './focus';
-import { type AtlasDrawing, type Card, nodeTitle, partsText } from './geometry';
+import type { AtlasDrawing, Card } from './geometry';
+import { nodeTitle, partsText } from './geometry';
 import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
-import {
-  type Area,
-  clampK,
-  DESKTOP_FIT_K,
-  fitView,
-  initialView,
-  LEGIBLE_K,
-  MAX_K,
-  MIN_K,
-  type View,
-} from './view';
+import type { Area, View } from './view';
+import { clampK, DESKTOP_FIT_K, fitView, initialView, LEGIBLE_K, MAX_K, MIN_K } from './view';
 
 interface CanvasProps {
   graph: Graph;
@@ -121,7 +104,9 @@ export function Canvas(props: CanvasProps) {
 
   useLayoutEffect(() => {
     const el = viewport.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
     read();
     const observer = new ResizeObserver(read);
@@ -153,7 +138,9 @@ export function Canvas(props: CanvasProps) {
     floor: number;
   }>(null);
   useLayoutEffect(() => {
-    if (size === undefined) return;
+    if (size === undefined) {
+      return;
+    }
     const last = opened.current;
     const same = last !== null && last.g === g;
     const unchanged =
@@ -165,7 +152,9 @@ export function Canvas(props: CanvasProps) {
       last.bottom === inset.bottom &&
       last.left === inset.left &&
       last.floor === openFloor;
-    if (same && (touched.current || unchanged)) return;
+    if (same && (touched.current || unchanged)) {
+      return;
+    }
     opened.current = {
       g,
       w: size.w,
@@ -201,7 +190,9 @@ export function Canvas(props: CanvasProps) {
   // Wheel zooms about the cursor; it must cancel the page's scroll, so it is not passive.
   useEffect(() => {
     const el = viewport.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
@@ -256,7 +247,9 @@ export function Canvas(props: CanvasProps) {
     };
   };
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      return;
+    }
     const target = e.target instanceof Element ? e.target : null;
     pressedOn.current =
       target?.closest('[data-atlas-node]') == null
@@ -267,10 +260,14 @@ export function Canvas(props: CanvasProps) {
     begin(e.pointerType);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.has(e.pointerId)) return;
+    if (!pointers.current.has(e.pointerId)) {
+      return;
+    }
     pointers.current.set(e.pointerId, local(e));
     const s = gesture.current;
-    if (s === null) return;
+    if (s === null) {
+      return;
+    }
     const { at, span } = midpoint();
     if (!s.moved) {
       if (Math.hypot(at.x - s.start.x, at.y - s.start.y) < s.slop && pointers.current.size < 2) {
@@ -285,13 +282,22 @@ export function Canvas(props: CanvasProps) {
     setView({ ...zoomed, x: zoomed.x + at.x - s.start.x, y: zoomed.y + at.y - s.start.y });
   };
   const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.delete(e.pointerId)) return;
-    if (gesture.current?.moved === true) swallowClick.current = true;
-    if (pointers.current.size === 0) gesture.current = null;
-    else begin(e.pointerType);
+    if (!pointers.current.delete(e.pointerId)) {
+      return;
+    }
+    if (gesture.current?.moved === true) {
+      swallowClick.current = true;
+    }
+    if (pointers.current.size === 0) {
+      gesture.current = null;
+    } else {
+      begin(e.pointerType);
+    }
   };
   const onClickCapture = (e: MouseEvent) => {
-    if (!swallowClick.current) return;
+    if (!swallowClick.current) {
+      return;
+    }
     swallowClick.current = false;
     e.preventDefault();
     e.stopPropagation();
@@ -300,7 +306,9 @@ export function Canvas(props: CanvasProps) {
   /** Pans just enough to show `box` (drawing coordinates) clear of the floating chrome. */
   const reveal = useCallback(
     (box: Box) => {
-      if (size === undefined) return;
+      if (size === undefined) {
+        return;
+      }
       const lo = { x: inset.left + REVEAL, y: inset.top + REVEAL };
       const hi = { x: size.w - inset.right - REVEAL, y: size.h - inset.bottom - REVEAL };
       setView((v) => {
@@ -310,10 +318,16 @@ export function Canvas(props: CanvasProps) {
         const bottom = top + box.h * v.k;
         let dx = 0;
         let dy = 0;
-        if (left < lo.x) dx = lo.x - left;
-        else if (right > hi.x) dx = Math.max(hi.x - right, lo.x - left);
-        if (top < lo.y) dy = lo.y - top;
-        else if (bottom > hi.y) dy = Math.max(hi.y - bottom, lo.y - top);
+        if (left < lo.x) {
+          dx = lo.x - left;
+        } else if (right > hi.x) {
+          dx = Math.max(hi.x - right, lo.x - left);
+        }
+        if (top < lo.y) {
+          dy = lo.y - top;
+        } else if (bottom > hi.y) {
+          dy = Math.max(hi.y - bottom, lo.y - top);
+        }
         return dx === 0 && dy === 0 ? v : { ...v, x: v.x + dx, y: v.y + dy, smooth: true };
       });
     },
@@ -324,7 +338,9 @@ export function Canvas(props: CanvasProps) {
   // The selected node stays in view, also when its card narrows the clear area.
   const selectedBox = props.selected === undefined ? undefined : placed.get(props.selected);
   useEffect(() => {
-    if (selectedBox !== undefined) reveal(clickBox(selectedBox));
+    if (selectedBox !== undefined) {
+      reveal(clickBox(selectedBox));
+    }
   }, [selectedBox, reveal]);
   const atlasNodes = useMemo(() => {
     const out = new Map<string, AtlasNode>();
@@ -339,21 +355,33 @@ export function Canvas(props: CanvasProps) {
   /** Arrow keys: the nearest node whose centre lies that way, favouring the straight line. */
   const onNodeKey = (from: string) => (e: KeyboardEvent) => {
     const dir = ARROWS[e.key];
-    if (dir === undefined) return;
+    if (dir === undefined) {
+      return;
+    }
     const a = placed.get(from);
-    if (a === undefined) return;
+    if (a === undefined) {
+      return;
+    }
     const ca = centreOf(clickBox(a));
     let best: { key: string; score: number } | undefined;
     for (const n of g.nodes) {
-      if (n.key === from) continue;
+      if (n.key === from) {
+        continue;
+      }
       const cb = centreOf(clickBox(n));
       const along = (cb.x - ca.x) * dir.x + (cb.y - ca.y) * dir.y;
-      if (along <= 1) continue;
+      if (along <= 1) {
+        continue;
+      }
       const across = Math.abs((cb.x - ca.x) * dir.y - (cb.y - ca.y) * dir.x);
       const score = along + across * 2;
-      if (best === undefined || score < best.score) best = { key: n.key, score };
+      if (best === undefined || score < best.score) {
+        best = { key: n.key, score };
+      }
     }
-    if (best === undefined) return;
+    if (best === undefined) {
+      return;
+    }
     e.preventDefault();
     const el = viewport.current?.querySelector<HTMLElement>(
       `[data-atlas-key="${CSS.escape(best.key)}"]`,
@@ -373,7 +401,9 @@ export function Canvas(props: CanvasProps) {
   const anchor = hovered ?? props.selected;
   const { forbidsByNode, litKeys } = useMemo(() => {
     const forbids = new Map<string, ForbidRole>();
-    if (!highlighting) return { forbidsByNode: forbids, litKeys: props.highlight.keys };
+    if (!highlighting) {
+      return { forbidsByNode: forbids, litKeys: props.highlight.keys };
+    }
     if (anchor === undefined || props.fixed === true) {
       for (const e of projection.edges) {
         if (e.rel === 'forbids' && props.highlight.edges.has(e.id)) {
@@ -385,18 +415,28 @@ export function Canvas(props: CanvasProps) {
     const usedByAnchor = new Set<string>();
     const activeKeys = new Set<string>([anchor]);
     for (const e of projection.edges) {
-      if (!props.highlight.edges.has(e.id)) continue;
+      if (!props.highlight.edges.has(e.id)) {
+        continue;
+      }
       if (e.rel === 'forbids') {
-        if (e.src === anchor) activeKeys.add(e.dst);
+        if (e.src === anchor) {
+          activeKeys.add(e.dst);
+        }
       } else {
         activeKeys.add(e.src);
         activeKeys.add(e.dst);
-        if (e.src === anchor) usedByAnchor.add(e.dst);
+        if (e.src === anchor) {
+          usedByAnchor.add(e.dst);
+        }
       }
     }
     for (const e of projection.edges) {
-      if (e.rel !== 'forbids' || !props.highlight.edges.has(e.id)) continue;
-      if (e.src !== anchor) continue;
+      if (e.rel !== 'forbids' || !props.highlight.edges.has(e.id)) {
+        continue;
+      }
+      if (e.src !== anchor) {
+        continue;
+      }
       // If `anchor` actively uses this container and forbids a collapsed child inside it,
       // mark it as `partial` so it stays a normal used card instead of contradicting its arrow.
       forbids.set(e.dst, usedByAnchor.has(e.dst) ? 'partial' : 'forbidden');
@@ -431,16 +471,21 @@ export function Canvas(props: CanvasProps) {
         onClick={(e) => {
           const from = pressedOn.current;
           pressedOn.current = undefined;
-          if (e.target instanceof Element && e.target.closest('[data-atlas-node]') !== null) return;
-          if (from === undefined) props.onSelect(undefined);
-          else if (from !== null) {
+          if (e.target instanceof Element && e.target.closest('[data-atlas-node]') !== null) {
+            return;
+          }
+          if (from === undefined) {
+            props.onSelect(undefined);
+          } else if (from !== null) {
             viewport.current
               ?.querySelector<HTMLElement>(`[data-atlas-key="${CSS.escape(from)}"]`)
               ?.click();
           }
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') props.onSelect(undefined);
+          if (e.key === 'Escape') {
+            props.onSelect(undefined);
+          }
         }}
         className={`relative h-full w-full touch-none select-none overflow-clip ${props.onPick === undefined ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair outline-[1.5px] outline-accent outline-dashed -outline-offset-4'}`}
       >
@@ -463,7 +508,9 @@ export function Canvas(props: CanvasProps) {
           )}
           {g.nodes.map((n) => {
             const surface = surfaces.get(n.key);
-            if (n.label === undefined || surface === undefined) return null;
+            if (n.label === undefined || surface === undefined) {
+              return null;
+            }
             // The frame starts on its title's centre line: the title is notched into its top edge.
             const line = n.label.h / 2;
             return (
@@ -501,7 +548,9 @@ export function Canvas(props: CanvasProps) {
           {g.nodes.map((n) => {
             const node = atlasNodes.get(n.key);
             const card = props.drawing.cards.get(n.key);
-            if (node === undefined || card === undefined) return null;
+            if (node === undefined || card === undefined) {
+              return null;
+            }
             return (
               <NodeView
                 key={n.key}
@@ -532,11 +581,15 @@ export function Canvas(props: CanvasProps) {
         onOut={() => zoomBy(1 / STEP_K)}
         onFit={() => {
           touched.current = true;
-          if (size !== undefined) setView(fitView(g, area(size)));
+          if (size !== undefined) {
+            setView(fitView(g, area(size)));
+          }
         }}
         onReset={() => {
           touched.current = false;
-          if (size !== undefined) setView(initialView(g, area(size), openFloor));
+          if (size !== undefined) {
+            setView(initialView(g, area(size), openFloor));
+          }
         }}
         zoom={view.k}
         place={
@@ -604,7 +657,9 @@ function containerSurfaces(
   for (const n of nodes) {
     const d = n.parent === undefined ? 0 : (depth.get(n.parent) ?? 0) + 1;
     depth.set(n.key, d);
-    if (n.label === undefined) continue;
+    if (n.label === undefined) {
+      continue;
+    }
     const outer = (n.parent === undefined ? undefined : out.get(n.parent)?.body) ?? '--ael-ground';
     const body = d % 2 === 0 ? PLATE[layerOfNode(atlas, n.key)] : '--ael-ground';
     out.set(n.key, { body, outer });
@@ -879,10 +934,14 @@ function NodeView({
       data-spot={spot}
       // Hover is a mouse's: a touch screen focuses by tapping (the selection).
       onPointerEnter={(e) => {
-        if (e.pointerType !== 'touch') onHover(key);
+        if (e.pointerType !== 'touch') {
+          onHover(key);
+        }
       }}
       onPointerLeave={(e) => {
-        if (e.pointerType !== 'touch') onHover(undefined);
+        if (e.pointerType !== 'touch') {
+          onHover(undefined);
+        }
       }}
     >
       {essential && (
@@ -938,7 +997,9 @@ function NodeView({
         onKeyDown={onKeyDown}
         // A card drills into its interior on a double click (the map card has the button).
         onDoubleClick={(e) => {
-          if (!node.interior || p.onPick !== undefined) return;
+          if (!node.interior || p.onPick !== undefined) {
+            return;
+          }
           e.preventDefault();
           p.onDrill(key);
         }}
@@ -978,7 +1039,9 @@ function Corner({
   const shown =
     trust.length > 0 ||
     (marks !== undefined && (marks.findings > 0 || marks.diff !== undefined || marks.pinned));
-  if (!shown) return null;
+  if (!shown) {
+    return null;
+  }
   return (
     <span
       className={`pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink ${place}`}
@@ -990,7 +1053,9 @@ function Corner({
 
 /** A node's mark glyphs (finding, diff letter, pin) and trust glyphs. */
 export function Glyphs({ marks, trust }: { marks?: NodeMarks; trust: readonly TrustMark[] }) {
-  if (marks === undefined && trust.length === 0) return null;
+  if (marks === undefined && trust.length === 0) {
+    return null;
+  }
   return (
     <span aria-hidden className="flex shrink-0 items-center gap-0.5">
       {marks !== undefined && marks.findings > 0 && <HazardSwatch />}
@@ -1130,10 +1195,14 @@ function drawnEdges(p: EdgeLayerProps): DrawnEdge[] {
     if (e.rel === 'forbids') {
       const showLitForbid =
         lit && (p.anchor === undefined || (e.src === p.anchor && !usedByAnchor.has(e.dst)));
-      if (!showLitForbid && !resting.has(e.id)) continue;
+      if (!showLitForbid && !resting.has(e.id)) {
+        continue;
+      }
       const a = p.placed.get(e.src);
       const b = p.placed.get(e.dst);
-      if (a === undefined || b === undefined) continue;
+      if (a === undefined || b === undefined) {
+        continue;
+      }
       const obstacles = allLeafBoxes
         .filter((n) => n.key !== e.src && n.key !== e.dst)
         .map((n) => n.box);
@@ -1153,7 +1222,9 @@ function drawnEdges(p: EdgeLayerProps): DrawnEdge[] {
       } else {
         const a = p.placed.get(e.src);
         const b = p.placed.get(e.dst);
-        if (a === undefined || b === undefined) continue;
+        if (a === undefined || b === undefined) {
+          continue;
+        }
         const pts = elbow(clickBox(a), clickBox(b));
         const obstacles = allLeafBoxes
           .filter((n) => n.key !== e.src && n.key !== e.dst)
@@ -1231,11 +1302,15 @@ const SELF_EVIDENT_RELS: ReadonlySet<AtlasRel> = new Set(['uses', 'forbids']);
 
 /** Labels on non-obvious lit edges (scoped interiors), set in proportional `t-note` clear of nodes. */
 function EdgeLabels(p: EdgeLayerProps) {
-  if (!p.highlighting) return null;
+  if (!p.highlighting) {
+    return null;
+  }
   const lit = drawnEdges(p).filter(
     (d) => d.lit && d.curve === undefined && !SELF_EVIDENT_RELS.has(d.edge.rel),
   );
-  if (lit.length === 0) return null;
+  if (lit.length === 0) {
+    return null;
+  }
   const obstacles = p.drawing.geometry.nodes.map(clickBox);
   const taken: Box[] = [];
   const out: ReactNode[] = [];
@@ -1243,7 +1318,9 @@ function EdgeLabels(p: EdgeLayerProps) {
     const text = REL_LABEL[edge.rel];
     const w = text.length * LABEL.char + LABEL.pad;
     const run = longestRun(points);
-    if (run === undefined) continue;
+    if (run === undefined) {
+      continue;
+    }
     const [a, b] = run;
     let spot: Box | undefined;
     for (const t of [0.5, 0.3, 0.7, 0.2, 0.8]) {
@@ -1255,7 +1332,9 @@ function EdgeLabels(p: EdgeLayerProps) {
         break;
       }
     }
-    if (spot === undefined) continue;
+    if (spot === undefined) {
+      continue;
+    }
     taken.push(spot);
     out.push(
       <span
@@ -1293,7 +1372,9 @@ function longestRun(points: readonly Point[]): [Point, Point] | undefined {
 /** Converts an orthogonal polyline into a smooth SVG path with `radius` px rounded corners. */
 function roundedOrthoPath(points: readonly Point[], radius = 6): string {
   const first = points[0];
-  if (first === undefined) return '';
+  if (first === undefined) {
+    return '';
+  }
   if (points.length === 2) {
     const second = points[1] as Point;
     return `M ${first.x} ${first.y} L ${second.x} ${second.y}`;

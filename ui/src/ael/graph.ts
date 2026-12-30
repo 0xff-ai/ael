@@ -1,6 +1,7 @@
 // A read-only index over `show "" --json`. Edges come from the engine's `incoming` and
 // `outgoing`; nothing here derives a relation from entity bodies.
-import { byKey, type EntityKey, type EntityKind, keyOf } from './keys';
+import type { EntityKey, EntityKind } from './keys';
+import { byKey, keyOf } from './keys';
 import type { Edge, EdgeRel, GraphReport, ShowEntityDetail } from './schema';
 
 export interface Graph {

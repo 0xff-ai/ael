@@ -8,7 +8,9 @@ import { estimateHeight, searchText } from './window';
 const redis = fixtureGraph('redis');
 const bgsave = (() => {
   const d = redis.get('operation.bgsave_cmd');
-  if (d === undefined) throw new Error('operation.bgsave_cmd');
+  if (d === undefined) {
+    throw new Error('operation.bgsave_cmd');
+  }
   return d;
 })();
 
@@ -16,14 +18,20 @@ describe('searchText', () => {
   it('holds the title, the statement and every relation line a placeholder stands for', () => {
     const text = searchText(bgsave, redis, true, 'full');
     expect(text).toContain(titleOf(bgsave.entity).text);
-    if (bgsave.entity.statement !== '') expect(text).toContain(bgsave.entity.statement);
+    if (bgsave.entity.statement !== '') {
+      expect(text).toContain(bgsave.entity.statement);
+    }
     const incoming = relationGroups(bgsave).filter((g) => g.dir === 'in');
     expect(incoming.length).toBeGreaterThan(0);
-    for (const g of [...relationGroups(bgsave), ...incoming]) expect(text).toContain(g.verb);
+    for (const g of [...relationGroups(bgsave), ...incoming]) {
+      expect(text).toContain(g.verb);
+    }
 
     // The margin shows incoming relations instead: the placeholder leaves them out.
     const withoutIncoming = searchText(bgsave, redis, false, 'full');
-    for (const g of incoming) expect(withoutIncoming).not.toContain(`${g.verb} `);
+    for (const g of incoming) {
+      expect(withoutIncoming).not.toContain(`${g.verb} `);
+    }
   });
 });
 
@@ -42,14 +50,18 @@ describe('spreadOf', () => {
   const pages = Array.from({ length: 160 }, (_, i) => at(MARGIN_AT + i * 8));
   const [narrowest] = pages;
   const widest = pages.at(-1);
-  if (narrowest === undefined || widest === undefined) throw new Error('pages');
+  if (narrowest === undefined || widest === undefined) {
+    throw new Error('pages');
+  }
 
   it('keeps text, gutter and margin on the page, and centres them where there is air', () => {
     for (const { width, left, text, margin } of pages) {
       const right = width - left - (text + GAP + margin);
       expect(left).toBeGreaterThan(0);
       expect(right, `${width}`).toBeGreaterThanOrEqual(0);
-      if (left > narrowest.left) expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+      if (left > narrowest.left) {
+        expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+      }
     }
     const alone = spreadOf(MARGIN_AT, false);
     expect(alone.margin).toBe(0);
@@ -60,8 +72,12 @@ describe('spreadOf', () => {
     expect(narrowest.text).toBeLessThan(widest.text);
     expect(narrowest.margin).toBeLessThan(widest.margin);
     for (const page of pages) {
-      if (page.margin < widest.margin) expect(page.left).toBe(narrowest.left);
-      if (page.text < widest.text) expect(page.margin).toBe(narrowest.margin);
+      if (page.margin < widest.margin) {
+        expect(page.left).toBe(narrowest.left);
+      }
+      if (page.text < widest.text) {
+        expect(page.margin).toBe(narrowest.margin);
+      }
     }
   });
 });

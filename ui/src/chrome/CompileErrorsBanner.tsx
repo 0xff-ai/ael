@@ -1,6 +1,8 @@
 /** The spec's compile errors, above a workspace that still opens: what is wrong and where. */
 export function CompileErrorsBanner({ errors }: { errors: readonly string[] }) {
-  if (errors.length === 0) return null;
+  if (errors.length === 0) {
+    return null;
+  }
   const noun = errors.length === 1 ? 'an error' : `${errors.length} errors`;
   return (
     <div role="alert" className="border-b border-resting bg-panel px-4 py-2">

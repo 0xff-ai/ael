@@ -36,7 +36,9 @@ const RULES: [RegExp, ZodType][] = [
 
 function schemaFor(path: string): ZodType {
   const rule = RULES.find(([pattern]) => pattern.test(path));
-  if (!rule) throw new Error(`no schema rule for fixture ${path}`);
+  if (!rule) {
+    throw new Error(`no schema rule for fixture ${path}`);
+  }
   return rule[1];
 }
 
@@ -65,7 +67,9 @@ describe('strictness', () => {
     const graph = fixture('self/graph.json', GraphReport);
     const ctx = fixture('self/context/component.ael_engine.json', ContextEnvelope);
     const match = graph.matches.find(({ entity }) => 'Component' in entity.body);
-    if (!match || !('Component' in match.entity.body)) throw new Error('Expected a component');
+    if (!match || !('Component' in match.entity.body)) {
+      throw new Error('Expected a component');
+    }
     const component = match.entity.body.Component;
 
     const withForbid = (kind: 'component' | 'operation') => ({
@@ -87,7 +91,9 @@ describe('strictness', () => {
   it('rejects a flow step that runs a requirement in a graph report', () => {
     const graph = fixture('redis/graph.json', GraphReport);
     const match = graph.matches.find(({ entity }) => 'Flow' in entity.body);
-    if (!match || !('Flow' in match.entity.body)) throw new Error('Expected a flow');
+    if (!match || !('Flow' in match.entity.body)) {
+      throw new Error('Expected a flow');
+    }
     const flow = match.entity.body.Flow;
 
     for (const [kind, accepted] of [
@@ -130,7 +136,9 @@ describe('strictness', () => {
   it('accepts AgentDiagnostic.doc, verify/rerun-required, EvaluatedCheck check counts, and ResolvedAnchor.pinned', () => {
     const check = fixture('self/check.json', CheckReport);
     expect(check.status).toBe('evaluated');
-    if (check.status !== 'evaluated') return;
+    if (check.status !== 'evaluated') {
+      return;
+    }
     const extendedCheck = {
       ...check,
       resolved_verifiers: 4,

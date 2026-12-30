@@ -1,9 +1,12 @@
 // The main column's furniture, shared by every subject: the document (its test id is what
 // end-to-end tests read the page through) and its rows: the page's full width, 40 in, one column.
 import { useNavigate } from '@tanstack/react-router';
-import { createContext, type ReactNode, use } from 'react';
-import { type ShellSearch, shellSearch } from '../ael/search';
-import { oneColumn, type ShellLayout, shellLayout } from './frame';
+import type { ReactNode } from 'react';
+import { createContext, use } from 'react';
+import type { ShellSearch } from '../ael/search';
+import { shellSearch } from '../ael/search';
+import type { ShellLayout } from './frame';
+import { oneColumn, shellLayout } from './frame';
 
 const LayoutContext = createContext<ShellLayout>(shellLayout({ viewport: 1704 }));
 export const ShellLayoutProvider = LayoutContext.Provider;

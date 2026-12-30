@@ -4,20 +4,8 @@
 // into its destination.
 import type { Graph } from '../ael/graph';
 import type { StateSpec, Transition } from '../ael/schema';
-import {
-  type Box,
-  chevron,
-  type Drawing,
-  extent,
-  type Label,
-  REF_H,
-  type Rect,
-  refWidth,
-  type Stroke,
-  square,
-  textLabel,
-  textWidth,
-} from './geometry';
+import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
+import { chevron, extent, REF_H, refWidth, square, textLabel, textWidth } from './geometry';
 import type { Measure } from './measure';
 
 /** The document column; a wider rail scrolls inside it. */
@@ -138,15 +126,22 @@ export function layoutStateRail(
   transitions.forEach((t, index) => {
     const from = indexOf(t.from);
     const to = indexOf(t.to);
-    if (to === from + 1) forward[from]?.push(index);
-    else returns.push({ index, from, to, level: 0 });
+    if (to === from + 1) {
+      forward[from]?.push(index);
+    } else {
+      returns.push({ index, from, to, level: 0 });
+    }
   });
   // Self-loops span only their own station's left and right stubs, so widen the stub to fit
   // their label instead of trying to widen an adjacent inter-station segment.
   for (const r of returns) {
-    if (r.from !== r.to) continue;
+    if (r.from !== r.to) {
+      continue;
+    }
     const t = transitions[r.index];
-    if (t === undefined) continue;
+    if (t === undefined) {
+      continue;
+    }
     const need = rowWidth(returnLabelWidths(t));
     if (need > 0) {
       stub[r.from] = Math.max(stub[r.from] ?? 0, Math.ceil(need / 2) + GAP);
@@ -182,7 +177,9 @@ export function layoutStateRail(
         ports.set(`${r.index}:${side}`, rank);
       });
       const count = portCount[i];
-      if (count !== undefined) count[side] = ordered.length;
+      if (count !== undefined) {
+        count[side] = ordered.length;
+      }
     }
   }
   const portOffset = (i: number, rank: number) => (stub[i] ?? 0) + PORT_STEP * rank;
@@ -281,7 +278,9 @@ export function layoutStateRail(
     }
 
     for (const [seg, members] of forward.entries()) {
-      if (members.length === 0) continue;
+      if (members.length === 0) {
+        continue;
+      }
       const mid = (xOf(seg) + xOf(seg + 1)) / 2;
       const count = refsOn(seg).length;
       let y = T - REF_CLEAR - stackH(count);
@@ -290,7 +289,9 @@ export function layoutStateRail(
       let gx = mid - rowWidth(conditionW) / 2;
       for (const ti of members) {
         const t = transitions[ti];
-        if (t === undefined) continue;
+        if (t === undefined) {
+          continue;
+        }
         const refs = t.via.map((key) => {
           const w = refWidth(key, graph, measure);
           const label: Label = {
@@ -323,7 +324,9 @@ export function layoutStateRail(
     let deficit: { segment: number; by: number } | null = null;
     for (const r of returns) {
       const t = transitions[r.index];
-      if (t === undefined) continue;
+      if (t === undefined) {
+        continue;
+      }
       const exit = portX(r, 'right');
       const entry = portX(r, 'left');
       const y = runY(r);
@@ -434,10 +437,14 @@ function gaps(a: number, b: number, verticals: number[]): [number, number][] {
   const out: [number, number][] = [];
   let lo = a + GAP;
   for (const v of verticals) {
-    if (v - GAP > lo) out.push([lo, v - GAP]);
+    if (v - GAP > lo) {
+      out.push([lo, v - GAP]);
+    }
     lo = Math.max(lo, v + GAP);
   }
-  if (b - GAP > lo) out.push([lo, b - GAP]);
+  if (b - GAP > lo) {
+    out.push([lo, b - GAP]);
+  }
   return out;
 }
 

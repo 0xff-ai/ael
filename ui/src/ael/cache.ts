@@ -16,7 +16,9 @@ export function cached<T, Key = void>(
   const cache = new Map<Key, Promise<T>>();
   // A settled read only evicts itself: an entry evicted and reloaded meanwhile is a newer read.
   const forget = (key: Key, pending: Promise<T>) => {
-    if (cache.get(key) === pending) cache.delete(key);
+    if (cache.get(key) === pending) {
+      cache.delete(key);
+    }
   };
   return (key: Key): Promise<T> => {
     const existing = cache.get(key);
@@ -27,7 +29,9 @@ export function cached<T, Key = void>(
     }
     const pending: Promise<T> = load(key).then(
       (value) => {
-        if (value === undefined) forget(key, pending);
+        if (value === undefined) {
+          forget(key, pending);
+        }
         return value;
       },
       (error: unknown) => {
@@ -37,7 +41,9 @@ export function cached<T, Key = void>(
     );
     cache.set(key, pending);
     for (const oldest of cache.keys()) {
-      if (cache.size <= Math.max(1, max)) break;
+      if (cache.size <= Math.max(1, max)) {
+        break;
+      }
       cache.delete(oldest);
     }
     return pending;

@@ -31,21 +31,36 @@ describe('spec gate', () => {
     try {
       execFileSync('git', ['init', '-q'], { cwd: root });
       for (const message of ['base', 'head']) {
-        execFileSync('git', [
-          '-c', 'user.name=test', '-c', 'user.email=test@example.org',
-          'commit', '--no-gpg-sign', '--allow-empty', '-m', message,
-        ], { cwd: root });
+        execFileSync(
+          'git',
+          [
+            '-c',
+            'user.name=test',
+            '-c',
+            'user.email=test@example.org',
+            'commit',
+            '--no-gpg-sign',
+            '--allow-empty',
+            '-m',
+            message,
+          ],
+          { cwd: root },
+        );
       }
 
       const bin = path.join(root, 'ael');
       const out = path.join(root, 'review.json');
-      fs.writeFileSync(bin, `#!/bin/sh
+      fs.writeFileSync(
+        bin,
+        `#!/bin/sh
 case "$1" in
   check) exit ${check} ;;
   diff) echo report; exit ${diff} ;;
   *) exit 99 ;;
 esac
-`, { mode: 0o755 });
+`,
+        { mode: 0o755 },
+      );
       const gate = path.join(import.meta.dir, 'gate.ts');
       const result = Bun.spawnSync([process.execPath, gate, '--spec-only', '--base', 'HEAD^'], {
         env: {

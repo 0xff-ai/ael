@@ -11,13 +11,17 @@ function checkImports(file: string, chain: string[]) {
   if (file === 'src/testing/live.ts') {
     throw new Error(`Unit test imports live captures: ${[...chain, file].join(' -> ')}`);
   }
-  if (visited.has(file)) return;
+  if (visited.has(file)) {
+    return;
+  }
   visited.add(file);
 
   const source = readFileSync(file, 'utf8');
   const imports = /^\s*(?:import|export)\s+(?:[^;'"]*?\bfrom\s*)?['"](\.[^'"]+)['"]/gm;
   for (const [, specifier] of source.matchAll(imports)) {
-    if (!specifier) continue;
+    if (!specifier) {
+      continue;
+    }
     const base = join(dirname(file), specifier)
       .split(sep)
       .join('/')
@@ -29,7 +33,9 @@ function checkImports(file: string, chain: string[]) {
       `${base}/index.ts`,
       `${base}/index.tsx`,
     ].find((path) => /\.tsx?$/.test(path) && existsSync(path));
-    if (dependency) checkImports(dependency, [...chain, file]);
+    if (dependency) {
+      checkImports(dependency, [...chain, file]);
+    }
   }
 }
 
@@ -45,14 +51,19 @@ for (const file of tests) {
   const names = Object.entries(projects)
     .filter(([, included]) => included)
     .map(([name]) => name);
-  if (names.length !== 1)
+  if (names.length !== 1) {
     throw new Error(`${file} belongs to ${names.length} projects: ${names.join(', ')}`);
+  }
   if (projects.unit) {
     counts.unit++;
     checkImports(file, []);
   }
-  if (projects.live) counts.live++;
-  if (projects.wasi) counts.wasi++;
+  if (projects.live) {
+    counts.live++;
+  }
+  if (projects.wasi) {
+    counts.wasi++;
+  }
 }
 
 console.log(

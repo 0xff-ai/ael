@@ -1,7 +1,8 @@
 import type { CheckReport } from '../ael/schema';
 import { RuleMark } from '../atoms';
 import { DiagnosticCard, FindingLines, FixInCode, GovernedBy } from './DiagnosticCard';
-import { groupDiagnostics, type RuleGroup } from './diagnostics';
+import type { RuleGroup } from './diagnostics';
+import { groupDiagnostics } from './diagnostics';
 import { Section } from './parts';
 
 /**
@@ -13,7 +14,9 @@ import { Section } from './parts';
  */
 export function DiagnosticList({ check }: { check: CheckReport }) {
   const { groups, waived } = groupDiagnostics(check);
-  if (groups.length === 0 && waived.length === 0) return null;
+  if (groups.length === 0 && waived.length === 0) {
+    return null;
+  }
   return (
     <div className="flex flex-col gap-6">
       {groups.map((g) => (

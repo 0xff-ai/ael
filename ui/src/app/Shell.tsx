@@ -29,20 +29,19 @@ import {
 } from '../ael/api';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
+import type { Mark, Place, ShellSearch } from '../ael/search';
 import {
   carried,
-  type Mark,
   marksOf,
   navigateToEntity,
-  type Place,
   placeForView,
-  type ShellSearch,
   shellSearch,
   withMark,
 } from '../ael/search';
 import { ErrorMessage, WorkspaceScope } from '../atoms';
 import { CompileErrorsBanner } from '../chrome/CompileErrorsBanner';
-import { Explorer, type Subject } from '../chrome/Explorer';
+import type { Subject } from '../chrome/Explorer';
+import { Explorer } from '../chrome/Explorer';
 import { Jump } from '../chrome/Jump';
 import { PERSPECTIVES, Perspectives } from '../chrome/Perspectives';
 import { Sheet } from '../chrome/Sheet';
@@ -51,7 +50,8 @@ import { SpecPane } from '../chrome/SpecPane';
 import { TopBar } from '../chrome/TopBar';
 import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
-import { entitiesOf, orderDocument, type Section } from '../reading/order';
+import type { Section } from '../reading/order';
+import { entitiesOf, orderDocument } from '../reading/order';
 import { atPerspective, findPerspective, useWorkbenchPerspectives } from '../Workbench';
 import { ShellLayoutProvider } from './document';
 import { EXPLORER, MAIN_WIDTH, oneColumn, SIDEMAP, SPEC_PANE, shellLayout } from './frame';
@@ -80,7 +80,9 @@ const anchorOf = (at: Element, scroller: HTMLElement): Anchor => ({
 /** Scrolls `scroller` so the anchor is where it was on screen, and keeps it there. */
 function putBack(scroller: HTMLElement, anchor: { current: Anchor | undefined }) {
   const kept = anchor.current;
-  if (kept === undefined || !kept.at.isConnected || !scroller.contains(kept.at)) return;
+  if (kept === undefined || !kept.at.isConnected || !scroller.contains(kept.at)) {
+    return;
+  }
   scroller.scrollTop += kept.at.getBoundingClientRect().top - kept.top;
   anchor.current = anchorOf(kept.at, scroller);
 }
@@ -120,11 +122,18 @@ function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<strin
   const pathname = useLocation({ select: (l) => l.pathname });
   const base = `/w/${encodeURIComponent(ws)}`;
   const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
-  if (params.key !== undefined && rest.startsWith('/e/'))
+  if (params.key !== undefined && rest.startsWith('/e/')) {
     return { kind: 'entity', key: params.key };
-  if (rest.startsWith('/file/')) return { kind: 'file', path: params._splat ?? '' };
-  if (rest === '/change') return { kind: 'change' };
-  if (rest === '/check') return { kind: 'check' };
+  }
+  if (rest.startsWith('/file/')) {
+    return { kind: 'file', path: params._splat ?? '' };
+  }
+  if (rest === '/change') {
+    return { kind: 'change' };
+  }
+  if (rest === '/check') {
+    return { kind: 'check' };
+  }
   return {
     kind: 'system',
     view:
@@ -240,7 +249,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   useEffect(() => {
     void href;
     const held = document.activeElement;
-    if (held !== null && held !== document.body) return;
+    if (held !== null && held !== document.body) {
+      return;
+    }
     scroller?.focus({ preventScroll: true });
   }, [scroller, href]);
   // The reader's place in the workspace: what they last pressed, else what sits at its top. When
@@ -248,17 +259,23 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   // stays where it was on screen.
   const anchor = useRef<Anchor>(undefined);
   useEffect(() => {
-    if (scroller === null) return;
+    if (scroller === null) {
+      return;
+    }
     let frame = 0;
     const onScroll = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         // A scroll the rewrap made (the browser keeping its own anchor) is not the reader's.
         const width = anchor.current?.width;
-        if (width !== undefined && width !== scroller.clientWidth) return;
+        if (width !== undefined && width !== scroller.clientWidth) {
+          return;
+        }
         const box = scroller.getBoundingClientRect();
         const at = document.elementFromPoint(box.left + 48, box.top + 24);
-        if (at !== null && scroller.contains(at)) anchor.current = anchorOf(at, scroller);
+        if (at !== null && scroller.contains(at)) {
+          anchor.current = anchorOf(at, scroller);
+        }
       });
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -268,11 +285,15 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     };
   }, [scroller]);
   useLayoutEffect(() => {
-    if (scroller === null) return;
+    if (scroller === null) {
+      return;
+    }
     let width = scroller.clientWidth;
     setPageWidth(width);
     const observer = new ResizeObserver(() => {
-      if (scroller.clientWidth === width) return;
+      if (scroller.clientWidth === width) {
+        return;
+      }
       width = scroller.clientWidth;
       putBack(scroller, anchor);
       setPageWidth(width);
@@ -282,7 +303,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   }, [scroller]);
   useLayoutEffect(() => {
     void pageWidth;
-    if (scroller !== null) putBack(scroller, anchor);
+    if (scroller !== null) {
+      putBack(scroller, anchor);
+    }
   }, [pageWidth, scroller]);
 
   // The served workspaces, plus the pinned GitHub workspace this route compiles in the browser.
@@ -294,7 +317,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const ready = !overview || !map.isPending;
   const [paintedWorkspace, setPaintedWorkspace] = useState<string>();
   useEffect(() => {
-    if (!ready) return;
+    if (!ready) {
+      return;
+    }
     // Let the browser paint the overview before starting source analysis.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setPaintedWorkspace(ws));
@@ -330,7 +355,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       passage.scrollIntoView({ block: 'start', behavior: scrub || still ? 'instant' : 'smooth' });
       return;
     }
-    if (!scrub) show(key);
+    if (!scrub) {
+      show(key);
+    }
   };
   const explorer = (inDrawer: boolean) => (
     <Explorer

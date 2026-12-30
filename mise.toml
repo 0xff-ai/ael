@@ -19,11 +19,12 @@ description = "Install scripts/ dependencies from scripts/bun.lock (frozen)"
 run = "bun install --cwd scripts --frozen-lockfile"
 
 [tasks.scripts-check]
-description = "Typecheck and test scripts/"
+description = "Typecheck, lint and test scripts/ and lint npm/"
 env = { AEL_NO_DAEMON = "1" }
 depends = ["scripts-install"]
 run = [
   "bun run --cwd scripts typecheck",
+  "bun run --cwd scripts lint",
   "bun run --cwd scripts test",
 ]
 
@@ -71,7 +72,7 @@ description = "Format the Rust workspace"
 run = "cargo fmt --all"
 
 [tasks.lint]
-description = "Rust fmt check, clippy (-D warnings), rustdoc (-D warnings), scripts typecheck/test, actionlint on workflows"
+description = "Rust fmt check, clippy (-D warnings), rustdoc (-D warnings), scripts typecheck/lint/test, actionlint on workflows"
 env = { AEL_NO_DAEMON = "1" }
 depends = ["scripts-install"]
 run = [
@@ -79,6 +80,7 @@ run = [
   "cargo clippy --workspace --all-targets -- -D warnings",
   'RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps',
   "bun run --cwd scripts typecheck",
+  "bun run --cwd scripts lint",
   "bun run --cwd scripts test",
   "actionlint",
 ]

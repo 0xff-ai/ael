@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { anchorsQuery, scanQuery, snapshotFilesQuery, staticDemo } from '../ael/api';
-import { anchoredKeys, type Graph } from '../ael/graph';
+import type { Graph } from '../ael/graph';
+import { anchoredKeys } from '../ael/graph';
 import { workspaceFiles } from './filePaths';
 
 /** Workspace file paths, resolved anchors, and any fetch errors, shared by FileExplorer and Jump. */

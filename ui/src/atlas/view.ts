@@ -1,6 +1,7 @@
 // The atlas viewport's arithmetic: the transform that opens a drawing and the one that fits it
 // whole. Pure, so how a map opens can be checked without a browser.
-import { type AtlasGeometry, MARGIN } from './elk';
+import type { AtlasGeometry } from './elk';
+import { MARGIN } from './elk';
 
 export interface View {
   x: number;
@@ -40,7 +41,9 @@ export function fitView(g: AtlasGeometry, a: Area): View {
  */
 function topRank(g: AtlasGeometry): { left: number; right: number } | undefined {
   const roots = g.nodes.filter((n) => n.parent === undefined);
-  if (roots.length === 0) return undefined;
+  if (roots.length === 0) {
+    return undefined;
+  }
   const top = Math.min(...roots.map((n) => n.box.y));
   const rank = roots.filter((n) => n.box.y <= top + MARGIN);
   return {
@@ -57,7 +60,9 @@ function topRank(g: AtlasGeometry): { left: number; right: number } | undefined 
  */
 export function initialView(g: AtlasGeometry, a: Area, floor = LEGIBLE_K): View {
   const fitted = fitView(g, a);
-  if (fitted.k >= floor) return fitted;
+  if (fitted.k >= floor) {
+    return fitted;
+  }
   const k = floor;
   const w = g.width * k;
   const h = g.height * k;

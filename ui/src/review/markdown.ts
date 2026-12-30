@@ -40,7 +40,9 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
     const fence = FENCE.exec(line);
     if (fence !== null) {
       let j = i + 1;
-      while (j < lines.length && lines[j] !== '```') j++;
+      while (j < lines.length && lines[j] !== '```') {
+        j++;
+      }
       const closed = j < lines.length;
       const last = closed ? j : lines.length - 1;
       out.push({
@@ -59,14 +61,18 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
 }
 
 function parseLine(raw: string): MarkdownBlock {
-  if (raw.trim() === '') return { kind: 'blank', raw };
+  if (raw.trim() === '') {
+    return { kind: 'blank', raw };
+  }
   const heading = HEADING.exec(raw);
   if (heading !== null) {
     const level = (heading[1] ?? '#').length as 1 | 2 | 3 | 4;
     return { kind: 'heading', level, text: heading[2] ?? '', raw };
   }
   const field = FIELD.exec(raw);
-  if (field !== null) return { kind: 'field', label: field[1] ?? '', text: field[2] ?? '', raw };
+  if (field !== null) {
+    return { kind: 'field', label: field[1] ?? '', text: field[2] ?? '', raw };
+  }
   const item = ITEM.exec(raw);
   if (item !== null) {
     return { kind: 'item', depth: (item[1] ?? '').length / 2, text: item[2] ?? '', raw };
@@ -75,7 +81,9 @@ function parseLine(raw: string): MarkdownBlock {
   if (note !== null && !(note[1] ?? '').includes('_ ')) {
     return { kind: 'note', text: note[1] ?? '', raw };
   }
-  if (raw.startsWith('> ')) return { kind: 'quote', text: raw.slice(2), raw };
+  if (raw.startsWith('> ')) {
+    return { kind: 'quote', text: raw.slice(2), raw };
+  }
   return { kind: 'text', text: raw, raw };
 }
 
@@ -87,8 +95,11 @@ export const unparse = (blocks: readonly MarkdownBlock[]): string =>
 export function markdownSections(blocks: readonly MarkdownBlock[]): MarkdownSection[] {
   const sections: MarkdownSection[] = [{ title: null, blocks: [] }];
   for (const b of blocks) {
-    if (b.kind === 'heading' && b.level === 2) sections.push({ title: b.text, blocks: [] });
-    else sections.at(-1)?.blocks.push(b);
+    if (b.kind === 'heading' && b.level === 2) {
+      sections.push({ title: b.text, blocks: [] });
+    } else {
+      sections.at(-1)?.blocks.push(b);
+    }
   }
   return sections.filter((s) => s.title !== null || s.blocks.some((b) => b.kind !== 'blank'));
 }
@@ -108,7 +119,9 @@ export function parseSpans(text: string): Span[] {
   const out: Span[] = [];
   let plain = '';
   const flush = () => {
-    if (plain !== '') out.push({ kind: 'text', text: plain });
+    if (plain !== '') {
+      out.push({ kind: 'text', text: plain });
+    }
     plain = '';
   };
   let i = 0;
@@ -185,7 +198,9 @@ function unparseSpan(s: Span): string {
 /** `path:12-40` or `path:12`: a code location as the CLI prints it. */
 export function locationOf(text: string): { file: string; start: number; end: number } | null {
   const m = /^([^\s:`]+):(\d+)(?:-(\d+))?$/.exec(text);
-  if (m === null) return null;
+  if (m === null) {
+    return null;
+  }
   const start = Number(m[2]);
   return { file: m[1] ?? '', start, end: m[3] === undefined ? start : Number(m[3]) };
 }

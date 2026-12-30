@@ -39,7 +39,9 @@ export function Choice({
         value={value}
         items={items.map((i) => ({ value: i.value, label: i.label }))}
         onValueChange={(v) => {
-          if (typeof v === 'string' && v !== value) onChange(v);
+          if (typeof v === 'string' && v !== value) {
+            onChange(v);
+          }
         }}
       >
         <Select.Trigger

@@ -36,7 +36,9 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
  */
 export function shortDate(date: string, thisYear: number): string {
   const [y, m, d] = date.split('-').map(Number);
-  if (y === undefined || m === undefined || d === undefined) return date;
+  if (y === undefined || m === undefined || d === undefined) {
+    return date;
+  }
   const md = `${MONTHS[m - 1] ?? m} ${d}`;
   return y === thisYear ? md : `${md}, ${y}`;
 }
@@ -52,7 +54,9 @@ interface HistorySummary {
 export function historySummary(rows: readonly ProvenanceRow[]): HistorySummary {
   const first = rows[0];
   const tally = new Map<ProvenanceEvent, number>();
-  for (const r of rows) tally.set(r.commit.event, (tally.get(r.commit.event) ?? 0) + 1);
+  for (const r of rows) {
+    tally.set(r.commit.event, (tally.get(r.commit.event) ?? 0) + 1);
+  }
   return {
     latest: first && {
       date: first.date === '' ? undefined : first.date,

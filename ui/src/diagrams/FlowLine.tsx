@@ -1,5 +1,6 @@
 import { keyOf } from '../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { useScope } from '../atoms';
 import { DiagramHeader, Figure } from './Figure';
@@ -18,7 +19,9 @@ export function FlowLine({ flow, header = true }: FlowLineProps) {
   const { graph } = useScope();
   const measure = useMeasure();
   const body = bodyOf(flow.entity.body);
-  if (body.kind !== 'flow') throw new Error(`FlowLine drawn for ${keyOf(flow.entity.key)}`);
+  if (body.kind !== 'flow') {
+    throw new Error(`FlowLine drawn for ${keyOf(flow.entity.key)}`);
+  }
   const geometry = measure === null ? null : layoutFlowLine({ spec: body.spec, graph }, measure);
   return (
     <figure aria-label={`${titleOf(flow.entity).text} steps`}>

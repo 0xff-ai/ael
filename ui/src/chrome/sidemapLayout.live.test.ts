@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
-import { entitiesOf, ORDERS, orderDocument, type Section } from '../reading/order';
+import type { Section } from '../reading/order';
+import { entitiesOf, ORDERS, orderDocument } from '../reading/order';
 import { fixtureGraph } from '../testing/live';
 import {
   barRoom,
@@ -65,7 +66,9 @@ describe('sidemapLayout', () => {
 describe('rowAt and viewportBand', () => {
   it('hits a row over its box and finds nothing deep in a section gap', () => {
     const [first, second] = tall.rows;
-    if (first === undefined || second === undefined) throw new Error('rows');
+    if (first === undefined || second === undefined) {
+      throw new Error('rows');
+    }
     expect(rowAt(tall, first.y)?.key).toBe(first.key);
     expect(rowAt(tall, first.y + LADDER[0].row)?.key).toBe(first.key);
     expect(rowAt(tall, second.y + 1)?.key).toBe(second.key);
@@ -74,11 +77,15 @@ describe('rowAt and viewportBand', () => {
       (r, i) => i > 0 && r.y - (tall.rows[i - 1]?.y ?? 0) > LADDER[0].row + LADDER[0].gap,
     );
     const before = tall.rows[boundary - 1];
-    if (before === undefined) throw new Error('two sections');
+    if (before === undefined) {
+      throw new Error('two sections');
+    }
     expect(rowAt(tall, before.y + LADDER[0].row + LADDER[0].groupGap / 2)).toBeUndefined();
     // The band spans the first to the last row on screen.
     const [a, , c] = tall.rows;
-    if (a === undefined || c === undefined) throw new Error('rows');
+    if (a === undefined || c === undefined) {
+      throw new Error('rows');
+    }
     expect(viewportBand(tall, new Set([a.key, c.key]))).toEqual({
       top: a.y,
       bottom: c.y + LADDER[0].row,
@@ -91,7 +98,9 @@ describe('deviceRect', () => {
   it.each([1, 1.5, 2, 3])('lands rows on whole device pixels at dpr %s', (dpr) => {
     for (const r of tall.rows) {
       const rect = deviceRect(SIDEMAP.inset, r.y, SIDEMAP.lead, LADDER[0].row, dpr);
-      for (const v of rect) expect(Number.isInteger(v)).toBe(true);
+      for (const v of rect) {
+        expect(Number.isInteger(v)).toBe(true);
+      }
       expect(rect[2]).toBeGreaterThanOrEqual(1);
     }
   });

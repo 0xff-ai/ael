@@ -1,12 +1,12 @@
-import {
-  type AgentDiagnostic,
-  type CheckReport,
-  type GoverningDecision,
-  type Rule,
-  RuleCategory,
-  type Severity,
-  type WaivedDiagnostic,
+import type {
+  AgentDiagnostic,
+  CheckReport,
+  GoverningDecision,
+  Rule,
+  Severity,
+  WaivedDiagnostic,
 } from '../ael/schema';
+import { RuleCategory } from '../ael/schema';
 
 /** One finding of a rule group, with the guidance the group could not hoist. */
 interface GroupedFinding {
@@ -54,7 +54,9 @@ const same = <T>(values: T[]): boolean =>
  */
 export function ruleGroup(findings: AgentDiagnostic[]): RuleGroup {
   const [first] = findings;
-  if (first === undefined) throw new Error('ruleGroup needs at least one finding');
+  if (first === undefined) {
+    throw new Error('ruleGroup needs at least one finding');
+  }
   const sharedFix = same(findings.map((d) => d.fix_in_code));
   const sharedGoverning = same(findings.map((d) => d.governing_decisions ?? null));
   return {

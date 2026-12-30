@@ -61,7 +61,9 @@ const customViews = new Set<string>();
 /** Register custom perspective `?view=<id>` values accepted by `shellSearch`. */
 export function registerViews(ids: readonly string[]): void {
   customViews.clear();
-  for (const id of ids) customViews.add(id);
+  for (const id of ids) {
+    customViews.add(id);
+  }
 }
 
 export const themeSearch = z.object({
@@ -146,15 +148,20 @@ export function marksOf(search: Pick<ShellSearch, 'marks'>): ReadonlySet<Mark> {
 /** `search` with `mark` switched on or off. */
 export function withMark(search: ShellSearch, mark: Mark, on: boolean): ShellSearch {
   const marks = new Set(marksOf(search));
-  if (on) marks.add(mark);
-  else marks.delete(mark);
+  if (on) {
+    marks.add(mark);
+  } else {
+    marks.delete(mark);
+  }
   const next = MARKS.filter((m) => marks.has(m)).join(',');
   return { ...search, marks: next === '' ? undefined : next };
 }
 
 /** The graph overlays switched on, in `OVERLAYS` order. */
 export function overlaysOf(search: Pick<ShellSearch, 'overlays'>): ReadonlySet<Overlay> {
-  if (search.overlays === undefined) return DEFAULT_OVERLAYS;
+  if (search.overlays === undefined) {
+    return DEFAULT_OVERLAYS;
+  }
   const named = new Set(search.overlays.split(','));
   return new Set(OVERLAYS.filter((o) => named.has(o)));
 }
@@ -162,8 +169,11 @@ export function overlaysOf(search: Pick<ShellSearch, 'overlays'>): ReadonlySet<O
 /** `search` with `overlay` switched on or off; the default set leaves the URL bare. */
 export function withOverlay(search: ShellSearch, overlay: Overlay, on: boolean): ShellSearch {
   const set = new Set(overlaysOf(search));
-  if (on) set.add(overlay);
-  else set.delete(overlay);
+  if (on) {
+    set.add(overlay);
+  } else {
+    set.delete(overlay);
+  }
   const next = OVERLAYS.filter((o) => set.has(o));
   const same = next.length === DEFAULT_OVERLAYS.size && next.every((o) => DEFAULT_OVERLAYS.has(o));
   return { ...search, overlays: same ? undefined : next.length === 0 ? 'none' : next.join(',') };

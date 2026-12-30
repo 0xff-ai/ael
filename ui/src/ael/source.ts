@@ -26,7 +26,9 @@ export interface FullSource {
  * `ael_ast::normalize_repo_path`. A rooted path stays as it is, for the server to refuse.
  */
 export function normalizeSourcePath(file: string): string {
-  if (file.startsWith('/') || file.startsWith('\\')) return file;
+  if (file.startsWith('/') || file.startsWith('\\')) {
+    return file;
+  }
   let path = file.replaceAll('\\', '/');
   while (path.startsWith('./') || path.startsWith('/')) {
     path = path.slice(path.startsWith('./') ? 2 : 1);
@@ -61,7 +63,9 @@ async function mapBounded<T, R>(
   let failed = false;
   async function drain() {
     for (const [index, item] of queue) {
-      if (failed) return;
+      if (failed) {
+        return;
+      }
       try {
         results[index] = await run(item);
       } catch (error: unknown) {

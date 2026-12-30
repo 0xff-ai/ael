@@ -4,21 +4,10 @@
 import type { Graph } from '../ael/graph';
 import type { EntityKey } from '../ael/keys';
 import type { ParsedTradeoff, TradeoffSpec } from '../ael/schema';
-import {
-  type Box,
-  type Drawing,
-  extent,
-  flowRow,
-  type Label,
-  labelLane,
-  paragraph,
-  REF_H,
-  type Rect,
-  refWidth,
-  type Stroke,
-  textLabel,
-} from './geometry';
-import { LINE, type Measure } from './measure';
+import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
+import { extent, flowRow, labelLane, paragraph, REF_H, refWidth, textLabel } from './geometry';
+import type { Measure } from './measure';
+import { LINE } from './measure';
 
 export const BEAM_WIDTH = 640;
 
@@ -91,7 +80,9 @@ export function layoutTradeoffBeam(
     const members = (tradeoff.sides ?? []).flatMap((s, index) =>
       s.direction === direction ? [{ s, index }] : [],
     );
-    if (members.length === 0) continue;
+    if (members.length === 0) {
+      continue;
+    }
     labels.push(textLabel(direction, 'caps', x, 0, measure));
     let y = LINE.caps + ROW_GAP;
     for (const { s, index } of members) {
@@ -118,8 +109,12 @@ export function layoutTradeoffBeam(
   rects.push({ box: fulcrum, fill: 'ink' });
 
   const rows: { label: string; text?: string; refs?: readonly EntityKey[] }[] = [];
-  if (tradeoff.rationale !== undefined) rows.push({ label: 'Rationale', text: tradeoff.rationale });
-  if ((tradeoff.via ?? []).length > 0) rows.push({ label: 'Via', refs: tradeoff.via ?? [] });
+  if (tradeoff.rationale !== undefined) {
+    rows.push({ label: 'Rationale', text: tradeoff.rationale });
+  }
+  if ((tradeoff.via ?? []).length > 0) {
+    rows.push({ label: 'Via', refs: tradeoff.via ?? [] });
+  }
   if ((tradeoff.citing_decisions ?? []).length > 0) {
     rows.push({ label: 'Cited by', refs: tradeoff.citing_decisions ?? [] });
   }

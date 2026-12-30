@@ -4,9 +4,13 @@ import { fixture } from '../testing/live';
 import { isUnused } from './waivers';
 
 const report = fixture('scenarios/active-change/check.json', CheckReport);
-if (report.status !== 'evaluated') throw new Error('active-change must evaluate');
+if (report.status !== 'evaluated') {
+  throw new Error('active-change must evaluate');
+}
 const [change] = report.active_changes;
-if (change === undefined) throw new Error('active-change has one change');
+if (change === undefined) {
+  throw new Error('active-change has one change');
+}
 const unused = report.unused_waivers ?? [];
 
 describe('isUnused', () => {
@@ -19,7 +23,9 @@ describe('isUnused', () => {
 
   it('matches on the change id and the scope too', () => {
     const orphan = change.waivers.find((w) => w.rule === 'lint/orphan-requirement');
-    if (orphan === undefined) throw new Error('fixture has the orphan waiver');
+    if (orphan === undefined) {
+      throw new Error('fixture has the orphan waiver');
+    }
     expect(isUnused('change.other', orphan, unused)).toBe(false);
     expect(isUnused(change.id, { ...orphan, scope: [] }, unused)).toBe(false);
   });

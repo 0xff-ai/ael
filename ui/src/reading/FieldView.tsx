@@ -1,9 +1,12 @@
 // Fields use run-in labels and references read as prose. Parse open values at the boundary.
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { Fragment } from 'react';
 import { z } from 'zod';
 import { historyQuery } from '../ael/api';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import type { ShowEntityDetail } from '../ael/schema';
 import {
   bodyOf,
   ComponentForbid,
@@ -12,7 +15,6 @@ import {
   guaranteeAnswers,
   isExplained,
   Regime,
-  type ShowEntityDetail,
   StateGuarantees,
   useTarget,
 } from '../ael/schema';
@@ -35,7 +37,8 @@ import { useCodeAnchors } from '../document/Margin';
 import { refText } from '../document/references';
 import { PhaseStatements } from '../document/SectionViews';
 import { ProvenanceLedger } from '../review/ProvenanceLedger';
-import { bodyLabel, type FieldId, fieldOfGroup } from './passage';
+import type { FieldId } from './passage';
+import { bodyLabel, fieldOfGroup } from './passage';
 import { activeVerb, relationGroups } from './relations';
 
 const Refs = z.array(RefValue);
@@ -44,9 +47,13 @@ const Named = z.record(z.string(), z.string());
 
 /** Fields that are one short value: they read as facts, several to a line. */
 export function isFact(d: ShowEntityDetail, field: FieldId): boolean {
-  if (!field.startsWith('body.') || field === 'body.holds_in') return false;
+  if (!field.startsWith('body.') || field === 'body.holds_in') {
+    return false;
+  }
   const value = bodyValue(d, field.slice(5));
-  if (!Scalar.safeParse(value).success) return false;
+  if (!Scalar.safeParse(value).success) {
+    return false;
+  }
   return !classifyFields(d.entity).prose.some((p) => p.field === field.slice(5));
 }
 
@@ -213,7 +220,9 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   }
   if (name === 'holds_in') {
     const regimes = z.array(Regime).safeParse(value);
-    if (regimes.success) return <HoldsIn regimes={regimes.data} />;
+    if (regimes.success) {
+      return <HoldsIn regimes={regimes.data} />;
+    }
   }
   return (
     <Labelled label={label} inline={false}>

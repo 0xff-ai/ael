@@ -5,9 +5,13 @@ import { z } from 'zod';
 export function safeRecord<Output>(value: z.ZodType<Output>) {
   return z.preprocess(
     (input) => {
-      if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+      if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+        return undefined;
+      }
       const prototype = Object.getPrototypeOf(input);
-      if (prototype !== Object.prototype && prototype !== null) return undefined;
+      if (prototype !== Object.prototype && prototype !== null) {
+        return undefined;
+      }
       return Object.entries(input);
     },
     z

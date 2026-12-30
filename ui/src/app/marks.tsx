@@ -5,11 +5,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { createContext, use, useMemo } from 'react';
 import { anchorsQuery, diffQuery, staticDemo, useCheckReport } from '../ael/api';
-import { anchoredKeys, type Graph } from '../ael/graph';
+import type { Graph } from '../ael/graph';
+import { anchoredKeys } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
 import type { AnchorPinKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
-import { marksOf, type ShellSearch } from '../ael/search';
+import type { ShellSearch } from '../ael/search';
+import { marksOf } from '../ael/search';
 
 export type { MarkData };
 
@@ -21,7 +23,9 @@ export const useMarks = (): MarkData => use(MarksContext);
 function healthMarks(check: CheckReport): Map<string, number> {
   const out = new Map<string, number>();
   for (const d of check.diagnostics) {
-    if (d.entity === null) continue;
+    if (d.entity === null) {
+      continue;
+    }
     const key = keyOf(d.entity);
     out.set(key, (out.get(key) ?? 0) + 1);
   }
@@ -39,7 +43,9 @@ function pinnedMarks(
 ): Map<string, Set<AnchorPinKind>> {
   const out = new Map<string, Set<AnchorPinKind>>();
   for (const a of anchors.resolved_anchors) {
-    if (a.pinned === undefined) continue;
+    if (a.pinned === undefined) {
+      continue;
+    }
     const key = keyOf(a.entity);
     const kinds = out.get(key) ?? new Set();
     kinds.add(a.pinned);

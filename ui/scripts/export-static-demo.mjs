@@ -18,8 +18,12 @@ function sanitize(data, root) {
   if (typeof data === 'string') {
     return data.replaceAll(`${root}/`, '').replaceAll(root, '.').replace(hostPath, '[local path]');
   }
-  if (Array.isArray(data)) return data.map((item) => sanitize(item, root));
-  if (data === null || typeof data !== 'object') return data;
+  if (Array.isArray(data)) {
+    return data.map((item) => sanitize(item, root));
+  }
+  if (data === null || typeof data !== 'object') {
+    return data;
+  }
   return Object.fromEntries(
     Object.entries(data).map(([key, value]) => [sanitize(key, root), sanitize(value, root)]),
   );
@@ -65,8 +69,11 @@ function startServer(root, runtime) {
     const lines = createInterface({ input: child.stderr });
     lines.on('line', (line) => {
       const url = /^ael serve listening on (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
-      if (url) done(url);
-      else if (!line.startsWith('  ')) console.error(line);
+      if (url) {
+        done(url);
+      } else if (!line.startsWith('  ')) {
+        console.error(line);
+      }
     });
   });
   return { child, ready, stopped };
@@ -153,14 +160,18 @@ async function exportWorkspace(base, id, root) {
     }
     for (const ref of [...(impl_binding?.code ?? []), ...(impl_binding?.verifiers ?? [])]) {
       const file = ref.kind === 'file' ? ref.path : ref.kind === 'symbol' ? ref.file : undefined;
-      if (file) files.add(file);
+      if (file) {
+        files.add(file);
+      }
     }
   }
 
   const fileIndex = {};
   for (const file of [...files].sort()) {
     const real = await realpath(join(root, file)).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
     });
     // Keep publication inside the workspace even when an implementation binding names a symlink.
     if (
@@ -168,8 +179,9 @@ async function exportWorkspace(base, id, root) {
       relative(root, real)
         .split('/')
         .some((part) => part.startsWith('.') && part !== '.ael')
-    )
+    ) {
       continue;
+    }
     const meta = await stat(real);
     const index = Object.keys(fileIndex).length;
     const params = fileParam(file);
@@ -177,7 +189,9 @@ async function exportWorkspace(base, id, root) {
     const hasSource = meta.isFile() && meta.size <= 2 * 1024 * 1024;
     fileIndex[file] = { index, hasSource };
     await save(`file/${index}`, { contract });
-    if (hasSource) await save(`source/${index}`, await readSource(read, file));
+    if (hasSource) {
+      await save(`source/${index}`, await readSource(read, file));
+    }
   }
   await save('index', { entities, files: fileIndex });
   await save('anchors', [...anchors.values()]);
@@ -223,7 +237,9 @@ try {
     await rename(staging, out);
   } catch (error) {
     const previous = join(staging, '.previous');
-    if (existsSync(previous)) await rename(previous, out);
+    if (existsSync(previous)) {
+      await rename(previous, out);
+    }
     throw error;
   }
   await rm(join(out, '.previous'), { recursive: true, force: true });

@@ -67,7 +67,9 @@ function assertKeywords(schema: Shape, supported: string[]) {
 
 function refName(ref: string): string {
   const match = /^#\/\$defs\/([A-Z][\w]*)$/.exec(ref);
-  if (!match?.[1]) throw new Error(`Unsupported schema reference ${ref}`);
+  if (!match?.[1]) {
+    throw new Error(`Unsupported schema reference ${ref}`);
+  }
   return match[1];
 }
 
@@ -75,17 +77,23 @@ function literals(values: Json[]): string {
   if (values.length === 0 || values.some((value) => typeof value === 'object' && value !== null)) {
     throw new Error(`Unsupported schema literals ${JSON.stringify(values)}`);
   }
-  if (values.length === 1) return `z.literal(${JSON.stringify(values[0])})`;
+  if (values.length === 1) {
+    return `z.literal(${JSON.stringify(values[0])})`;
+  }
   return `z.${values.every((value) => typeof value === 'string') ? 'enum' : 'literal'}(${JSON.stringify(values)})`;
 }
 
 function discriminator(branches: Schema[]): string | undefined {
   const [first] = branches;
-  if (typeof first !== 'object' || !first.properties) return;
+  if (typeof first !== 'object' || !first.properties) {
+    return;
+  }
   return Object.keys(first.properties).find((key) => {
     const tags = new Set<string>();
     for (const branch of branches) {
-      if (typeof branch !== 'object' || !branch.required?.includes(key)) return false;
+      if (typeof branch !== 'object' || !branch.required?.includes(key)) {
+        return false;
+      }
       const tag = branch.properties?.[key];
       if (typeof tag !== 'object' || typeof tag.const !== 'string' || tags.has(tag.const)) {
         return false;
@@ -105,7 +113,9 @@ function mergeObjectParts(parts: Schema[]): Shape {
       throw new Error(`Expected an object in a closed composite: ${JSON.stringify(part)}`);
     }
     assertKeywords(part, ['type', 'properties', 'required']);
-    for (const name of part.required ?? []) required.add(name);
+    for (const name of part.required ?? []) {
+      required.add(name);
+    }
     for (const [name, field] of Object.entries(part.properties ?? {})) {
       const prior = fields.get(name);
       fields.set(name, prior === undefined ? field : { allOf: [prior, field] });
@@ -122,13 +132,17 @@ function mergeObjectParts(parts: Schema[]): Shape {
 function compose(schema: Shape, render: (node: Schema) => string): string | undefined {
   const { oneOf, anyOf, allOf, unevaluatedProperties, ...base } = schema;
   const branches = oneOf ?? anyOf ?? allOf;
-  if (!branches) return;
+  if (!branches) {
+    return;
+  }
   if ([oneOf, anyOf, allOf].filter(Boolean).length !== 1 || branches.length === 0) {
     throw new Error(`Unsupported schema composition: ${JSON.stringify(schema)}`);
   }
 
   if (unevaluatedProperties === false) {
-    if (allOf) return render(mergeObjectParts([base, ...allOf]));
+    if (allOf) {
+      return render(mergeObjectParts([base, ...allOf]));
+    }
     // If branches overlap, the set of evaluated properties can depend on multiple matches.
     if (!oneOf || !discriminator(branches)) {
       throw new Error(
@@ -144,8 +158,12 @@ function compose(schema: Shape, render: (node: Schema) => string): string | unde
       ? branches.map((branch) => mergeObjectParts([base, branch]))
       : branches;
   const [first, ...rest] = variants.map(render);
-  if (first === undefined) throw new Error('Empty schema composition');
-  if (allOf) return rest.reduce((left, right) => `z.intersection(${left}, ${right})`, first);
+  if (first === undefined) {
+    throw new Error('Empty schema composition');
+  }
+  if (allOf) {
+    return rest.reduce((left, right) => `z.intersection(${left}, ${right})`, first);
+  }
 
   const tags = variants.map((branch) => (typeof branch === 'object' ? branch.const : undefined));
   if (tags.every((tag) => typeof tag === 'string') && new Set(tags).size === tags.length) {
@@ -153,15 +171,21 @@ function compose(schema: Shape, render: (node: Schema) => string): string | unde
   }
   const options = `[${[first, ...rest].join(',')}]`;
   const tag = discriminator(variants);
-  if (tag) return `z.discriminatedUnion(${JSON.stringify(tag)}, ${options})`;
+  if (tag) {
+    return `z.discriminatedUnion(${JSON.stringify(tag)}, ${options})`;
+  }
   return `z.${oneOf ? 'xor' : 'union'}(${options})`;
 }
 
 function renderSchema(schema: Schema, dependency: (name: string) => string): string {
-  if (typeof schema === 'boolean') return schema ? 'jsonValue' : 'z.never()';
+  if (typeof schema === 'boolean') {
+    return schema ? 'jsonValue' : 'z.never()';
+  }
   const render = (node: Schema) => renderSchema(node, dependency);
   const composite = compose(schema, render);
-  if (composite) return composite;
+  if (composite) {
+    return composite;
+  }
 
   if (schema.$ref) {
     assertKeywords(schema, ['$ref']);
@@ -188,18 +212,30 @@ function renderSchema(schema: Schema, dependency: (name: string) => string): str
     case 'number': {
       assertKeywords(schema, ['type', 'minimum', 'maximum']);
       let result = 'z.number()';
-      if (schema.minimum !== undefined) result += `.min(${schema.minimum})`;
-      if (schema.maximum !== undefined) result += `.max(${schema.maximum})`;
+      if (schema.minimum !== undefined) {
+        result += `.min(${schema.minimum})`;
+      }
+      if (schema.maximum !== undefined) {
+        result += `.max(${schema.maximum})`;
+      }
       // JSON Schema integers include values beyond JavaScript's safe integer range.
-      if (schema.type === 'integer') result += ".refine(Number.isInteger, 'Expected an integer')";
+      if (schema.type === 'integer') {
+        result += ".refine(Number.isInteger, 'Expected an integer')";
+      }
       return result;
     }
     case 'array': {
       assertKeywords(schema, ['type', 'items', 'minItems', 'maxItems', 'uniqueItems']);
       let result = `z.array(${render(schema.items ?? true)})`;
-      if (schema.minItems !== undefined) result += `.min(${schema.minItems})`;
-      if (schema.maxItems !== undefined) result += `.max(${schema.maxItems})`;
-      if (schema.uniqueItems) result += ".refine(uniqueItems, 'Expected unique items')";
+      if (schema.minItems !== undefined) {
+        result += `.min(${schema.minItems})`;
+      }
+      if (schema.maxItems !== undefined) {
+        result += `.max(${schema.maxItems})`;
+      }
+      if (schema.uniqueItems) {
+        result += ".refine(uniqueItems, 'Expected unique items')";
+      }
       return result;
     }
     case 'object': {
@@ -261,16 +297,24 @@ export function generateSchemas(stdout: string): { json: string; typescript: str
       throw new Error(`Unexpected schema dialect or title for ${name}`);
     }
     add(name, schema);
-    for (const [def, value] of Object.entries($defs ?? {})) add(def, value);
+    for (const [def, value] of Object.entries($defs ?? {})) {
+      add(def, value);
+    }
   }
 
   const output = new Map<string, string>();
   const pending = new Set<string>();
   function emit(name: string): string {
-    if (output.has(name)) return name;
-    if (pending.has(name)) throw new Error(`Recursive schema requires an explicit type: ${name}`);
+    if (output.has(name)) {
+      return name;
+    }
+    if (pending.has(name)) {
+      throw new Error(`Recursive schema requires an explicit type: ${name}`);
+    }
     const schema = schemas.get(name);
-    if (schema === undefined) throw new Error(`Missing schema definition ${name}`);
+    if (schema === undefined) {
+      throw new Error(`Missing schema definition ${name}`);
+    }
     pending.add(name);
     const expression = renderSchema(schema, emit);
     pending.delete(name);
@@ -280,7 +324,9 @@ export function generateSchemas(stdout: string): { json: string; typescript: str
     );
     return name;
   }
-  for (const name of [...schemas.keys()].sort()) emit(name);
+  for (const name of [...schemas.keys()].sort()) {
+    emit(name);
+  }
 
   const validators = [...output.values()].join('\n\n');
   const needsJson = validators.includes('jsonValue');
@@ -289,9 +335,13 @@ export function generateSchemas(stdout: string): { json: string; typescript: str
       ? `// Validate entries as tuples so every own map key can be copied as data.
 export function safeRecord<Output>(value: z.ZodType<Output>) {
   return z.preprocess((input) => {
-    if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      return undefined;
+    }
     const prototype = Object.getPrototypeOf(input);
-    if (prototype !== Object.prototype && prototype !== null) return undefined;
+    if (prototype !== Object.prototype && prototype !== null) {
+      return undefined;
+    }
     return Object.entries(input);
   }, z.array(z.tuple([z.string(), value])).transform((entries) => Object.fromEntries<Output>(entries)));
 }
@@ -327,7 +377,9 @@ export function safeRecord<Output>(value: z.ZodType<Output>) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const { code, stdout, stderr } = await runAel(repoRoot(), ['dev', 'json-schema', '--all']);
-  if (code !== 0) throw new Error(`ael dev json-schema --all exited with ${code}: ${stderr}`);
+  if (code !== 0) {
+    throw new Error(`ael dev json-schema --all exited with ${code}: ${stderr}`);
+  }
   const generated = generateSchemas(stdout);
   writeFileSync(new URL('../src/ael/schemas.generated.json', import.meta.url), generated.json);
   writeFileSync(new URL('../src/ael/schema.generated.ts', import.meta.url), generated.typescript);

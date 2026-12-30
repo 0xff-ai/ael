@@ -19,10 +19,18 @@ import { Monograph } from './Monograph';
 export function SystemSubject({ ws, search }: { ws: string; search: ShellSearch }) {
   const extraPerspectives = useWorkbenchPerspectives();
   const custom = findPerspective(extraPerspectives, search.view);
-  if (custom !== undefined) return <>{custom.render({ ws, search })}</>;
-  if (search.view === 'read') return <Monograph ws={ws} search={search} />;
-  if (search.view === 'graph') return <GraphView ws={ws} search={search} />;
-  if (search.view === 'spec') return <SpecView ws={ws} search={search} />;
+  if (custom !== undefined) {
+    return <>{custom.render({ ws, search })}</>;
+  }
+  if (search.view === 'read') {
+    return <Monograph ws={ws} search={search} />;
+  }
+  if (search.view === 'graph') {
+    return <GraphView ws={ws} search={search} />;
+  }
+  if (search.view === 'spec') {
+    return <SpecView ws={ws} search={search} />;
+  }
   return (
     <Document label="System">
       <DocumentRow

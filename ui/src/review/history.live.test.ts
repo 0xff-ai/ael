@@ -23,7 +23,9 @@ describe('historyParts', () => {
       shown.map((d) => `${d.key.kind}.${d.key.id}`),
     );
     expect(parts.decisions).toHaveLength((r.governing_decisions ?? []).length - shown.length);
-    for (const d of shown) expect(parts.decisions).not.toContainEqual(d);
+    for (const d of shown) {
+      expect(parts.decisions).not.toContainEqual(d);
+    }
     expect(parts.tradeoffs).toEqual(r.tradeoffs ?? []);
   });
 

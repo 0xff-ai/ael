@@ -7,13 +7,8 @@ import { CaretDownIcon } from '@phosphor-icons/react';
 import { useId, useState } from 'react';
 import type { HistoryGitProvenance } from '../ael/schema';
 import { Prose } from '../atoms';
-import {
-  historySummary,
-  type ProvenanceEvent,
-  type ProvenanceRow,
-  provenanceRows,
-  shortDate,
-} from './provenance';
+import type { ProvenanceEvent, ProvenanceRow } from './provenance';
+import { historySummary, provenanceRows, shortDate } from './provenance';
 
 interface ProvenanceLedgerProps {
   git: HistoryGitProvenance;
@@ -31,7 +26,9 @@ const FILES_SHOWN = 6;
 export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
   const [open, setOpen] = useState(false);
   const panel = useId();
-  if (git.status === 'disabled') return null;
+  if (git.status === 'disabled') {
+    return null;
+  }
   if (git.status === 'unavailable') {
     return (
       <section className="flex flex-col gap-1.5">
@@ -147,8 +144,11 @@ function Timeline({
               onPressedChange={(on) =>
                 setHidden((h) => {
                   const next = new Set(h);
-                  if (on) next.delete(event);
-                  else next.add(event);
+                  if (on) {
+                    next.delete(event);
+                  } else {
+                    next.add(event);
+                  }
                   return next;
                 })
               }

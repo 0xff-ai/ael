@@ -11,7 +11,9 @@ export interface FindingsSummary {
 }
 
 export function summarizeFindings(findings: readonly Diagnostic[]): FindingsSummary | undefined {
-  if (findings.length === 0) return undefined;
+  if (findings.length === 0) {
+    return undefined;
+  }
   return {
     tone: findings.some((f) => f.severity === 'error') ? 'error' : 'warning',
     rules: [...new Set(findings.map((f) => f.rule))],
@@ -28,7 +30,9 @@ export function FindingsButton({
   onOpen?: () => void;
 }) {
   const summary = summarizeFindings(findings);
-  if (summary === undefined) return null;
+  if (summary === undefined) {
+    return null;
+  }
   const error = summary.tone === 'error';
   const rules = summary.rules.map(ruleWords);
   return (

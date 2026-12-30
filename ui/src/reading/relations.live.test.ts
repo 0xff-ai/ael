@@ -14,7 +14,9 @@ describe('relationGroups', () => {
     for (const graph of [self, redis]) {
       for (const d of graph.all) {
         const groups = relationGroups(d);
-        for (const g of groups) expect(g.id).toBe(`${g.dir}.${g.rel}`);
+        for (const g of groups) {
+          expect(g.id).toBe(`${g.dir}.${g.rel}`);
+        }
         const shown = groups.flatMap((g) => g.refs.map((k) => `${g.id} ${keyOf(k)}`));
         const edges = new Set([
           ...(d.outgoing ?? []).map((e) => `out.${e.rel} ${keyOf(e.dst)}`),
@@ -26,7 +28,9 @@ describe('relationGroups', () => {
   });
 
   it('never names a relation the same from both ends', () => {
-    for (const rel of CORE_EDGE_RELS) expect(activeVerb(rel), rel).not.toBe(relationPhrase(rel));
+    for (const rel of CORE_EDGE_RELS) {
+      expect(activeVerb(rel), rel).not.toBe(relationPhrase(rel));
+    }
   });
 });
 

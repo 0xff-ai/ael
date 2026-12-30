@@ -63,7 +63,9 @@ it('shows every rule, and leaves component boundaries to the overview', () => {
   for (const component of map.components) {
     expect(attributeValues(html, 'data-ref')).not.toContain(`component.${component.id}`);
     expect(text).not.toContain(component.statement);
-    for (const glob of component.owns ?? []) expect(text).not.toContain(glob);
+    for (const glob of component.owns ?? []) {
+      expect(text).not.toContain(glob);
+    }
   }
 });
 

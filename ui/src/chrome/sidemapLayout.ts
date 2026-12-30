@@ -5,7 +5,8 @@
 // a line of the document, its length the entity's edges against the graph's busiest entity (from
 // a floor, so a leaf is still a line), so hubs read at a glance whatever the graph's scale. Hit
 // testing reads the same layout the drawing uses.
-import { type EntityKind, keyOf } from '../ael/keys';
+import type { EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 
 export const SIDEMAP = {
@@ -68,8 +69,12 @@ function place(
   const rows: SidemapRow[] = [];
   let y = SIDEMAP.top;
   for (const group of groups) {
-    if (group.length === 0) continue;
-    if (rows.length > 0) y += rung.groupGap - rung.gap;
+    if (group.length === 0) {
+      continue;
+    }
+    if (rows.length > 0) {
+      y += rung.groupGap - rung.gap;
+    }
     for (const d of group) {
       const share = SIDEMAP.floor + (1 - SIDEMAP.floor) * (edgesOf(d) / busiest);
       rows.push({
@@ -96,7 +101,9 @@ export function sidemapLayout(
   let fit = place(groups, LADDER[LADDER.length - 1] ?? LADDER[0], width);
   for (const rung of LADDER) {
     const layout = place(groups, rung, width);
-    if (layout.height <= height) return layout;
+    if (layout.height <= height) {
+      return layout;
+    }
     fit = layout;
   }
   return fit;
@@ -114,14 +121,21 @@ export function rowAt(layout: SidemapLayout, y: number): SidemapRow | undefined 
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     const r = rows[mid];
-    if (r !== undefined && r.y + rung.row / 2 < y) lo = mid + 1;
-    else hi = mid;
+    if (r !== undefined && r.y + rung.row / 2 < y) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
   }
   let best: SidemapRow | undefined;
   for (const r of [rows[lo - 1], rows[lo]]) {
-    if (r === undefined) continue;
+    if (r === undefined) {
+      continue;
+    }
     const d = Math.abs(r.y + rung.row / 2 - y);
-    if (d <= reach && (best === undefined || d < Math.abs(best.y + rung.row / 2 - y))) best = r;
+    if (d <= reach && (best === undefined || d < Math.abs(best.y + rung.row / 2 - y))) {
+      best = r;
+    }
   }
   return best;
 }
@@ -134,7 +148,9 @@ export function viewportBand(
   let top = Number.POSITIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
   for (const r of layout.rows) {
-    if (!here.has(r.key)) continue;
+    if (!here.has(r.key)) {
+      continue;
+    }
     top = Math.min(top, r.y);
     bottom = Math.max(bottom, r.y + layout.rung.row);
   }

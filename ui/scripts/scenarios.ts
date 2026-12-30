@@ -660,10 +660,11 @@ function applyEdit(root: string, edit: Edit): void {
     case 'replace': {
       const text = readFileSync(path, 'utf8');
       const count = text.split(edit.from).length - 1;
-      if (count !== 1)
+      if (count !== 1) {
         throw new Error(
           `replace in ${edit.file}: ${JSON.stringify(edit.from)} occurs ${count} times`,
         );
+      }
       writeFileSync(
         path,
         text.replace(edit.from, () => edit.to),
@@ -674,8 +675,9 @@ function applyEdit(root: string, edit: Edit): void {
       const lines = readFileSync(path, 'utf8').split('\n');
       const start = lines.indexOf(edit.header);
       const end = lines.indexOf('}', start);
-      if (start < 0 || end < 0)
+      if (start < 0 || end < 0) {
         throw new Error(`dropBlock in ${edit.file}: no block ${JSON.stringify(edit.header)}`);
+      }
       lines.splice(start, end - start + 2);
       writeFileSync(path, lines.join('\n'));
       return;
@@ -746,14 +748,17 @@ async function runScenario(s: Scenario, outRoot: string): Promise<Outcome> {
         git(root, ['commit', '-qm', step.message], commits++);
       } else if (step.op === 'run') {
         const res = await runAel(root, step.args);
-        if (res.code !== 0)
+        if (res.code !== 0) {
           failures.push(`ael ${step.args.join(' ')} exited ${res.code}: ${res.stderr.trim()}`);
+        }
       } else if (step.op === 'capture') {
         const res = await runAel(root, step.args);
         let json: Json;
         try {
           json = engineJson(res.stdout, root) as Json;
-          if (step.select !== undefined) json = step.select(json);
+          if (step.select !== undefined) {
+            json = step.select(json);
+          }
         } catch {
           failures.push(
             `${step.name}: ael ${step.args.join(' ')} exited ${res.code} without JSON: ${res.stderr.trim() || res.stdout.trim()}`,
@@ -761,15 +766,18 @@ async function runScenario(s: Scenario, outRoot: string): Promise<Outcome> {
           continue;
         }
         const text = `${JSON.stringify(json, null, 2)}\n`;
-        for (const leak of leaks(text, root))
+        for (const leak of leaks(text, root)) {
           failures.push(`${step.name}.json still contains ${leak}`);
+        }
         writeFileSync(join(outDir, `${step.name}.json`), text);
         out[step.name] = json;
       } else {
         applyEdit(root, step);
       }
     }
-    if (failures.length === 0) failures.push(...s.expect(out));
+    if (failures.length === 0) {
+      failures.push(...s.expect(out));
+    }
   } catch (err) {
     failures.push(`threw: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
@@ -801,7 +809,9 @@ if (
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
   const { out } = parseArgs({ options: { out: { type: 'string' } } }).values;
-  if (out === '') throw new Error('--out requires a directory argument');
+  if (out === '') {
+    throw new Error('--out requires a directory argument');
+  }
   const explicitOut = out === undefined ? undefined : resolve(out);
   const outRoot = explicitOut ?? mkdtempSync(join(tmpdir(), 'ael-scenarios-'));
   try {

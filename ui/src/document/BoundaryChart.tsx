@@ -7,28 +7,32 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { GraphIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
-import { type FocusEvent, useState } from 'react';
+import type { FocusEvent } from 'react';
+import { useState } from 'react';
 import { keyOf, kindPlural } from '../ael/keys';
-import { bodyOf, type ComponentSpec, type ShowEntityDetail } from '../ael/schema';
+import type { ComponentSpec, ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { ForbidIcon, KindIcon, Prose, Ref, useScope } from '../atoms';
 import { useCoarse } from '../theme/media';
+import type {
+  BoundaryEdge,
+  BoundaryEdges,
+  BoundaryGroup,
+  ChartLayout,
+  EdgeNotes,
+  Slot,
+} from './BoundaryChart.layout';
 import {
-  type BoundaryEdge,
-  type BoundaryEdges,
-  type BoundaryGroup,
   boundaryEdges,
   boundaryLayout,
   CHART,
-  type ChartLayout,
-  type EdgeNotes,
   edgeCount,
   GROUPS,
   GUTTER,
   MARK_ROOM,
   relationOf,
-  type Slot,
   tick,
   trunk,
   typesOf,
@@ -42,7 +46,9 @@ const slotId = (group: BoundaryGroup, key: string): string => `${group}:${key}`;
 
 export function BoundaryChart({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'component') return null;
+  if (body.kind !== 'component') {
+    return null;
+  }
   return <Boundaries detail={detail} spec={body.spec} />;
 }
 
@@ -449,7 +455,9 @@ function Chart({
   const [hot, setHot] = useState<Hot>();
   const layout = boundaryLayout(edges, open);
   const leave = (e: FocusEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget)) setHot(undefined);
+    if (!e.currentTarget.contains(e.relatedTarget)) {
+      setHot(undefined);
+    }
   };
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: leaving the chart puts its branches back to rest

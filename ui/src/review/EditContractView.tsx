@@ -341,7 +341,9 @@ function RelatedEntities({ scope }: { scope: AlsoInScopeDto }) {
 
 function Dependencies({ contract }: { contract: EditContract }) {
   const { dependencies, uses } = contract;
-  if (!dependencies?.length && !uses?.length) return null;
+  if (!dependencies?.length && !uses?.length) {
+    return null;
+  }
   return (
     <Section label="Dependencies">
       {dependencies ? (
@@ -501,7 +503,9 @@ function ExtensionFields({ extra }: { extra: Record<string, unknown> }) {
 }
 
 function Clauses({ label, values }: { label: string; values: string[] }) {
-  if (!values.length) return null;
+  if (!values.length) {
+    return null;
+  }
   return (
     <ContractField label={label}>
       <ul className="flex flex-col gap-1.5">
@@ -516,7 +520,9 @@ function Clauses({ label, values }: { label: string; values: string[] }) {
 }
 
 function TestPaths({ label, files }: { label: string; files?: string[] }) {
-  if (!files?.length) return null;
+  if (!files?.length) {
+    return null;
+  }
   return (
     <Section label={label}>
       <ul className="flex flex-col gap-1.5">

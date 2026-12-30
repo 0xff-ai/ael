@@ -8,7 +8,9 @@ it('distinguishes a blocked check from a clean evaluation', () => {
     kind: 'readonly',
   });
   const report = fixture('scenarios/active-change/check.json', CheckReport);
-  if (report.status !== 'evaluated') throw new Error('expected an evaluated change');
+  if (report.status !== 'evaluated') {
+    throw new Error('expected an evaluated change');
+  }
   expect(statusOf({ ...report, waived: [] })).toEqual({ kind: 'clean', waived: 0 });
   expect(statusOf(report)).toEqual({ kind: 'clean', waived: 1 });
 });

@@ -1,11 +1,14 @@
-import { expect, type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { stateSpec } from './report.ts';
 
 function trackErrors(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
   page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    if (msg.type() === 'error') {
+      errors.push(`console.error: ${msg.text()}`);
+    }
   });
   return () => expect(errors, errors.join('\n')).toEqual([]);
 }
@@ -105,7 +108,9 @@ test('a state says what its phases mean, under the rail and on each station', as
   await page.goto('/w/stripe/e/state.payment_intent?theme=light');
   const { phases = [] } = await stateSpec(page, 'stripe', 'payment_intent');
   const explained = phases.find((phase) => phase.statement !== undefined);
-  if (explained?.statement === undefined) throw new Error('No phase has a statement');
+  if (explained?.statement === undefined) {
+    throw new Error('No phase has a statement');
+  }
   const statement = page.getByText(explained.statement, { exact: true });
   await expect(statement).toHaveCount(1);
   await expect(statement).toBeVisible();

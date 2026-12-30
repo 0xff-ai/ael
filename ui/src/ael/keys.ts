@@ -58,7 +58,9 @@ const isEntityKind = (s: string): s is EntityKind => Object.hasOwn(LAYER, s);
 /** Parses `<kind>.<id>`; the id may itself contain dots. Null for anything else. */
 export const parseKey = (s: string): EntityKey | null => {
   const dot = s.indexOf('.');
-  if (dot <= 0 || dot === s.length - 1) return null;
+  if (dot <= 0 || dot === s.length - 1) {
+    return null;
+  }
   const kind = s.slice(0, dot);
   return isEntityKind(kind) ? { kind, id: s.slice(dot + 1) } : null;
 };

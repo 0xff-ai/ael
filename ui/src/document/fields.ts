@@ -3,16 +3,15 @@
 // `classifyFields` then puts every non-empty field in exactly one of heading, prose, table or
 // section.
 import type { EntityKind } from '../ael/keys';
+import type { Entity, KindBody } from '../ael/schema';
 import {
   AssumptionSpec,
   bodyOf,
   ComponentSpec,
   DecisionSpec,
-  type Entity,
   FlowSpec,
   InterfaceSpec,
   InvariantSpec,
-  type KindBody,
   OperationSpec,
   RequirementSpec,
   StateSpec,
@@ -111,12 +110,8 @@ export const PLACEMENT: Placements = {
   assumption: { if_broken: 'prose' },
 };
 
-/**
- * Densities, sparsest first: each writes inline every field whose density is at or below it.
- * `headline` is the peek (the statement and when it holds), `prose` the words a person wrote (the
- * reading default), `full` everything (the entity page).
- */
-import { DENSITIES, type Density } from '../ael/search';
+import type { Density } from '../ael/search';
+import { DENSITIES } from '../ael/search';
 
 export { DENSITIES, type Density };
 
@@ -235,15 +230,24 @@ export function classifyFields(
   const placement: Readonly<Record<string, Placement>> = PLACEMENT[body.kind];
   const out: SheetFields = { heading: [], prose: [], table: [], section: [], extra: [] };
   for (const [field, value] of Object.entries(body.spec)) {
-    if (isEmptyValue(value)) continue;
+    if (isEmptyValue(value)) {
+      continue;
+    }
     const at = owns.includes(field) ? 'section' : (placement[field] ?? 'table');
-    if (at === 'prose' && typeof value === 'string') out.prose.push({ field, text: value });
-    else if (at === 'heading') out.heading.push(field);
-    else if (at === 'section') out.section.push(field);
-    else out.table.push({ field, value });
+    if (at === 'prose' && typeof value === 'string') {
+      out.prose.push({ field, text: value });
+    } else if (at === 'heading') {
+      out.heading.push(field);
+    } else if (at === 'section') {
+      out.section.push(field);
+    } else {
+      out.table.push({ field, value });
+    }
   }
   for (const [field, value] of Object.entries(entity.extra ?? {})) {
-    if (!isEmptyValue(value)) out.extra.push({ field, value });
+    if (!isEmptyValue(value)) {
+      out.extra.push({ field, value });
+    }
   }
   return out;
 }

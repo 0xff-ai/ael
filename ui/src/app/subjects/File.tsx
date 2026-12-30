@@ -10,7 +10,8 @@ import type { ShellSearch } from '../../ael/search';
 import { ErrorMessage, Path } from '../../atoms';
 import { SEGMENT, SEGMENTS } from '../../chrome/controls';
 import { SourceViewer } from '../../document/SourceViewer';
-import { type LineRange, lineHash, parseLineHash } from '../../document/sourceModel';
+import type { LineRange } from '../../document/sourceModel';
+import { lineHash, parseLineHash } from '../../document/sourceModel';
 import { EditContractView } from '../../review/EditContractView';
 import { Document, DocumentRow, SubjectHeader, useShellLayout } from '../document';
 import { oneColumn } from '../frame';
@@ -81,7 +82,9 @@ export function FileSubject({
           value={[tab]}
           onValueChange={(value) => {
             const next = TABS.find((t) => t === value[0]);
-            if (next !== undefined) choose(next);
+            if (next !== undefined) {
+              choose(next);
+            }
           }}
           className={`${SEGMENTS} mt-2 self-start`}
         >

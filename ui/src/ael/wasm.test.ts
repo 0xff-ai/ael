@@ -9,7 +9,8 @@ import {
   workspaceLabel,
 } from './github';
 import { keyOf } from './keys';
-import { type QueryKind, resolveFromChunks, type WorkbenchQuery } from './transport';
+import type { QueryKind, WorkbenchQuery } from './transport';
+import { resolveFromChunks } from './transport';
 import { runWasmCompiler } from './wasiRunner';
 import { WasmBundle } from './wasm';
 
@@ -20,7 +21,9 @@ function readSpecTree(root: string): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.')) {
+        continue;
+      }
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
@@ -83,7 +86,9 @@ describe('browser WASI compiler', () => {
       const graph = await read({ kind: 'graph' });
       const keys = Object.keys((await chunks.readIndex()).entities);
       expect(graph.matches.map((d) => keyOf(d.entity.key)).sort()).toEqual(keys.sort());
-      for (const kind of ['map', 'check', 'scan', 'revisions'] as const) await read({ kind });
+      for (const kind of ['map', 'check', 'scan', 'revisions'] as const) {
+        await read({ kind });
+      }
       expect(await read({ kind: 'git' })).toEqual({ branch: 'main', head: sha, dirty: false });
 
       const [key] = keys;

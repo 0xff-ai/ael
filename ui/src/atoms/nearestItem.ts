@@ -22,7 +22,9 @@ export function nearestItem(
   const inside = boxes.findIndex(
     (b) => p.x >= b.left && p.x < b.left + b.width && p.y >= b.top && p.y < b.top + b.height,
   );
-  if (inside !== -1) return inside;
+  if (inside !== -1) {
+    return inside;
+  }
   let best = -1;
   let bestDistance = Number.POSITIVE_INFINITY;
   boxes.forEach((b, i) => {

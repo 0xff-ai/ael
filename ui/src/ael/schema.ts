@@ -1,15 +1,13 @@
 import { z } from 'zod';
-import {
-  type ComponentForbid,
-  type ComponentUse,
-  EdgeRel,
-  type EntityKey,
-  type FlowTrigger,
-  type ResolvedAnchor,
-  Rule,
-  ShowReport,
-  type SourceAnchor,
+import type {
+  ComponentForbid,
+  ComponentUse,
+  EntityKey,
+  FlowTrigger,
+  ResolvedAnchor,
+  SourceAnchor,
 } from './schema.generated';
+import { EdgeRel, Rule, ShowReport } from './schema.generated';
 
 export * from './schema.generated';
 export {
@@ -27,7 +25,9 @@ function showView<View extends ShowReport['view']>(view: View) {
     (option): option is Extract<ShowVariant, z.ZodType<{ view: View }>> =>
       option.shape.view.value === view,
   );
-  if (!variant) throw new Error(`Missing ShowReport view ${view}`);
+  if (!variant) {
+    throw new Error(`Missing ShowReport view ${view}`);
+  }
   return variant;
 }
 

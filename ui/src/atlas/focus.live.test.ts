@@ -64,7 +64,9 @@ describe('highlightOf', () => {
     );
     expect(own.length).toBeGreaterThan(0);
     expect([...h.edges].sort()).toEqual(own.map((e) => e.id).sort());
-    for (const e of own) expect(h.keys.has(e.src) && h.keys.has(e.dst)).toBe(true);
+    for (const e of own) {
+      expect(h.keys.has(e.src) && h.keys.has(e.dst)).toBe(true);
+    }
 
     const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'component.aof');
     expect(aof.keys.has('invariant.aof_always_durable')).toBe(true);

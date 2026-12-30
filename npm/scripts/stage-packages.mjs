@@ -26,7 +26,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
 }
 
 async function main() {
-  const { values: { version, 'binaries-dir': binariesDir } } = parseArgs({
+  const {
+    values: { version, 'binaries-dir': binariesDir },
+  } = parseArgs({
     options: { version: { type: 'string' }, 'binaries-dir': { type: 'string' } },
   });
   const numeric = '(?:0|[1-9]\\d*)';
@@ -35,7 +37,9 @@ async function main() {
     `^${numeric}\\.${numeric}\\.${numeric}(?:-${identifier}(?:\\.${identifier})*)?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?$`,
   );
   if (!binariesDir || !semver.test(version ?? '')) {
-    console.error('Usage: node npm/scripts/stage-packages.mjs --version <semver> --binaries-dir <dir>');
+    console.error(
+      'Usage: node npm/scripts/stage-packages.mjs --version <semver> --binaries-dir <dir>',
+    );
     process.exit(1);
   }
 
@@ -49,7 +53,9 @@ async function main() {
   const optionalDependencies = {};
   const binaries = platforms.map(([, target, os]) => join(binariesDir, target, binaryName(os)));
   for (const binary of binaries) {
-    if (!(await stat(binary)).isFile()) throw new Error(`Expected a binary file at ${binary}`);
+    if (!(await stat(binary)).isFile()) {
+      throw new Error(`Expected a binary file at ${binary}`);
+    }
   }
 
   async function stage(dir, manifest, filename, source) {
@@ -67,20 +73,29 @@ async function main() {
     const dir = `ael-${platform}`;
     const name = `@0xff-ai/${dir}`;
     optionalDependencies[name] = version;
-    await stage(dir, {
-      name,
-      version,
-      description: `AEL binary for ${target}`,
-      license: wrapper.license,
-      repository: wrapper.repository,
-      os: [os],
-      cpu: [cpu],
-      ...(libc && { libc: [libc] }),
-      files: ['bin', ...sharedFiles],
-    }, binaryName(os), join(binariesDir, target, binaryName(os)));
+    await stage(
+      dir,
+      {
+        name,
+        version,
+        description: `AEL binary for ${target}`,
+        license: wrapper.license,
+        repository: wrapper.repository,
+        os: [os],
+        cpu: [cpu],
+        ...(libc && { libc: [libc] }),
+        files: ['bin', ...sharedFiles],
+      },
+      binaryName(os),
+      join(binariesDir, target, binaryName(os)),
+    );
   }
-  await stage('ael', { ...wrapper, version, optionalDependencies }, 'ael.js',
-    new URL(wrapper.bin.ael, wrapperDir));
+  await stage(
+    'ael',
+    { ...wrapper, version, optionalDependencies },
+    'ael.js',
+    new URL(wrapper.bin.ael, wrapperDir),
+  );
 
   // The pi extension is its own package, loaded by `pi install npm:@0xff-ai/pi-ael`, and runs the
   // `ael` binary from PATH. It takes the release version, like the wrapper.
@@ -91,6 +106,8 @@ async function main() {
   await copyFile(new URL('ael.ts', piDir), join(piOut, 'ael.ts'));
   await copyFile(new URL('README.md', piDir), join(piOut, 'README.md'));
   await copyFile(new URL('LICENSE', repoRoot), join(piOut, 'LICENSE'));
-  await writeFile(join(piOut, 'package.json'),
-    `${JSON.stringify({ ...piPackage, version }, null, 2)}\n`);
+  await writeFile(
+    join(piOut, 'package.json'),
+    `${JSON.stringify({ ...piPackage, version }, null, 2)}\n`,
+  );
 }

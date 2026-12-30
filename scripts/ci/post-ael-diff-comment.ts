@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
+import fs from 'node:fs';
+import path from 'node:path';
 import { Octokit } from '@octokit/rest';
 import { Command } from 'commander';
 import { z } from 'zod';
-import fs from 'node:fs';
-import path from 'node:path';
 
 export const COMMENT_MARKER = '<!-- ael-diff-comment -->';
 const artifactSchema = z.discriminatedUnion('status', [
@@ -12,10 +12,7 @@ const artifactSchema = z.discriminatedUnion('status', [
     .object({
       status: z.literal('review'),
       exitCode: z.union([z.literal(0), z.literal(1)]),
-      body: z
-        .string()
-        .max(58000)
-        .startsWith(COMMENT_MARKER + '\n'),
+      body: z.string().max(58_000).startsWith(`${COMMENT_MARKER}\n`),
     })
     .strict(),
   z
@@ -28,11 +25,15 @@ const artifactSchema = z.discriminatedUnion('status', [
 ]);
 
 function readArtifact(file: string): unknown {
-  if (!fs.existsSync(file)) return;
+  if (!fs.existsSync(file)) {
+    return;
+  }
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
   }
 }
 
@@ -41,13 +42,17 @@ export function formatDiffComment(
   existing: string | undefined,
   runSha: string,
   headSha: string,
-  runUrl: string
+  runUrl: string,
 ): string | undefined {
-  if (!runSha || runSha !== headSha) return;
+  if (!runSha || runSha !== headSha) {
+    return;
+  }
   const result = artifactSchema.safeParse(artifact).data;
-  if (!result) return;
+  if (!result) {
+    return;
+  }
   if (result.status === 'clean') {
-    const cleared = COMMENT_MARKER + '\n### 🟢 AEL — No changes requiring review.';
+    const cleared = `${COMMENT_MARKER}\n### 🟢 AEL — No changes requiring review.`;
     return existing && existing !== cleared ? cleared : undefined;
   }
 
@@ -56,14 +61,18 @@ export function formatDiffComment(
     const preview = result.diagnostics
       .trim()
       .slice(0, 1000)
-      .replace(/[&<>\[\]()`*_~!\\@#|]/g, (ch) => `&#${ch.charCodeAt(0)};`)
+      .replace(/[&<>[\]()`*_~!\\@#|]/g, (ch) => `&#${ch.charCodeAt(0)};`)
       .replace(/[\r\n]+/g, '<br>');
     body = `${COMMENT_MARKER}\n### ⚪ AEL — Comparison unavailable\n\nExit ${result.exitCode}`;
-    if (preview) body += `<br>${preview}`;
+    if (preview) {
+      body += `<br>${preview}`;
+    }
   } else {
     // PR artifacts are untrusted even though this workflow runs on the default branch.
     const markdown = result.body.slice(COMMENT_MARKER.length).trim();
-    if (!markdown || /[<>\[\]`@\\]/.test(markdown.replace(/<br>|<\/?(?:details|summary)>/g, ''))) return;
+    if (!markdown || /[<>[\]`@\\]/.test(markdown.replace(/<br>|<\/?(?:details|summary)>/g, ''))) {
+      return;
+    }
     body = `${COMMENT_MARKER}\n${markdown}`;
   }
   return `${body}\n\n[CI run](${runUrl})`;
@@ -75,7 +84,11 @@ async function main(): Promise<void> {
     .description('Post or update a sticky AEL semantic diff comment on a pull request')
     .requiredOption('--artifact-dir <dir>', 'Directory containing review.json')
     .option('--repo <owner/repo>', 'Target repository', process.env.GITHUB_REPOSITORY)
-    .option('--event-path <path>', 'Path to GitHub Actions event JSON', process.env.GITHUB_EVENT_PATH)
+    .option(
+      '--event-path <path>',
+      'Path to GitHub Actions event JSON',
+      process.env.GITHUB_EVENT_PATH,
+    )
     .parse(process.argv);
 
   const opts = program.opts<{ artifactDir: string; repo?: string; eventPath?: string }>();
@@ -94,13 +107,15 @@ async function main(): Promise<void> {
 
   const run =
     opts.eventPath && fs.existsSync(opts.eventPath)
-      ? (JSON.parse(fs.readFileSync(opts.eventPath, 'utf8')) as {
-          workflow_run?: {
-            head_sha?: string;
-            html_url?: string;
-            pull_requests?: Array<{ number: number }>;
-          };
-        }).workflow_run
+      ? (
+          JSON.parse(fs.readFileSync(opts.eventPath, 'utf8')) as {
+            workflow_run?: {
+              head_sha?: string;
+              html_url?: string;
+              pull_requests?: Array<{ number: number }>;
+            };
+          }
+        ).workflow_run
       : undefined;
 
   const [owner, repo] = opts.repo.split('/');
@@ -123,7 +138,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (!run?.head_sha || !run.html_url) return;
+  if (!run?.head_sha || !run.html_url) {
+    return;
+  }
   const comments = await octokit.paginate(octokit.rest.issues.listComments, {
     owner,
     repo,
@@ -132,13 +149,17 @@ async function main(): Promise<void> {
   });
 
   const existing = comments.find(
-    (c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(COMMENT_MARKER)
+    (c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(COMMENT_MARKER),
   );
 
   const { data: pr } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
-  if (pr.state !== 'open') return;
+  if (pr.state !== 'open') {
+    return;
+  }
   const body = formatDiffComment(artifact, existing?.body, run.head_sha, pr.head.sha, run.html_url);
-  if (!body) return;
+  if (!body) {
+    return;
+  }
 
   if (existing) {
     if (existing.body === body) {

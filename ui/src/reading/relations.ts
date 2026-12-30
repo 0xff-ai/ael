@@ -1,6 +1,7 @@
 // An entity's relations as the reading view shows them: every edge, grouped by direction and
 // relation, each group named by a verb that reads from this entity's side.
-import { byKey, type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { byKey, keyOf } from '../ael/keys';
 import type { CoreEdgeRel, Edge, ShowEntityDetail } from '../ael/schema';
 import { relationPhrase } from '../document/references';
 

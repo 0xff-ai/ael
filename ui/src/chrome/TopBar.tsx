@@ -10,7 +10,8 @@ import { StatusPlate } from '../review';
 import { statusOf } from '../review/status';
 import { ThemeToggle } from '../theme/ThemeToggle';
 import { JUMP_PLACEHOLDER } from './Jump';
-import { type MarksControl, MarksSwitch } from './MarksSwitch';
+import type { MarksControl } from './MarksSwitch';
+import { MarksSwitch } from './MarksSwitch';
 
 interface TopBarProps {
   ws: string;
@@ -148,7 +149,9 @@ function WorkspaceSwitcher({
       value={ws}
       items={workspaces.map((w) => ({ value: w, label: workspaceLabel(w) }))}
       onValueChange={(next) => {
-        if (next !== null && next !== ws) onWorkspace(next);
+        if (next !== null && next !== ws) {
+          onWorkspace(next);
+        }
       }}
     >
       <Select.Trigger
@@ -192,7 +195,9 @@ function WorkspaceSwitcher({
 
 function GitLabel({ git, onClick }: { git: GitState; onClick?: () => void }) {
   const where = git.branch ?? git.head?.slice(0, 7);
-  if (where === undefined) return null;
+  if (where === undefined) {
+    return null;
+  }
   // The branch by its icon; uncommitted work adds a square after the name, and nothing when clean.
   const text = (
     <>
@@ -208,8 +213,9 @@ function GitLabel({ git, onClick }: { git: GitState; onClick?: () => void }) {
       )}
     </>
   );
-  if (onClick === undefined)
+  if (onClick === undefined) {
     return <span className="t-label flex min-w-0 items-center gap-1.5">{text}</span>;
+  }
   return (
     <button
       type="button"

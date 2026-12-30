@@ -28,7 +28,9 @@ const POPUP: Record<Exclude<SheetKind, 'page'>, string> = {
 
 export function Sheet({ kind, open, onClose, label, children }: SheetProps) {
   const onOpenChange = (next: boolean) => {
-    if (!next) onClose();
+    if (!next) {
+      onClose();
+    }
   };
   if (kind === 'page') {
     return (

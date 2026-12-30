@@ -1,15 +1,16 @@
 // What the grounding derives from an entity's engine data: incoming references grouped by the
 // relation they arrive through, the decisions that affect it, and its code anchors.
-import { byKey, type EntityKey, keyOf } from '../ael/keys';
-import {
-  type AnchorPinKind,
-  CORE_EDGE_RELS,
-  type CodeRef,
-  type ContextEnvelope,
-  type CoreEdgeRel,
-  type Edge,
-  type VerifierRef,
+import type { EntityKey } from '../ael/keys';
+import { byKey, keyOf } from '../ael/keys';
+import type {
+  AnchorPinKind,
+  CodeRef,
+  ContextEnvelope,
+  CoreEdgeRel,
+  Edge,
+  VerifierRef,
 } from '../ael/schema';
+import { CORE_EDGE_RELS } from '../ael/schema';
 
 /** A relation read from its target's side, as a heading over the sources: "called by", "owns". */
 const PHRASE: Record<CoreEdgeRel, string> = {
@@ -114,7 +115,9 @@ export function verifierFile(
   verifier: VerifierRef,
   envelope: ContextEnvelope | undefined,
 ): string | undefined {
-  if (verifier.kind === 'file') return verifier.path;
+  if (verifier.kind === 'file') {
+    return verifier.path;
+  }
   const own = keyOf(entity);
   return envelope?.resolved_anchors.find(
     (a) => keyOf(a.entity) === own && a.kind === 'verifier' && a.anchor === verifier.name,
@@ -144,7 +147,9 @@ export function codeAnchors(
         ...(hit.pinned === undefined ? {} : { pinned: hit.pinned }),
       };
     }
-    if (unresolved.some((a) => a.anchor === symbol)) return { state: 'unresolved', symbol };
+    if (unresolved.some((a) => a.anchor === symbol)) {
+      return { state: 'unresolved', symbol };
+    }
     return { state: 'declared', symbol };
   });
 }
