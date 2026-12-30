@@ -1,4 +1,4 @@
-//! Compiled specs stored in the user's cache directory, observed through the `ael` binary.
+//! Compiled specs stored in the user's state directory, observed through the `ael` binary.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,14 +35,14 @@ impl Cache {
             &["inspect", "component.core", "--json"],
         ]
         .map(|args| {
-            let out = ael!(repo).args(args).env("XDG_CACHE_HOME", self.0.path());
+            let out = ael!(repo).args(args).env("XDG_STATE_HOME", self.0.path());
             out.run().into_stdout()
         })
         .concat()
     }
 
     fn entries(&self) -> Vec<PathBuf> {
-        let files = fs::read_dir(self.0.path().join("ael/kcl")).unwrap();
+        let files = fs::read_dir(self.0.path().join("ael/cache")).unwrap();
         files.map(|file| file.unwrap().path()).collect()
     }
 }
@@ -100,7 +100,7 @@ fn pins_and_generated_schemas_do_not_recompile() {
     let cached = cache.entries();
 
     ael!(&repo, "pin")
-        .env("XDG_CACHE_HOME", cache.0.path())
+        .env("XDG_STATE_HOME", cache.0.path())
         .ok();
     repo.write(".ael/.gen/ael/planted.k", "not valid KCL (\n");
     cache.compile(&repo);
@@ -161,7 +161,7 @@ fn a_commit_and_an_identical_worktree_share_an_entry() {
     cache.compile(&repo);
     // The comparison compiles `HEAD` as well as the worktree.
     ael!(&repo, "diff", "HEAD")
-        .env("XDG_CACHE_HOME", cache.0.path())
+        .env("XDG_STATE_HOME", cache.0.path())
         .ok();
     assert_eq!(cache.entries().len(), 1);
 }
@@ -261,7 +261,7 @@ fn packages_in_the_kcl_vendor_directory_are_ignored() {
     )
     .unwrap();
     let out = ael!(&repo, "inspect", "component.core", "--json")
-        .env("XDG_CACHE_HOME", Cache::new().0.path())
+        .env("XDG_STATE_HOME", Cache::new().0.path())
         .env("KCL_PKG_PATH", vendor.path())
         .ok();
     assert!(out.stdout().contains("Local."), "{out}");

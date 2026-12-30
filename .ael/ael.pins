@@ -385,7 +385,7 @@
         "crates::ael-cli::tests::compile_cache::packages_in_the_kcl_vendor_directory_are_ignored": {
           "file": "crates/ael-cli/tests/compile_cache.rs",
           "signature_hash": "25cc5d06ae59251cc6ded4d8ceb577bc427ce4ed325f63f43e9010cf7ca79d20",
-          "body_hash": "4fc2c5324c22567da2272e513e1ad25817ea18eb055008e4d5e116ef711db427"
+          "body_hash": "0bf414b1b0051fa3490a188d27e099b9bd236d9e445677f8122b73aeb416c739"
         },
         "crates::ael-kcl::tests::it::compiler_pipeline::kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
@@ -548,7 +548,7 @@
         "crates::ael-cli::tests::cli_e2e::per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "fb7ef428ba664c895eef3fe2d38554e14723147ed07f8354b04aae3cda6174b5",
-          "body_hash": "64ce3648acfcb20b84ae892173b3d3c91deac4551df70662174e7e64c365c5c1"
+          "body_hash": "1ac9ef0d8a7d456341c67dbd0bb8eb83a9324bf806e4720edaa24dfc13017ffa"
         }
       }
     },

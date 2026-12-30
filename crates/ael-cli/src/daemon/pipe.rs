@@ -34,7 +34,7 @@ pub(super) struct ControlListener {
 impl ControlListener {
     pub(super) fn bind(path: &Path) -> io::Result<Self> {
         // The pipe namespace is machine-wide. Publish a fresh name through the
-        // per-user runtime directory only after binding the first instance.
+        // per-user state directory only after binding the first instance.
         let mut token = [0; 32];
         getrandom::fill(&mut token).map_err(|e| io::Error::other(e.to_string()))?;
         let name = name(&token);

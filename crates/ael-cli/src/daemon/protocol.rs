@@ -26,7 +26,7 @@ pub(crate) trait CliRpc: Serialize + DeserializeOwned + Send + 'static {
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<Self::Response>;
 }
 
-/// Persisted metadata for an active per-worktree daemon (`daemon.json` in the runtime dir)
+/// Persisted metadata for an active per-worktree daemon (`daemon.json` in its state directory)
 /// and health payload returned by `GET /_daemon/health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DaemonInfo {

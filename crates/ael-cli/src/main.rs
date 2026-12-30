@@ -925,7 +925,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            let stopped = block_on(stop_existing_daemon(&DaemonPaths::new(&canon)));
+            let stopped = block_on(stop_existing_daemon(&DaemonPaths::new(&canon)?));
             if stopped {
                 writeln!(out, "Stopped ael server for {}", canon.display())?;
             } else {
@@ -939,7 +939,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            if let Some(info) = DaemonPaths::new(&canon).read_info() {
+            if let Some(info) = DaemonPaths::new(&canon)?.read_info() {
                 let alive = block_on(
                     crate::daemon::client::DaemonClient::new(info.socket.clone()).health(),
                 )

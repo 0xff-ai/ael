@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
+use ael_engine::state_dir::state_dir;
 use ael_engine::{Engine, SpecDir};
 use anyhow::{Context, Result};
 #[cfg(unix)]
@@ -29,6 +30,7 @@ enum Id {
     Skill,
     GitPreCommit,
     HookPath,
+    StateDir,
     Daemon,
 }
 
@@ -45,6 +47,7 @@ impl Id {
             Self::Skill => "Agent skills",
             Self::GitPreCommit => "Git pre-commit",
             Self::HookPath => "Hook PATH",
+            Self::StateDir => "State dir",
             Self::Daemon => "Daemon",
         }
     }
@@ -110,6 +113,9 @@ pub(crate) fn run(
     let root = root
         .canonicalize()
         .with_context(|| format!("resolving {}", root.display()))?;
+    // Read before `XDG_STATE_HOME` changes below.
+    let state = state_dir_check();
+    let daemon = daemon_check(&root, use_daemon);
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(fs::Permissions::from_mode(0o700));
@@ -118,11 +124,11 @@ pub(crate) fn run(
         .tempdir()
         .context("creating KCL scratch directory")?;
     // SAFETY: CLI dispatch reaches this command on the main thread before any threads
-    // start. Isolate the embedded compiler's vendor/cache paths so `ael doctor` stays
+    // start. Isolate the embedded compiler's vendor and state paths so `ael doctor` stays
     // strictly read-only against the user's home directory.
     unsafe {
         std::env::set_var("KCL_PKG_PATH", scratch.path());
-        std::env::set_var("XDG_CACHE_HOME", scratch.path());
+        std::env::set_var("XDG_STATE_HOME", scratch.path());
     }
     let kcl = kcl_check();
     let git = git_check(&root);
@@ -142,7 +148,7 @@ pub(crate) fn run(
         results.extend(spec_changes_check(&root));
     }
     results.extend(integration_checks(&root));
-    results.push(daemon_check(&root, use_daemon));
+    results.extend([state, daemon]);
     let report = Report {
         ok: results.iter().all(|check| check.status != Status::Fail),
         checks: results,
@@ -481,12 +487,19 @@ fn integration_checks(root: &Path) -> Vec<Check> {
     results
 }
 
+fn state_dir_check() -> Check {
+    match state_dir() {
+        Ok(dir) => Check::ok(Id::StateDir, dir.display().to_string()),
+        Err(error) => Check::new(Id::StateDir, Status::Warn, error.to_string(), None),
+    }
+}
+
 fn daemon_check(root: &Path, use_daemon: bool) -> Check {
     if !use_daemon {
         return Check::ok(Id::Daemon, "disabled (AEL_NO_DAEMON / --no-daemon)");
     }
-    let paths = DaemonPaths::new(root);
-    if let Some(info) = paths.read_info()
+    if let Ok(paths) = DaemonPaths::new(root)
+        && let Some(info) = paths.read_info()
         && info.root == root
         && info.socket == paths.socket()
         && daemon_alive(&info)

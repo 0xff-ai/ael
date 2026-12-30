@@ -103,3 +103,15 @@ ael.Decision("bounded_parallelism") {
     affects = [ref.Component("ael_cli")]
     motivated_by = [ref.Requirement("interactive_queries"), ref.Requirement("agent_feedback")]
 }
+
+ael.Decision("one_state_directory") {
+    title = "Keep user files in one directory"
+    statement = "Compiled specs, hook sessions and daemon endpoints live below one per-user state directory, and each of the three deletes its own entries once they are unused for long enough."
+    rationale = "A user can find, inspect and delete everything AEL keeps outside repositories in one place. Nothing in it is authored, so deleting it loses no work."
+    rejected_alternatives = {
+        directory_per_purpose = "Following the XDG cache, state and runtime directories separately spread the files over three roots, with different fallbacks on each platform."
+        home_dot_ael = "A directory named .ael marks a workspace, so the home directory would look like one."
+    }
+    affects = [ref.Component("ael_cli"), ref.Component("ael_engine")]
+    motivated_by = [ref.Requirement("interactive_queries"), ref.Requirement("agent_feedback")]
+}

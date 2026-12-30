@@ -56,12 +56,12 @@ const workspaces = await Promise.all(
 );
 
 // One server per workspace, rooted at it, so each export reads `/api/w/self`.
-function startServer(root, runtimeDir) {
+function startServer(root, stateDir) {
   const child = spawn(
     aelBin(repo),
     ['--root', root, 'serve', '--host', '127.0.0.1', '--port', '0', '--api-only'],
     {
-      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_RUNTIME_DIR: runtimeDir },
+      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_STATE_HOME: stateDir },
       stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
@@ -208,10 +208,10 @@ async function exportWorkspace(base, id, root) {
 await mkdir(dirname(out), { recursive: true });
 const stagingParent = dirname(out) === publicDir ? dirname(publicDir) : dirname(out);
 const staging = await mkdtemp(join(stagingParent, '.demo-data-'));
-const runtime = await mkdtemp(join(tmpdir(), 'ael-pages-'));
+const state = await mkdtemp(join(tmpdir(), 'ael-pages-'));
 try {
   for (const [id, root] of workspaces) {
-    const server = startServer(root, runtime);
+    const server = startServer(root, state);
     try {
       const base = await server.ready;
       await Promise.race([
@@ -252,6 +252,6 @@ try {
     `${totals.files} JSON files, ${totals.raw} bytes raw, ${totals.gzip} bytes gzip (individual responses)`,
   );
 } finally {
-  await rm(runtime, { recursive: true, force: true });
+  await rm(state, { recursive: true, force: true });
   await rm(staging, { recursive: true, force: true });
 }

@@ -69,6 +69,7 @@ pub(crate) mod session;
 pub(crate) mod shell;
 pub mod spec_fs;
 pub(crate) mod spec_tree;
+pub mod state_dir;
 mod target;
 pub(crate) mod vet;
 
