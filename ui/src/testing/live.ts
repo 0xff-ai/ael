@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { ZodType } from 'zod';
-import { buildGraph, type Graph } from '../ael/graph';
+import type { Graph } from '../ael/graph';
+import { buildGraph } from '../ael/graph';
 import { GraphReport } from '../ael/schema';
 
 export { WORKSPACES } from './globalSetup';
@@ -40,10 +41,10 @@ const graphs = new Map<string, Graph>();
 
 /** Graph of a workspace or scenario from live captures. */
 export function fixtureGraph(ws: string): Graph {
-  let g = graphs.get(ws);
-  if (g === undefined) {
-    g = buildGraph(fixture(`${ws}/graph.json`, GraphReport));
-    graphs.set(ws, g);
+  let cachedGraph = graphs.get(ws);
+  if (cachedGraph === undefined) {
+    cachedGraph = buildGraph(fixture(`${ws}/graph.json`, GraphReport));
+    graphs.set(ws, cachedGraph);
   }
-  return g;
+  return cachedGraph;
 }

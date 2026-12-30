@@ -4,7 +4,8 @@ import { pagesSnapshot, wasmBundleChunks } from './chunks';
 import { NO_SNAPSHOT_SOURCE } from './errors';
 import { formatGithubWorkspace } from './github';
 import { EntitySnapshot, FileSnapshot, SnapshotIndex } from './snapshot';
-import { readLiveQuery, resolveFromChunks, type WorkbenchQuery } from './transport';
+import type { WorkbenchQuery } from './transport';
+import { readLiveQuery, resolveFromChunks } from './transport';
 import { WasmBundle } from './wasm';
 
 const entry = { index: 0, hasSource: true };
@@ -123,7 +124,7 @@ const envelope = { ...entity.context.envelope, entities };
 const context = { markdown: '# Queue', envelope };
 const carried = [key, 'component.worker'];
 const location = { anchor: path, file: path, start_line: 1, end_line: 1 };
-const anchor = { ...location, qualified: 'q', dirty: false };
+const anchor = { ...location, kind: 'code' as const, qualified: 'q', dirty: false };
 const anchors = [{ ...anchor, entity: entity.history.entity }];
 const hidden = { index: 0, hasSource: false };
 const ghost = { ...entry, index: 7 };
@@ -143,15 +144,15 @@ const chunks: Record<string, unknown> = {
   'entity/0': fixture.entities[0],
   'source/0': lines,
 };
-const pages = pagesSnapshot(async (p) =>
-  p === 'workspaces'
+const pages = pagesSnapshot(async (chunkPath) =>
+  chunkPath === 'workspaces'
     ? { workspaces: ['a b'] }
-    : structuredClone(chunks[p.replace(/^w\/a%20b\//, '')]),
+    : structuredClone(chunks[chunkPath.replace(/^w\/a%20b\//, '')]),
 );
-const slice = (start: number, end: number, file = path) =>
-  ({ kind: 'sourceSlice', file, start, end }) as const;
+const slice = (start: number, end: number, sourceFile = path) =>
+  ({ kind: 'sourceSlice', file: sourceFile, start, end }) as const;
 const matches = (resolved: typeof anchors) => ({ resolved, unresolved: [] });
-const full = (file: string) => ({ kind: 'fullSource', file }) as const;
+const full = (sourceFile: string) => ({ kind: 'fullSource', file: sourceFile }) as const;
 const queries: [WorkbenchQuery, unknown][] = [
   [{ kind: 'history', key }, entity.history],
   [{ kind: 'context', key, scope: 'essential', snippets: false }, context.envelope],
@@ -165,27 +166,39 @@ const queries: [WorkbenchQuery, unknown][] = [
   [{ kind: 'contract', file: './queue.rs' }, file.contract],
   [full('./queue.rs'), { file: path, lines }],
 ];
-for (const kind of ['graph', 'map', 'git', 'scan', 'revisions', 'check'] as const)
+for (const kind of ['graph', 'map', 'git', 'scan', 'revisions', 'check'] as const) {
   queries.push([{ kind }, fixture[kind]]);
+}
 for (const [start, end, last] of [
   [2, 4, 4],
   [1, 401, 400],
   [401, 500, 401],
   [402, 500, 401],
-] as const)
+] as const) {
   queries.push([
     slice(start, end),
     { file: path, start, end: last, total: 401, lines: lines.slice(start - 1, last) },
   ]);
+}
 
 const absent = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'missing', 'ghost'];
 const invalid = [slice(0, 1), slice(5, 4), slice(NaN, 2), slice(1.5, 2), slice(1, Infinity)];
 const rejected: WorkbenchQuery[] = [...invalid, slice(1, 2, 'hidden'), full('hidden')];
 rejected.push({ kind: 'diff' }, { kind: 'renderedDiff' });
+// Every reader looks an absent name up through `entityOf` or `fileOf`: each reader gets one absent
+// name, and one reader per lookup and error gets them all.
+const everyName = new Set<string>(['history', 'contract', 'fullSource']);
+const seen = new Set<string>();
 for (const [query] of queries) {
-  for (const name of absent) {
-    if ('key' in query) rejected.push({ ...query, key: name });
-    if ('file' in query) rejected.push({ ...query, file: name });
+  const names = everyName.has(query.kind) && !seen.has(query.kind) ? absent : ['constructor'];
+  seen.add(query.kind);
+  for (const name of names) {
+    if ('key' in query) {
+      rejected.push({ ...query, key: name });
+    }
+    if ('file' in query) {
+      rejected.push({ ...query, file: name });
+    }
   }
 }
 it.each([...queries, ...rejected.map((q) => [q, undefined] as const)])(
@@ -193,15 +206,17 @@ it.each([...queries, ...rejected.map((q) => [q, undefined] as const)])(
   async (query, expected) => {
     for (const backend of [await pages.workspace('a b'), wasmBundleChunks(fixture)]) {
       const result = resolveFromChunks(backend, query);
-      if (expected !== undefined) await expect(result).resolves.toEqual(expected);
-      else if (query.kind === 'fullSource')
+      if (expected !== undefined) {
+        await expect(result).resolves.toEqual(expected);
+      } else if (query.kind === 'fullSource') {
         await expect(result).rejects.toMatchObject({ status: 404, code: NO_SNAPSHOT_SOURCE });
-      else
+      } else {
         await expect(result).rejects.toMatchObject({
           status: 400,
           code: 'snapshot_unavailable',
           message: backend.unavailableMessage,
         });
+      }
     }
   },
 );
@@ -210,56 +225,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-it.each(['messageerror', 'error', 'send', 'compile', 'github'])(
-  'retries after %s',
-  async (failure) => {
-    vi.resetModules();
-    const { loadGithubWasmBundle: load } = await import('./wasm');
-    const ws = formatGithubWorkspace({ owner: 'team', repo: 'demo', sha: 'a'.repeat(40) });
-    const fetch = vi.fn(async (url: string) =>
-      url.includes('/git/trees/')
-        ? Response.json({ truncated: false, tree: [{ path: '.ael/kcl.mod', type: 'blob' }] })
-        : new Response('[package]'),
-    );
-    vi.stubGlobal('fetch', fetch);
-    const terminate = vi.fn();
-    let workers = 0;
-    let fail = true;
-    class Worker extends EventTarget {
-      terminate = terminate;
-      constructor() {
-        super();
-        workers++;
-      }
-      postMessage({ id }: { id: number }) {
-        if (fail && failure === 'send') throw new DOMException();
-        if (fail && failure !== 'compile') return this.dispatchEvent(new Event(failure));
-        const data = { id, ok: !fail, error: 'syntax', bundle: fixture };
-        this.dispatchEvent(new MessageEvent('message', { data }));
-      }
+const LOAD_ERRORS = {
+  messageerror: { status: 500, code: 'wasm_worker_error' },
+  error: { status: 500, code: 'wasm_worker_error' },
+  send: { status: 500, code: 'wasm_worker_error' },
+  compile: { status: 422, code: 'wasm_compile_error' },
+  github: { status: 404, code: 'github_not_found' },
+};
+
+it.each(Object.entries(LOAD_ERRORS))('retries after %s', async (failure, expected) => {
+  vi.resetModules();
+  const { loadGithubWasmBundle: load } = await import('./wasm');
+  const ws = formatGithubWorkspace({ owner: 'team', repo: 'demo', sha: 'a'.repeat(40) });
+  const fetch = vi.fn(async (url: string) =>
+    url.includes('/git/trees/')
+      ? Response.json({ truncated: false, tree: [{ path: '.ael/kcl.mod', type: 'blob' }] })
+      : new Response('[package]'),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const terminate = vi.fn();
+  let workers = 0;
+  let fail = true;
+  class Worker extends EventTarget {
+    terminate = terminate;
+    constructor() {
+      super();
+      workers++;
     }
-    vi.stubGlobal('Worker', Worker);
-    await expect(load('self')).rejects.toMatchObject({ status: 400, code: 'invalid_workspace' });
-    if (failure === 'github') fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
-    const expected =
-      failure === 'github'
-        ? { status: 404, code: 'github_not_found' }
-        : failure === 'compile'
-          ? { status: 422, code: 'wasm_compile_error' }
-          : { status: 500, code: 'wasm_worker_error' };
-    await expect(load(ws)).rejects.toMatchObject(expected);
-    const retired = Number(['error', 'messageerror'].includes(failure));
-    expect(terminate).toHaveBeenCalledTimes(retired);
-    fail = false;
-    fetch.mockClear();
-    const [a, b] = await Promise.all([load(ws), load(ws)]);
-    expect(a).toEqual(fixture);
-    expect(b).toBe(a);
-    expect(await load(ws)).toBe(a);
-    expect(workers).toBe(1 + retired);
-    expect(fetch).toHaveBeenCalledTimes(2);
-  },
-);
+    postMessage({ id }: { id: number }) {
+      if (fail && failure === 'send') {
+        throw new DOMException();
+      }
+      if (fail && failure !== 'compile') {
+        return this.dispatchEvent(new Event(failure));
+      }
+      const data = { id, ok: !fail, error: 'syntax', bundle: fixture };
+      return this.dispatchEvent(new MessageEvent('message', { data }));
+    }
+  }
+  vi.stubGlobal('Worker', Worker);
+  await expect(load('self')).rejects.toMatchObject({ status: 400, code: 'invalid_workspace' });
+  if (failure === 'github') {
+    fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
+  }
+  await expect(load(ws)).rejects.toMatchObject(expected);
+  const retired = Number(['error', 'messageerror'].includes(failure));
+  expect(terminate).toHaveBeenCalledTimes(retired);
+  fail = false;
+  fetch.mockClear();
+  const [first, second] = await Promise.all([load(ws), load(ws)]);
+  expect(first).toEqual(fixture);
+  expect(second).toBe(first);
+  expect(await load(ws)).toBe(first);
+  expect(workers).toBe(1 + retired);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
 
 it('requests snippet-free carried context', async () => {
   const get = vi.fn(async () => context.envelope);
@@ -269,26 +289,42 @@ it('requests snippet-free carried context', async () => {
     '/api/w/demo/context/component.queue?scope=essential&snippets=false',
   );
 });
-it.each([0, 120])('batches %i anchors in order without duplicate neighbours', async (n) => {
-  const keys = Array.from({ length: n }, (_, i) => `component.c${i}`);
-  const batches: string[][] = [];
-  const get = async (url: string) => {
-    const params = new URL(url, 'http://x').searchParams;
-    expect(params.get('snippets')).toBe('false');
-    const batch = params.getAll('key');
-    batches.push(batch);
-    const entities = [...batch, ...batch, key].map((k) => ({ kind: 'component', id: k.slice(10) }));
-    return {
-      ...context.envelope,
-      resolved_anchors: entities.map((entity) => ({ ...anchor, entity })),
-      unresolved_anchors: entities.map((entity) => ({ entity, anchor: 'missing' })),
+it.each([0, 120])(
+  'batches %i anchors in order without duplicate neighbours',
+  async (anchorCount) => {
+    const keys = Array.from({ length: anchorCount }, (_, i) => `component.c${i}`);
+    const batches: string[][] = [];
+    const get = async (url: string) => {
+      const params = new URL(url, 'http://x').searchParams;
+      expect(params.get('snippets')).toBe('false');
+      const batch = params.getAll('key');
+      batches.push(batch);
+      const anchorEntities = [...batch, ...batch, key].map((batchKey) => ({
+        kind: 'component',
+        id: batchKey.slice(10),
+      }));
+      return {
+        ...context.envelope,
+        resolved_anchors: anchorEntities.map((anchorEntity) => ({
+          ...anchor,
+          entity: anchorEntity,
+        })),
+        unresolved_anchors: anchorEntities.map((anchorEntity) => ({
+          entity: anchorEntity,
+          anchor: 'missing',
+          kind: 'code',
+        })),
+      };
     };
-  };
-  const result = await readLiveQuery(get, 'demo', { kind: 'anchors', keys });
-  expect(batches).toEqual(n ? [keys.slice(0, 50), keys.slice(50, 100), keys.slice(100)] : []);
-  for (const group of [result.resolved, result.unresolved])
-    expect(group.map((a) => `component.${a.entity.id}`)).toEqual(keys);
-});
+    const result = await readLiveQuery(get, 'demo', { kind: 'anchors', keys });
+    expect(batches).toEqual(
+      anchorCount ? [keys.slice(0, 50), keys.slice(50, 100), keys.slice(100)] : [],
+    );
+    for (const group of [result.resolved, result.unresolved]) {
+      expect(group.map((a) => `component.${a.entity.id}`)).toEqual(keys);
+    }
+  },
+);
 
 it.each(['0', '1'])('propagates HTTP errors in static mode %s', async (mode) => {
   vi.resetModules();
@@ -296,35 +332,39 @@ it.each(['0', '1'])('propagates HTTP errors in static mode %s', async (mode) => 
   const api = await import('./api');
   const client = new QueryClient();
   const fetch = vi.fn(async (url: string) => {
-    const p = url.slice(api.snapshotRoot.length, -5);
-    if (p === 'workspaces') return Response.json({ workspaces: ['demo', 'other'] });
-    if (p === 'w/other/index') return Response.json({ entities: {}, files: {} });
-    return Response.json(chunks[p.slice(7)]);
+    const chunkPath = url.slice(api.snapshotRoot.length, -5);
+    if (chunkPath === 'workspaces') {
+      return Response.json({ workspaces: ['demo', 'other'] });
+    }
+    if (chunkPath === 'w/other/index') {
+      return Response.json({ entities: {}, files: {} });
+    }
+    return Response.json(chunks[chunkPath.slice(7)]);
   });
   vi.stubGlobal('fetch', fetch);
   const graph = () => new QueryClient().fetchQuery(api.graphQuery('demo'));
   const cause = new TypeError('offline');
   fetch.mockRejectedValueOnce(cause);
   await expect(graph()).rejects.toMatchObject({ cause });
-  for (const [status, statusText, body] of [
+  for (const [httpStatus, statusText, responseBody] of [
     [502, 'Bad Gateway', '<html>'],
     [403, 'Forbidden', 'no'],
     [504, '', ''],
     [500, 'Error', '{}'],
   ] as const) {
-    fetch.mockResolvedValueOnce(new Response(body, { status, statusText }));
+    fetch.mockResolvedValueOnce(new Response(responseBody, { status: httpStatus, statusText }));
     await expect(graph()).rejects.toMatchObject({
-      status,
+      status: httpStatus,
       code: 'http_error',
-      message: statusText || `HTTP ${status}`,
+      message: statusText || `HTTP ${httpStatus}`,
     });
   }
   const error = { code: 'busy', message: 'retry' };
   const status = mode === '1' ? 503 : 404;
   fetch.mockResolvedValueOnce(Response.json({ error }, { status }));
   await expect(graph()).rejects.toMatchObject({ ...error, status });
-  for (const body of ['<html>', '{']) {
-    fetch.mockResolvedValueOnce(new Response(body));
+  for (const responseBody of ['<html>', '{']) {
+    fetch.mockResolvedValueOnce(new Response(responseBody));
     await expect(graph()).rejects.toMatchObject({
       status: 502,
       code: 'invalid_response',
@@ -345,8 +385,8 @@ it.each(['0', '1'])('propagates HTTP errors in static mode %s', async (mode) => 
   const source = () => new QueryClient().fetchQuery(api.fullSourceQuery('demo', path));
   const list = () => client.fetchQuery(api.workspacesQuery());
   for (const read of [list, files, graph, source]) {
-    for (const body of ['<html>', '{"error":{}}']) {
-      const response = new Response(body, { status: 404 });
+    for (const responseBody of ['<html>', '{"error":{}}']) {
+      const response = new Response(responseBody, { status: 404 });
       fetch.mockResolvedValueOnce(response);
       const code = read === source ? NO_SNAPSHOT_SOURCE : 'snapshot_unavailable';
       await expect(read()).rejects.toMatchObject({ code });

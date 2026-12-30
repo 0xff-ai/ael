@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import type { Server } from 'node:http';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -43,7 +44,9 @@ test.beforeAll(async () => {
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const address = server.address();
-  if (address === null || typeof address === 'string') throw new Error('no port');
+  if (address === null || typeof address === 'string') {
+    throw new Error('no port');
+  }
   site = `http://127.0.0.1:${address.port}${BASE}`;
 });
 
@@ -57,11 +60,15 @@ test('an exported site browses, reloads and switches workspaces from its files a
 }) => {
   const failures: string[] = [];
   page.on('console', (message) => {
-    if (message.type() === 'error') failures.push(message.text());
+    if (message.type() === 'error') {
+      failures.push(message.text());
+    }
   });
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('response', (response) => {
-    if (!response.ok() && response.status() !== 304) failures.push(response.url());
+    if (!response.ok() && response.status() !== 304) {
+      failures.push(response.url());
+    }
   });
 
   await page.goto(site);
@@ -95,4 +102,19 @@ test('an exported site browses, reloads and switches workspaces from its files a
   await expect(page).toHaveURL(/#\/w\/redis/);
   await expect(map).toBeVisible();
   expect(failures).toEqual([]);
+});
+
+test('an exported site pins the theme its route names before first paint', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  // Without the app, what is on the page is what index.html decided.
+  await page.route('**/assets/*.js', (route) => route.abort());
+  const html = page.locator('html');
+  await page.goto(`${site}?utm_source=hn#/w/self/file/.ael/system.k?theme=dark#L65-L70`);
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await page.goto('about:blank');
+  await page.goto(`${site}?theme=light#/w/self?view=overview`);
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await page.goto('about:blank');
+  await page.goto(`${site}#/w/self`);
+  await expect(html).toHaveAttribute('data-theme', 'light');
 });

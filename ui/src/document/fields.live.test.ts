@@ -14,14 +14,14 @@ describe('field placement', () => {
 
   it('takes the fields a section owns out of the table', () => {
     const bgsave = fixtureGraph('redis').get('operation.bgsave_cmd')?.entity;
-    if (bgsave === undefined) throw new Error('fixture lacks operation.bgsave_cmd');
+    expect.assert(bgsave !== undefined, 'redis has operation.bgsave_cmd');
     const tableFields = (owns?: readonly string[]) =>
-      classifyFields(bgsave, owns).table.map((r) => r.field);
+      classifyFields(bgsave, owns).table.map((row) => row.field);
     expect(tableFields()).toEqual(expect.arrayContaining(['reads', 'writes']));
-    const c = classifyFields(bgsave, ['reads', 'writes', 'pre']);
-    expect(c.table.map((r) => r.field)).not.toContain('reads');
-    expect(c.table.map((r) => r.field)).not.toContain('writes');
-    expect(c.section).toEqual(expect.arrayContaining(['reads', 'writes', 'pre']));
+    const sheetFields = classifyFields(bgsave, ['reads', 'writes', 'pre']);
+    expect(sheetFields.table.map((row) => row.field)).not.toContain('reads');
+    expect(sheetFields.table.map((row) => row.field)).not.toContain('writes');
+    expect(sheetFields.section).toEqual(expect.arrayContaining(['reads', 'writes', 'pre']));
   });
 
   it('lists extension fields as their own rows, skipping empty ones', () => {
@@ -29,12 +29,12 @@ describe('field placement', () => {
     expect(controller?.subtype).toBe('controller');
     const extra = controller === undefined ? [] : classifyFields(controller).extra;
     // `owns_resources` is empty for the scheduler; `watches` holds one ref.
-    expect(extra.map((r) => r.field)).toEqual(['watches']);
+    expect(extra.map((row) => row.field)).toEqual(['watches']);
 
     const bgsave = fixtureGraph('redis').get('operation.bgsave_cmd')?.entity;
     const rows = bgsave === undefined ? [] : classifyFields(bgsave).extra;
     // false and negative numbers are values, not absences.
-    expect(rows.map((r) => [r.field, r.value])).toContainEqual(['propagates', false]);
-    expect(rows.map((r) => [r.field, r.value])).toContainEqual(['arity', -1]);
+    expect(rows.map((row) => [row.field, row.value])).toContainEqual(['propagates', false]);
+    expect(rows.map((row) => [row.field, row.value])).toContainEqual(['arity', -1]);
   });
 });

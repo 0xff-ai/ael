@@ -6,7 +6,7 @@ base: {{ base }}
 {%- let waived = run.change_report.waived.as_slice() -%}
 {%- let unused_waivers = run.change_report.unused_waivers.as_slice() -%}
 {%- if !waived.is_empty() %}
-waived:    {{ waived.len() }} active waiver(s) applied
+waived:    {{ waived.len()|plural("active waiver", "active waivers") }} applied
 {%- for w in waived %}
   - [{{ w.change_id }}] {{ w.diagnostic.rule }}{% if let Some(entity) = w.diagnostic.entity %} on {{ entity }}{% endif %} ({{ w.reason }})
 {%- endfor %}

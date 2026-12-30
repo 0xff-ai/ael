@@ -19,7 +19,6 @@ dependencies = [
  "derive_more",
  "globset",
  "itertools 0.15.0",
- "memchr",
  "parking_lot 0.12.5",
  "rayon",
  "rustc-hash 2.1.4",
@@ -28,7 +27,6 @@ dependencies = [
  "serde",
  "serde_json",
  "smol_str",
- "tempfile",
  "thiserror 2.0.21",
  "tree-sitter",
  "typed-path",
@@ -56,6 +54,7 @@ dependencies = [
  "inquire",
  "itertools 0.15.0",
  "mimalloc",
+ "mime_guess",
  "owo-colors",
  "rayon",
  "rstest",
@@ -101,7 +100,6 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "serde_with",
  "similar",
  "strsim 0.11.1",
  "strum",
@@ -126,8 +124,8 @@ dependencies = [
  "kcl-error",
  "kcl-parser",
  "kcl-runner",
+ "kcl-sema",
  "rstest",
- "rustix",
  "serde",
  "serde_json",
  "strum",
@@ -164,7 +162,6 @@ name = "ael-lang-csharp"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "rstest",
  "tree-sitter",
  "tree-sitter-c-sharp",
 ]
@@ -196,7 +193,6 @@ dependencies = [
  "ael-ast",
  "ael-testkit",
  "gomod-parser",
- "rstest",
  "serde",
  "serde_json",
  "tree-sitter",
@@ -310,7 +306,6 @@ dependencies = [
  "itertools 0.15.0",
  "libtest-mimic",
  "rstest",
- "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-rust",
@@ -340,8 +335,6 @@ name = "ael-project-npm"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "blake3",
- "globset",
  "json-strip-comments",
  "serde",
  "serde-saphyr",
@@ -4015,6 +4008,16 @@ name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "mime_guess"
+version = "2.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+dependencies = [
+ "mime",
+ "unicase",
+]
 
 [[package]]
 name = "miniz_oxide"

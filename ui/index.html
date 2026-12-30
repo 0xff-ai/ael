@@ -28,7 +28,14 @@
     <script>
       // Same rule as src/theme/theme.ts, applied before first paint to avoid a flash.
       (() => {
-        const param = new URLSearchParams(location.search).get('theme');
+        // An exported site routes in the fragment (`#/w/self?theme=dark#L1`). Parse the route
+        // query and the page query separately so two `?` parameters never corrupt each other.
+        const exported = document.querySelector('meta[name="ael-snapshot"]') !== null;
+        const hashRoute = exported ? location.hash.slice(1).split('#')[0] : '';
+        const hashQ = hashRoute.includes('?') ? hashRoute.slice(hashRoute.indexOf('?') + 1) : '';
+        const param =
+          new URLSearchParams(hashQ).get('theme') ??
+          new URLSearchParams(location.search).get('theme');
         const pinned = param === 'dark' || param === 'light' ? param : null;
         const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         document.documentElement.dataset.theme = pinned ?? system;
@@ -37,6 +44,7 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>The AEL Workbench needs JavaScript to browse this repository.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

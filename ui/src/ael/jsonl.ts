@@ -33,21 +33,31 @@ function parse(line: string): unknown {
 /** A line's chunk name. The writer puts it first, so `data` stays unparsed. */
 function pathOf(line: string): string {
   const path = /^\{"path":"([^"\\]+)","data":/.exec(line)?.[1];
-  if (path === undefined) throw invalid('The snapshot holds a line without a chunk name.');
+  if (path === undefined) {
+    throw invalid('The snapshot holds a line without a chunk name.');
+  }
   return path;
 }
 
 /** Undo `Pool::encode`: put the shared lists and texts of an entity chunk back in place. */
 function resolvePooled(value: unknown, pool: readonly unknown[]): unknown {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
   const at = (position: number) => {
-    if (position >= pool.length) throw invalid('The snapshot refers to a value it does not hold.');
+    if (position >= pool.length) {
+      throw invalid('The snapshot refers to a value it does not hold.');
+    }
     return pool[position];
   };
   const list = PooledList.safeParse(value);
-  if (list.success) return list.data.$list.map(at);
+  if (list.success) {
+    return list.data.$list.map(at);
+  }
   const lines = PooledLines.safeParse(value);
-  if (lines.success) return lines.data.$lines.map(at).join('\n');
+  if (lines.success) {
+    return lines.data.$lines.map(at).join('\n');
+  }
   return Object.fromEntries(
     Object.entries(value).map(([name, field]) => [name, resolvePooled(field, pool)]),
   );
@@ -57,12 +67,16 @@ function resolvePooled(value: unknown, pool: readonly unknown[]): unknown {
 export function jsonlChunks(text: string): (path: string) => unknown {
   const [first = '', ...rest] = text.split('\n');
   const header = Header.safeParse(parse(first));
-  if (!header.success) throw invalid('This file is not an AEL Workbench export.', header.error);
+  if (!header.success) {
+    throw invalid('This file is not an AEL Workbench export.', header.error);
+  }
   if (header.data.version !== VERSION) {
     throw invalid(`This Workbench cannot read export version ${header.data.version}.`);
   }
   const lines = new Map(rest.filter((line) => line !== '').map((line) => [pathOf(line), line]));
-  if (lines.size !== header.data.records) throw invalid('The snapshot is incomplete.');
+  if (lines.size !== header.data.records) {
+    throw invalid('The snapshot is incomplete.');
+  }
 
   const Row = z.object({ data: z.unknown() });
   const read = (path: string): unknown => {
@@ -72,7 +86,9 @@ export function jsonlChunks(text: string): (path: string) => unknown {
   const pools = new Map<string, readonly unknown[]>();
   const poolOf = (workspace: string) => {
     const known = pools.get(workspace);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      return known;
+    }
     const pool = z.array(z.unknown()).parse(read(`${workspace}/pool`));
     pools.set(workspace, pool);
     return pool;

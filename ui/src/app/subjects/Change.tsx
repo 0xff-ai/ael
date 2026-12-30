@@ -1,4 +1,4 @@
-// `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on-breaking`
+// `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on=breaking`
 // prints, in its tiers and order: Gate, Breaking changes, Contract text changed, Pinned changes,
 // Active changes, then semantic changes, impacted invariants and decisions,
 // and code reconciliation & drift. HEAD → worktree by default: what an agent hands over for
@@ -7,17 +7,18 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ArrowRightIcon } from '@phosphor-icons/react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { checkQuery, renderedDiffQuery, revisionsQuery, staticDemo } from '../../ael/api';
-import type { DiffReport } from '../../ael/schema';
-import { carried, type ShellSearch, shellSearch } from '../../ael/search';
-import { CapsLabel } from '../../atoms';
+import type { DiffReport, RenderedDiff } from '../../ael/schema';
+import type { ShellSearch } from '../../ael/search';
+import { carried, shellSearch } from '../../ael/search';
+import { CapsLabel, ErrorMessage } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
 import { ChangeEnvelope, StatusPlate } from '../../review';
 import { MarkdownView } from '../../review/MarkdownView';
 import { Document, DocumentRow, SubjectHeader, useSetSearch } from '../document';
-import { ErrorMessage } from '../states';
 import { revisionItems, withCurrent } from './revisions';
 
 const WORKTREE = 'worktree';
@@ -88,50 +89,83 @@ function LiveChange({ ws, search }: { ws: string; search: ShellSearch }) {
               </div>
             </SubjectHeader>
             {handoff && <Handoff ws={ws} base={base} />}
-            {error !== null && data === undefined ? (
-              <section className="flex flex-col gap-1.5">
-                <p className="t-body">
-                  Could not compare {base} with {head}.
-                </p>
-                <ErrorMessage error={error} />
-              </section>
-            ) : data === undefined ? (
-              <p className="t-note">
-                Comparing {base} with {head}…
-              </p>
-            ) : (
-              <>
-                <Tiers diff={data.report} />
-                <section
-                  aria-label="Review"
-                  className={`flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink ${isPlaceholderData ? 'opacity-60' : ''}`}
-                >
-                  {search.raw === true ? (
-                    <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">
-                      {data.markdown}
-                    </pre>
-                  ) : (
-                    <MarkdownView markdown={data.markdown} files={driftFiles(data.report)} />
-                  )}
-                </section>
-                {(data.report.active_changes ?? []).length > 0 && (
-                  <section className="flex flex-col gap-3">
-                    <CapsLabel>Active changes</CapsLabel>
-                    {(data.report.active_changes ?? []).map((c) => (
-                      <ChangeEnvelope
-                        key={c.id}
-                        change={c}
-                        unused={data.report.unmatched_waivers}
-                      />
-                    ))}
-                  </section>
-                )}
-              </>
-            )}
+            <ChangeBody
+              base={base}
+              head={head}
+              raw={search.raw}
+              data={data}
+              error={error}
+              isPlaceholderData={isPlaceholderData}
+            />
           </div>
         }
       />
     </Document>
+  );
+}
+
+/** The comparison's review, or its failure or pending state while it loads. */
+function ChangeBody({
+  base,
+  head,
+  raw,
+  data,
+  error,
+  isPlaceholderData,
+}: {
+  base: string;
+  head: string;
+  raw: boolean | undefined;
+  data: RenderedDiff | undefined;
+  error: Error | null;
+  isPlaceholderData: boolean;
+}) {
+  if (error !== null && data === undefined) {
+    return (
+      <section className="flex flex-col gap-1.5">
+        <p className="t-body">
+          Could not compare {base} with {head}.
+        </p>
+        <ErrorMessage error={error} />
+      </section>
+    );
+  }
+  if (data === undefined) {
+    return (
+      <p className="t-note">
+        Comparing {base} with {head}…
+      </p>
+    );
+  }
+  return (
+    <>
+      <Tiers diff={data.report} />
+      <section
+        aria-label="Review"
+        className={clsx(
+          'flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink',
+          isPlaceholderData && 'opacity-60',
+        )}
+      >
+        {raw === true ? (
+          <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">{data.markdown}</pre>
+        ) : (
+          <MarkdownView markdown={data.markdown} files={driftFiles(data.report)} />
+        )}
+      </section>
+      {(data.report.active_changes ?? []).length > 0 && (
+        <section className="flex flex-col gap-3">
+          <CapsLabel>Active changes</CapsLabel>
+          {(data.report.active_changes ?? []).map((activeChange) => (
+            <ChangeEnvelope
+              key={activeChange.id}
+              change={activeChange}
+              unused={data.report.unmatched_waivers}
+            />
+          ))}
+        </section>
+      )}
+    </>
   );
 }
 
@@ -153,14 +187,16 @@ function Tiers({ diff }: { diff: DiffReport }) {
     ['Waived', diff.waived_drift?.length ?? 0],
     ['Unmatched waivers', diff.unmatched_waivers?.length ?? 0],
   ];
-  const shown = tiers.filter(([, n]) => n > 0);
-  if (shown.length === 0) return null;
+  const shown = tiers.filter(([, count]) => count > 0);
+  if (shown.length === 0) {
+    return null;
+  }
   return (
     <Ruled label="Tiers">
       <ul className="flex flex-wrap gap-x-5 gap-y-1">
-        {shown.map(([label, n]) => (
+        {shown.map(([label, count]) => (
           <li key={label} className="flex items-baseline gap-1.5">
-            <span className="t-mono">{n}</span>
+            <span className="t-mono">{count}</span>
             <span className="t-label">{label}</span>
           </li>
         ))}
@@ -182,11 +218,20 @@ function Ruled({ label, children }: { label: string; children: ReactNode }) {
 /** The handoff: the check against the same base, its verdict and link. */
 function Handoff({ ws, base }: { ws: string; base: string }) {
   const run = { base: base === 'HEAD' ? undefined : base };
-  const check = useQuery(checkQuery(ws, run)).data;
+  const { data: check, error } = useQuery(checkQuery(ws, run));
   return (
     <Ruled label="Handoff">
       <div className="flex flex-col gap-2">
-        {check !== undefined && <StatusPlate check={check} />}
+        {check === undefined ? (
+          error !== null && (
+            <div className="flex flex-col gap-1.5">
+              <p className="t-body">Could not run the check.</p>
+              <ErrorMessage error={error} />
+            </div>
+          )
+        ) : (
+          <StatusPlate check={check} />
+        )}
         <Link
           to="/w/$ws/check"
           params={{ ws }}

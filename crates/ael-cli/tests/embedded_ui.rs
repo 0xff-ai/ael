@@ -1,4 +1,4 @@
-#![cfg(ael_embedded_ui)]
+#![cfg(feature = "embed-ui")]
 
 #[path = "support/http.rs"]
 mod http;
@@ -27,7 +27,7 @@ fn serve_uses_embedded_workbench_outside_the_checkout() {
     assert!(head.contains("text/html"), "{head}");
     assert_eq!(index, deep_link);
 
-    for (extension, mime) in [(".js", "application/javascript"), (".css", "text/css")] {
+    for (extension, mime) in [(".js", "text/javascript"), (".css", "text/css")] {
         let asset = index
             .split('"')
             .find(|part| part.starts_with("/assets/") && part.ends_with(extension))

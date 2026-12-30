@@ -90,6 +90,12 @@ impl<T> Default for PagedSection<T> {
 }
 
 impl<T> PagedSection<T> {
+    /// Total rows in this section when the requested offset fell past the end.
+    #[must_use]
+    pub fn past_end_total(&self) -> Option<usize> {
+        (self.total > 0 && self.offset >= self.total).then_some(self.total)
+    }
+
     #[must_use]
     pub fn paginate(
         all: Vec<T>,
@@ -387,15 +393,21 @@ pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
 }
 
 #[derive(Default)]
-struct DirectEdgeAcc {
-    /// Whether any import on the edge survives to run time.
-    at_run_time: bool,
+struct EdgeStats {
     files: BTreeSet<String>,
     samples: Vec<String>,
     has_transitive_includes: bool,
 }
 
-impl DirectEdgeAcc {
+impl EdgeStats {
+    fn record(&mut self, file: &str, sample: &str, has_transitive_includes: bool) {
+        self.files.insert(file.to_owned());
+        self.has_transitive_includes |= has_transitive_includes;
+        if self.samples.len() < 3 && !self.samples.iter().any(|s| s == sample) {
+            self.samples.push(sample.to_owned());
+        }
+    }
+
     fn row(&self, from: &str, to: &str, transitive: usize) -> VetEdgeRow {
         VetEdgeRow {
             from: from.to_owned(),
@@ -503,6 +515,26 @@ fn has_transitive_includes(index: &SymbolIndex) -> bool {
 }
 
 impl VetReport {
+    /// Total rows in `selected_section` when its requested offset fell past the end of a non-empty section.
+    #[must_use]
+    pub fn selected_section_past_end(&self) -> Option<usize> {
+        match self.selected_section.as_deref()? {
+            "gaps" => self.gaps.past_end_total(),
+            "questions" => self.questions.past_end_total(),
+            "evidence" => self.evidence.past_end_total(),
+            "coverage" => self.unowned_prefixes.past_end_total(),
+            "multi-owned" => self.multi_owned.past_end_total(),
+            "agreements" => self.agreements.past_end_total(),
+            "divergences" => self.divergences.past_end_total(),
+            "absences" => self.absences.past_end_total(),
+            "failing-forbids" => self.failing_forbids.past_end_total(),
+            "one-way" => self.one_way_edges.past_end_total(),
+            "cochange" => self.cross_boundary_cochange.past_end_total(),
+            "cohesion" => self.cohesion.past_end_total(),
+            _ => None,
+        }
+    }
+
     /// Build a vet report for an empty workspace (zero `.k` files or zero entities).
     pub(crate) fn build_empty_with_assets(
         index: &SymbolIndex,
@@ -688,7 +720,8 @@ impl VetReport {
         }
 
         // 3. Observed imports (with C direct-include vs transitive separation).
-        let mut direct_edges: BTreeMap<(String, String), DirectEdgeAcc> = BTreeMap::new();
+        let mut observed_edges: BTreeMap<(String, String), EdgeStats> = BTreeMap::new();
+        let mut runtime_edges: BTreeMap<(String, String), EdgeStats> = BTreeMap::new();
         // Transitive-only C hits: (from, to) -> distinct importing files
         let mut transitive_only: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
         // Direct file-to-file import pairs (undirected) for co-change `has_import`
@@ -752,24 +785,30 @@ impl VetReport {
         for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
             direct_file_links.extend(links);
             for (span, direct_target_comps, transitive_target_comps) in span_hits {
-                let line = span.start_line();
+                let sample = format!("{file}:{}", span.start_line());
+                let at_run_time = !span.is_erased_import();
                 for &src_id in &src_owners {
                     for &dst_id in &direct_target_comps {
                         if dst_id == src_id {
-                            *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                            if at_run_time {
+                                *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                            }
                             continue;
                         }
                         // Skip ancestor/descendant self-containment if src and dst share the same file.
-                        *external_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
-                        let entry = direct_edges
-                            .entry((src_id.to_owned(), dst_id.to_owned()))
-                            .or_default();
-                        entry.files.insert(file.to_owned());
-                        entry.at_run_time |= !span.is_erased_import();
-                        entry.has_transitive_includes |= has_transitive_includes;
-                        let sample = format!("{file}:{line}");
-                        if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
-                            entry.samples.push(sample);
+                        let edge = (src_id.to_owned(), dst_id.to_owned());
+                        observed_edges.entry(edge.clone()).or_default().record(
+                            file,
+                            &sample,
+                            has_transitive_includes,
+                        );
+                        if at_run_time {
+                            *external_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                            runtime_edges.entry(edge).or_default().record(
+                                file,
+                                &sample,
+                                has_transitive_includes,
+                            );
                         }
                     }
                     for &dst_id in &transitive_target_comps {
@@ -790,7 +829,7 @@ impl VetReport {
         };
         let mut focus_neighborhood: BTreeSet<String> = focus_set.clone();
         if !focus_set.is_empty() {
-            for (from, to) in direct_edges.keys().chain(declared_uses.keys()) {
+            for (from, to) in runtime_edges.keys().chain(declared_uses.keys()) {
                 if focus_set.contains(from) {
                     focus_neighborhood.insert(to.clone());
                 }
@@ -812,8 +851,8 @@ impl VetReport {
             let transitive = transitive_only
                 .get(&(from.clone(), to.clone()))
                 .map_or(0, BTreeSet::len);
-            if let Some(acc) = direct_edges.get(&(from.clone(), to.clone())) {
-                agreements.push(acc.row(from, to, transitive));
+            if let Some(stats) = observed_edges.get(&(from.clone(), to.clone())) {
+                agreements.push(stats.row(from, to, transitive));
             } else {
                 absences.push(DeclaredEdgeRow {
                     from: from.clone(),
@@ -824,17 +863,17 @@ impl VetReport {
             }
         }
 
-        for ((from, to), acc) in &direct_edges {
+        for ((from, to), stats) in &runtime_edges {
             if !touches_focus(from, to) {
                 continue;
             }
             // An erased import confirms a declared edge above, but it creates no dependency that
             // the spec would have to declare: `forbids` may even name the same target.
-            if acc.at_run_time && !declared_uses.contains_key(&(from.clone(), to.clone())) {
+            if !declared_uses.contains_key(&(from.clone(), to.clone())) {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                divergences.push(acc.row(from, to, transitive));
+                divergences.push(stats.row(from, to, transitive));
             }
         }
 
@@ -877,7 +916,7 @@ impl VetReport {
             .filter(|edge| {
                 !external_components.contains(&edge.from)
                     && !external_components.contains(&edge.to)
-                    && !direct_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
+                    && !runtime_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
             })
             .cloned()
             .collect();
@@ -952,7 +991,7 @@ impl VetReport {
         }
 
         // 8. Component cohesion, fan-in/fan-out, instability, and Tarjan SCC cycles (internal only).
-        let dependencies = DependencyGraph::new(&internal_components, direct_edges.keys());
+        let dependencies = DependencyGraph::new(&internal_components, runtime_edges.keys());
         let mut cycle_members: BTreeSet<String> = BTreeSet::new();
         let mut cycles = Vec::new();
         for (scc, crossing_edges) in dependencies.cycles() {

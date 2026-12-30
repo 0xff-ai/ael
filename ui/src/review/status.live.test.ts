@@ -8,7 +8,7 @@ it('distinguishes a blocked check from a clean evaluation', () => {
     kind: 'readonly',
   });
   const report = fixture('scenarios/active-change/check.json', CheckReport);
-  if (report.status !== 'evaluated') throw new Error('expected an evaluated change');
+  expect.assert(report.status === 'evaluated', 'active-change is evaluated');
   expect(statusOf({ ...report, waived: [] })).toEqual({ kind: 'clean', waived: 0 });
   expect(statusOf(report)).toEqual({ kind: 'clean', waived: 1 });
 });
@@ -16,13 +16,13 @@ it('distinguishes a blocked check from a clean evaluation', () => {
 it('counts active findings separately by severity', () => {
   const report = fixture('scenarios/forbidden-dep/check.json', CheckReport);
   const warning = fixture('scenarios/orphan-requirement/check.json', CheckReport);
-  expect(statusOf(report)).toEqual({ kind: 'findings', errors: '1 error', waived: 0 });
-  expect(statusOf(warning)).toEqual({ kind: 'findings', warnings: '1 warning', waived: 0 });
+  expect(statusOf(report)).toEqual({ kind: 'findings', errors: 1, warnings: 0, waived: 0 });
+  expect(statusOf(warning)).toEqual({ kind: 'findings', errors: 0, warnings: 1, waived: 0 });
   const diagnostics = [...report.diagnostics, ...report.diagnostics, ...warning.diagnostics];
   expect(statusOf({ ...report, diagnostics })).toEqual({
     kind: 'findings',
-    errors: '2 errors',
-    warnings: '1 warning',
+    errors: 2,
+    warnings: 1,
     waived: 0,
   });
 });

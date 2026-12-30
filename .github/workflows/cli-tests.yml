@@ -1,6 +1,6 @@
 name: CLI tests
 
-# Tests the CLI on every released platform. release.yml requires it, and a manual run tests any branch.
+# Tests the CLI on every released platform. release.yml and nightly.yml require it, and a manual run tests any branch.
 # ci.yml calls it on main for Windows only.
 on:
   workflow_call:
@@ -68,4 +68,4 @@ jobs:
           # Fixed, so renaming the job keeps its cache. `platform` is the job's old name, still in the saved keys.
           shared-key: ${{ matrix.target }}-platform
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --target "$TARGET" -p ael-cli --test embedded_ui --test native_host
+      - run: cargo test --locked --target "$TARGET" -p ael-cli --features embed-ui --test embedded_ui --test native_host

@@ -3,7 +3,8 @@
 // tradeoff beam in `diagrams/`; the app swaps those in through `SectionsProvider`.
 
 import { keyOf } from '../ael/keys';
-import { bodyOf, type FlowStep, type ShowEntityDetail, type TradeoffSide } from '../ael/schema';
+import type { FlowStep, ShowEntityDetail, TradeoffSide } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { Note, Ref } from '../atoms';
 import { FieldValue } from './FieldValue';
 import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './layout';
@@ -11,7 +12,9 @@ import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './l
 /** Preconditions, postconditions and errors: what the operation promises. */
 export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'operation') return null;
+  if (body.kind !== 'operation') {
+    return null;
+  }
   const { pre, post, errors } = body.spec;
   return (
     <>
@@ -37,11 +40,11 @@ export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
 /** Two-digit step numbers. */
 const stepNumber = (i: number): string => String(i + 1).padStart(2, '0');
 
-function Step({ step, n }: { step: FlowStep; n: string }) {
+function Step({ step, label }: { step: FlowStep; label: string }) {
   return (
     <li className="flex flex-col gap-0.5">
       <div className="flex items-start gap-3">
-        <span className="t-mono-s w-6 shrink-0 pt-0.5">{n}</span>
+        <span className="t-mono-s w-6 shrink-0 pt-0.5">{label}</span>
         <span className="min-w-0 flex-1">
           {step.run === undefined ? (
             <span className="t-body">{step.action}</span>
@@ -67,13 +70,16 @@ function Step({ step, n }: { step: FlowStep; n: string }) {
 
 export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'flow') return null;
-  const { triggered_by: triggers = [], recovers = [], steps } = body.spec;
+  if (body.kind !== 'flow') {
+    return null;
+  }
+  const { triggered_by: triggers = [], recovers = [], steps, satisfies, preserves } = body.spec;
+  const hasTableAbove = (satisfies?.length ?? 0) > 0 || (preserves?.length ?? 0) > 0;
   return (
     <>
       {(triggers.length > 0 || recovers.length > 0) && (
-        // Continues the field table above it, so only the row gap.
-        <div className="pt-1.5">
+        // Continues the field table above it when present, so only the row gap.
+        <div className={hasTableAbove ? 'pt-1.5' : 'pt-6'}>
           <Rows>
             {triggers.length > 0 && (
               <Row label="triggered by">
@@ -93,7 +99,7 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
           <ol className="flex flex-col gap-1.5">
             {steps.map((step, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: steps are a sequence; position is identity
-              <Step key={i} step={step} n={stepNumber(i)} />
+              <Step key={i} step={step} label={stepNumber(i)} />
             ))}
           </ol>
         </Group>
@@ -105,9 +111,13 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
 /** What the phases mean, for the ones that say it. The state rail draws only their names. */
 export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'state') return null;
+  if (body.kind !== 'state') {
+    return null;
+  }
   const described = (body.spec.phases ?? []).filter((p) => p.statement !== undefined);
-  if (described.length === 0) return null;
+  if (described.length === 0) {
+    return null;
+  }
   return (
     <div className="pt-4">
       <PhaseList phases={described} />
@@ -117,7 +127,9 @@ export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
 
 export function StateSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'state') return null;
+  if (body.kind !== 'state') {
+    return null;
+  }
   const { phases, transitions } = body.spec;
   return (
     <>
@@ -131,22 +143,24 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
           <table className="w-full border-collapse text-left">
             <thead>
               <tr>
-                {['from', 'to', 'via', 'condition'].map((h) => (
-                  <th key={h} scope="col" className="t-label pr-3 pb-1.5 font-normal">
-                    {h}
+                {['from', 'to', 'via', 'condition'].map((heading) => (
+                  <th key={heading} scope="col" className="t-label pr-3 pb-1.5 font-normal">
+                    {heading}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {transitions.map((t) => (
-                <tr key={`${t.from.name}>${t.to.name}:${t.via.map((v) => v.id).join()}`}>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.from.name}</td>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.to.name}</td>
+              {transitions.map((transition) => (
+                <tr
+                  key={`${transition.from.name}>${transition.to.name}:${transition.via.map((v) => v.id).join()}`}
+                >
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{transition.from.name}</td>
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{transition.to.name}</td>
                   <td className="pr-3 pb-1.5 align-top">
-                    <RefList keys={t.via} />
+                    <RefList keys={transition.via} />
                   </td>
-                  <td className="t-note pb-1.5 align-top">{t.condition}</td>
+                  <td className="t-note pb-1.5 align-top">{transition.condition}</td>
                 </tr>
               ))}
             </tbody>
@@ -159,7 +173,9 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
 
 export function DecisionSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'decision') return null;
+  if (body.kind !== 'decision') {
+    return null;
+  }
   const { rejected_alternatives, assumes } = body.spec;
   return (
     <>
@@ -188,7 +204,9 @@ function Side({ side }: { side: TradeoffSide }) {
 
 export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'tradeoff') return null;
+  if (body.kind !== 'tradeoff') {
+    return null;
+  }
   const { via, sides } = body.spec;
   const columns = (['improves', 'degrades'] as const).map((direction) => ({
     direction,
@@ -203,11 +221,11 @@ export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
       )}
       {(sides?.length ?? 0) > 0 && (
         <div className="grid grid-cols-2 gap-x-6">
-          {columns.map((c) => (
-            <Group key={c.direction} label={c.direction}>
+          {columns.map((column) => (
+            <Group key={column.direction} label={column.direction}>
               <ul className="flex flex-col gap-3">
-                {c.sides.map((s) => (
-                  <Side key={keyOf(s.item)} side={s} />
+                {column.sides.map((side) => (
+                  <Side key={keyOf(side.item)} side={side} />
                 ))}
               </ul>
             </Group>

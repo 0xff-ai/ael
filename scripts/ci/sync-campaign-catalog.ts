@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
+import fs from 'node:fs';
 import { Octokit } from '@octokit/rest';
 import { Command } from 'commander';
-import fs from 'node:fs';
 import { z } from 'zod';
 
 export const START_MARKER = '<!-- campaign-catalog:start -->';
@@ -50,13 +50,15 @@ export function renderCatalog(params: {
   closedWindowDays?: number;
 }): string {
   const { campaignLabel, openIssues, recentClosedIssues, closedWindowDays = 30 } = params;
-  const sortedOpen = [...openIssues].sort(
-    (a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || b.number - a.number
-  );
-  const sortedClosed = [...recentClosedIssues].sort(
+  const sortedOpen = openIssues.toSorted(
     (a, b) =>
-      String(b.closed_at ?? b.updated_at ?? '').localeCompare(String(a.closed_at ?? a.updated_at ?? '')) ||
-      b.number - a.number
+      String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || b.number - a.number,
+  );
+  const sortedClosed = recentClosedIssues.toSorted(
+    (a, b) =>
+      String(b.closed_at ?? b.updated_at ?? '').localeCompare(
+        String(a.closed_at ?? a.updated_at ?? ''),
+      ) || b.number - a.number,
   );
 
   const lines = [
@@ -74,17 +76,20 @@ export function renderCatalog(params: {
     lines.push('| :--- | :--- | :--- | :--- |');
     for (const issue of sortedOpen) {
       lines.push(
-        `| #${issue.number} | ${escapeCell(issue.title)} | ${formatLabels(issue, campaignLabel)} | ${isoDate(issue.updated_at)} |`
+        `| #${issue.number} | ${escapeCell(issue.title)} | ${formatLabels(issue, campaignLabel)} | ${isoDate(issue.updated_at)} |`,
       );
     }
   }
 
   if (sortedClosed.length > 0) {
     lines.push('', '<details>');
-    lines.push(`<summary>Recently closed (last ${closedWindowDays} days: ${sortedClosed.length})</summary>`, '');
+    lines.push(
+      `<summary>Recently closed (last ${closedWindowDays} days: ${sortedClosed.length})</summary>`,
+      '',
+    );
     for (const issue of sortedClosed) {
       lines.push(
-        `- #${issue.number} ${escapeCell(issue.title)} _(closed ${isoDate(issue.closed_at ?? issue.updated_at)})_`
+        `- #${issue.number} ${escapeCell(issue.title)} _(closed ${isoDate(issue.closed_at ?? issue.updated_at)})_`,
       );
     }
     lines.push('', '</details>');
@@ -113,7 +118,8 @@ async function main(): Promise<void> {
     .parse(process.argv);
 
   const opts = program.opts<{ config: string; repo?: string; label: string }>();
-  if (!opts.repo || !opts.repo.includes('/')) {
+  const [owner, repo] = opts.repo?.split('/') ?? [];
+  if (!owner || !repo) {
     throw new Error('Missing --repo (or GITHUB_REPOSITORY) in owner/repo format');
   }
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -121,7 +127,6 @@ async function main(): Promise<void> {
     throw new Error('Missing GITHUB_TOKEN or GH_TOKEN');
   }
 
-  const [owner, repo] = opts.repo.split('/');
   const config = CampaignsConfigSchema.parse(JSON.parse(fs.readFileSync(opts.config, 'utf8')));
   const campaigns = config.campaigns.filter((c) => !opts.label || c.label === opts.label);
 
@@ -155,10 +160,13 @@ async function main(): Promise<void> {
       octokit.rest.issues.get({ owner, repo, issue_number: campaign.root_issue }),
     ]);
 
-    const isItem = (item: CatalogIssue) => !item.pull_request && item.number !== campaign.root_issue;
+    const isItem = (item: CatalogIssue) =>
+      !item.pull_request && item.number !== campaign.root_issue;
     const openIssues = openRaw.filter(isItem);
     const recentClosedIssues = closedRaw.filter((item) => {
-      if (!isItem(item)) return false;
+      if (!isItem(item)) {
+        return false;
+      }
       return item.closed_at ? new Date(item.closed_at) >= sinceDate : true;
     });
 
@@ -176,9 +184,14 @@ async function main(): Promise<void> {
       continue;
     }
 
-    await octokit.rest.issues.update({ owner, repo, issue_number: campaign.root_issue, body: nextBody });
+    await octokit.rest.issues.update({
+      owner,
+      repo,
+      issue_number: campaign.root_issue,
+      body: nextBody,
+    });
     console.log(
-      `Campaign "${campaign.label}" (#${campaign.root_issue}): updated (${openIssues.length} open, ${recentClosedIssues.length} recently closed).`
+      `Campaign "${campaign.label}" (#${campaign.root_issue}): updated (${openIssues.length} open, ${recentClosedIssues.length} recently closed).`,
     );
   }
 }

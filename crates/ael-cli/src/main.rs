@@ -46,6 +46,36 @@ use crate::daemon::{
 };
 use crate::render::{MermaidOptions, render_architecture_mermaid, render_check_sarif_string};
 
+/// Build a user-facing CLI usage error that exits with [`USAGE_OR_LOOKUP_EXIT_CODE`] (2).
+pub(crate) fn usage_error(msg: impl Into<String>) -> anyhow::Error {
+    EngineError::InvalidInput(msg.into()).into()
+}
+
+/// Verify that `path` exists and is a directory, returning its absolute path.
+///
+/// Missing paths and non-directories map to exit 2 via [`usage_error`]; other I/O failures such as
+/// permission errors remain regular errors (exit 70).
+pub(crate) fn validate_existing_dir(flag: &str, path: &Path) -> Result<PathBuf> {
+    let abs = std::path::absolute(path)
+        .with_context(|| format!("resolving {flag} {}", path.display()))?;
+    match std::fs::metadata(&abs) {
+        Ok(meta) if meta.is_dir() => Ok(abs),
+        Ok(_) => Err(usage_error(format!(
+            "{flag} {} is not a directory",
+            path.display()
+        ))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Err(usage_error(format!(
+            "{flag} {} does not exist",
+            path.display()
+        ))),
+        Err(err) if err.kind() == io::ErrorKind::NotADirectory => Err(usage_error(format!(
+            "{flag} {} is not a directory",
+            path.display()
+        ))),
+        Err(err) => Err(err).with_context(|| format!("reading {flag} {}", path.display())),
+    }
+}
+
 const USAGE_OR_LOOKUP_EXIT_CODE: u8 = 2;
 const SPEC_CHANGE_EXIT_CODE: u8 = 3;
 const PARTIAL_BATCH_EXIT_CODE: u8 = 4;
@@ -476,8 +506,8 @@ enum Commands {
         #[arg(long)]
         tests: bool,
         /// Max recent first-parent commits for churn/co-change (`0` = off).
-        #[arg(long, value_name = "N")]
-        git_window: Option<usize>,
+        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
+        git_window: usize,
         /// Print structured JSON report.
         #[arg(long, conflicts_with = "jsonl")]
         json: bool,
@@ -642,12 +672,17 @@ fn rebase_target(base: &Path, cwd: &Path, raw: &mut String, normalize_key: bool)
 }
 
 fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
-    if matches!(cli.command, Commands::Hook { .. }) {
+    if matches!(
+        cli.command,
+        Commands::Hook {
+            client: HookClient::ClaudeCode { .. } | HookClient::Pi { .. }
+        }
+    ) {
         return Ok(cli.root.take().unwrap_or_else(|| ".".into()));
     }
-    let (root, cwd) = if let Some(root) = cli.root.take() {
-        let base = std::path::absolute(&root)?;
-        (root, base)
+    let (root, base, cwd) = if let Some(root) = cli.root.take() {
+        let base = validate_existing_dir("--root", &root)?;
+        (root, base.clone(), base)
     } else {
         let cwd = std::env::current_dir()?;
         let discovered = GitRepo::discover_worktree_root(&cwd)
@@ -669,10 +704,12 @@ fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                         Err(err) => {
                             return Err(err).with_context(|| format!("reading {}", spec.display()));
                         }
-                        Ok(meta) if !meta.is_dir() => anyhow::bail!(
-                            "{} must be a directory, not a symlink or file",
-                            spec.display()
-                        ),
+                        Ok(meta) if !meta.is_dir() => {
+                            return Err(usage_error(format!(
+                                "{} must be a directory, not a symlink or file",
+                                spec.display()
+                            )));
+                        }
                         Ok(_) => return Ok(Some(dir.to_owned())),
                     }
                 }
@@ -680,17 +717,20 @@ fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
             })
             .transpose()?
             .flatten();
-        (discovered.unwrap_or_else(|| cwd.clone()), cwd)
+        let root = discovered.unwrap_or_else(|| cwd.clone());
+        let base = std::path::absolute(&root)?;
+        (root, base, cwd)
     };
 
-    let base = std::path::absolute(&root)?;
     if base != cwd {
         // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
         match &mut cli.command {
-            Commands::Init { .. } => anyhow::bail!(
-                "existing workspace at {}. Use `ael --root . init` to create a nested workspace",
-                root.join(".ael").display()
-            ),
+            Commands::Init { .. } => {
+                return Err(usage_error(format!(
+                    "existing workspace at {}. Use `ael --root . init` to create a nested workspace",
+                    root.join(".ael").display()
+                )));
+            }
             Commands::Contract(args) => {
                 for file in &mut args.files {
                     if file != "-" {
@@ -710,7 +750,7 @@ fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                         .into_string()
                         .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
                     *file = ael_engine::lexical_path_key(Some(&base), &joined)
-                        .context("scan path must be inside the workspace")?;
+                        .ok_or_else(|| usage_error("scan path must be inside the workspace"))?;
                 }
             }
             _ => {}
@@ -730,7 +770,7 @@ fn main() -> ExitCode {
         Err(err) => {
             let _ = err.print();
             if err.exit_code() != 0
-                && let Some(hint) = legacy_cli_hint(std::env::args().skip(1))
+                && let Some(hint) = legacy_cli_hint(&err)
             {
                 eprintln!("hint: {hint}");
             }
@@ -741,7 +781,7 @@ fn main() -> ExitCode {
         Ok(root) => root,
         Err(err) => {
             eprintln!("error: {err:#}");
-            return ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE);
+            return command_error_exit(&err, CommandFailurePolicy::Default);
         }
     };
     let use_daemon = !cli.no_daemon && !env_flag("AEL_NO_DAEMON");
@@ -774,12 +814,6 @@ fn main() -> ExitCode {
             status: false,
             ..
         } => {
-            if uds_only && tailscale {
-                eprintln!(
-                    "error: --tailscale requires an HTTP listener (cannot be combined with --uds-only)"
-                );
-                return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);
-            }
             let mode = if uds_only {
                 ServerMode::UdsOnly
             } else {
@@ -811,12 +845,15 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("error: {err:#}");
-                    ExitCode::from(INTERNAL_ERROR_EXIT_CODE)
+                    command_error_exit(&err, CommandFailurePolicy::Default)
                 }
             }
         }
         other => {
             let policy = match &other {
+                Commands::Hook {
+                    client: HookClient::Manage(_),
+                } => CommandFailurePolicy::Default,
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
                 Commands::Pin { .. }
                 | Commands::Vet { .. }
@@ -888,7 +925,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            let stopped = block_on(stop_existing_daemon(&DaemonPaths::new(&canon)));
+            let stopped = block_on(stop_existing_daemon(&DaemonPaths::new(&canon)?));
             if stopped {
                 writeln!(out, "Stopped ael server for {}", canon.display())?;
             } else {
@@ -902,7 +939,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            if let Some(info) = DaemonPaths::new(&canon).read_info() {
+            if let Some(info) = DaemonPaths::new(&canon)?.read_info() {
                 let alive = block_on(
                     crate::daemon::client::DaemonClient::new(info.socket.clone()).health(),
                 )
@@ -1072,7 +1109,7 @@ fn dispatch(
             }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
             if let Some(path) = pr_comment_out {
-                std::fs::write(path, render::pr_comment(&report))?;
+                fs_err::write(path, render::pr_comment(&report))?;
             }
             write_report(out, json, true, &report, || {
                 if pr_comment {
@@ -1259,7 +1296,7 @@ fn dispatch(
                 symbols,
                 internal,
                 tests,
-                git_window: git_window.unwrap_or(DEFAULT_GIT_WINDOW),
+                git_window,
             };
             if jsonl {
                 let request = CliScanJsonlRequest { options };
@@ -1319,6 +1356,7 @@ fn contract(
         "ael contract",
         errors,
         batch.items.len(),
+        "edit contract",
         "edit contracts",
     ))
 }
@@ -1445,7 +1483,13 @@ fn history(
                     if error.code == ItemErrorCode::UnknownTarget
             )
         });
-    let exit = batch_exit_code("ael history", errors, batch.items.len(), "history lookups");
+    let exit = batch_exit_code(
+        "ael history",
+        errors,
+        batch.items.len(),
+        "history lookup",
+        "history lookups",
+    );
     Ok(if all_unknown {
         ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE)
     } else {
@@ -1545,7 +1589,8 @@ fn batch_exit_code<'a>(
     command: &str,
     mut failures: impl Iterator<Item = &'a str>,
     total: usize,
-    items: &str,
+    singular: &str,
+    plural: &str,
 ) -> ExitCode {
     let mut names: Vec<_> = failures
         .by_ref()
@@ -1560,8 +1605,9 @@ fn batch_exit_code<'a>(
         if remaining > 0 {
             names.push("...".into());
         }
+        let noun = render::plural_noun(total, singular, plural);
         eprintln!(
-            "{command}: {errors} of {total} {items} failed ({})",
+            "{command}: {errors} of {total} {noun} failed ({})",
             names.join(", ")
         );
         ExitCode::from(PARTIAL_BATCH_EXIT_CODE)
@@ -1616,11 +1662,15 @@ fn write_mermaid(
     Ok(())
 }
 
+/// Whether environment variable `name` is `1`, `true` or `yes`, trimming whitespace and ignoring
+/// ASCII letter case.
 pub(crate) fn env_flag(name: &str) -> bool {
-    matches!(
-        std::env::var(name).ok().as_deref(),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
+    std::env::var(name).is_ok_and(|value| {
+        let value = value.trim();
+        ["1", "true", "yes"]
+            .iter()
+            .any(|on| value.eq_ignore_ascii_case(on))
+    })
 }
 
 /// Dispatch a CLI request through the worktree's warm daemon over its per-worktree Unix domain
@@ -1806,33 +1856,36 @@ pub(crate) fn exit_from_bool(ok: bool) -> ExitCode {
 
 /// Return a concise migration hint when CLI parsing fails on a removed 0.2.0 command or flag.
 /// Never suggests spec-edit acceptance flags.
-fn legacy_cli_hint(args: impl IntoIterator<Item = String>) -> Option<&'static str> {
-    let args: Vec<String> = args.into_iter().collect();
-    let subcommand = args
-        .iter()
-        .find(|a| !a.starts_with('-'))
-        .map(String::as_str);
-    let has_flag = |flag: &str| {
-        args.iter().any(|a| {
-            a.strip_prefix(flag)
-                .is_some_and(|r| r.is_empty() || r.starts_with('='))
-        })
+fn legacy_cli_hint(err: &clap::Error) -> Option<&'static str> {
+    use clap::error::{ContextKind, ContextValue};
+
+    let subcommand = match err.get(ContextKind::InvalidSubcommand) {
+        Some(ContextValue::String(name)) => Some(name.as_str()),
+        _ => None,
     };
-    match subcommand {
-        Some("lock") => Some("`ael lock` was renamed to `ael pin` in AEL 0.3."),
-        Some("schema") => Some("`ael schema` moved to `ael dev json-schema` in AEL 0.3."),
-        Some("reconcile") => Some("`ael reconcile` was renamed to `ael vet` in AEL 0.3."),
-        _ if has_flag("--only-new") => {
-            Some("`--only-new` was renamed to `--incremental` in AEL 0.3.")
+    let invalid_arg = match err.get(ContextKind::InvalidArg) {
+        Some(ContextValue::String(arg)) => {
+            Some(arg.split_once('=').map_or(arg.as_str(), |(k, _)| k))
         }
-        _ if has_flag("--depth") => Some("`ael check --depth` moved to `ael vet` in AEL 0.3."),
-        _ if has_flag("--max-tokens") => {
+        _ => None,
+    };
+    let in_setup = match err.get(ContextKind::Usage) {
+        Some(ContextValue::StyledStr(usage)) => usage.to_string().contains("ael setup"),
+        _ => false,
+    };
+    match (subcommand, invalid_arg) {
+        (Some("lock"), _) => Some("`ael lock` was renamed to `ael pin` in AEL 0.3."),
+        (Some("schema"), _) => Some("`ael schema` moved to `ael dev json-schema` in AEL 0.3."),
+        (Some("reconcile"), _) => Some("`ael reconcile` was renamed to `ael vet` in AEL 0.3."),
+        (_, Some("--only-new")) => Some("`--only-new` was renamed to `--incremental` in AEL 0.3."),
+        (_, Some("--depth")) => Some("`ael check --depth` moved to `ael vet` in AEL 0.3."),
+        (_, Some("--max-tokens")) => {
             Some("`--max-tokens` was replaced by `--full` or `--scope essential|full` in AEL 0.3.")
         }
-        Some("setup") if has_flag("--yes") || args.iter().any(|a| a == "-y") => {
+        (_, Some("--yes" | "-y")) if in_setup => {
             Some("`ael setup --yes` was renamed to `ael setup --non-interactive` in AEL 0.3.")
         }
-        Some("setup") if has_flag("--mode") => Some(
+        (_, Some("--mode")) if in_setup => Some(
             "`ael setup --mode` was removed in AEL 0.3. `ael setup` initializes `.ael/` when missing and installs agent skills; your coding agent writes the first spec. To install only the skills, run `ael skill install`.",
         ),
         _ => None,

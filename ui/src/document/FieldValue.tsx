@@ -15,7 +15,7 @@ import {
   Phase,
   StateGuarantees,
   triggerSource,
-  useTarget,
+  usedTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
 import { MonoList, NamedRows, PhaseList, RefList } from './layout';
@@ -27,18 +27,22 @@ export const Scalar = z.union([z.string(), z.number(), z.boolean()]);
 const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   uses: (value) => {
     const uses = z.array(ComponentUse).safeParse(value);
-    if (!uses.success) return undefined;
+    if (!uses.success) {
+      return undefined;
+    }
     if (uses.data.every((u) => u.purpose === undefined)) {
-      return <RefList keys={uses.data.map(useTarget)} />;
+      return <RefList keys={uses.data.map(usedTarget)} />;
     }
     return (
       <span className="flex flex-col gap-1.5">
-        {uses.data.map((u) => {
-          const target = useTarget(u);
+        {uses.data.map((componentUse) => {
+          const target = usedTarget(componentUse);
           return (
             <span key={keyOf(target)} className="flex flex-col gap-0.5">
               <Ref entityKey={target} />
-              {u.purpose !== undefined && <Prose text={u.purpose} className="t-note" />}
+              {componentUse.purpose !== undefined && (
+                <Prose text={componentUse.purpose} className="t-note" />
+              )}
             </span>
           );
         })}
@@ -47,14 +51,18 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   },
   triggered_by: (value) => {
     const triggers = z.array(FlowTrigger).safeParse(value);
-    if (!triggers.success) return undefined;
+    if (!triggers.success) {
+      return undefined;
+    }
     return (
       <span className="flex flex-col gap-1.5">
-        {triggers.data.map((t, i) => (
+        {triggers.data.map((trigger, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: one source can appear with two conditions
           <span key={i} className="flex flex-col gap-0.5">
-            <Ref entityKey={triggerSource(t)} />
-            {t.condition !== undefined && <Prose text={t.condition} className="t-note" />}
+            <Ref entityKey={triggerSource(trigger)} />
+            {trigger.condition !== undefined && (
+              <Prose text={trigger.condition} className="t-note" />
+            )}
           </span>
         ))}
       </span>
@@ -62,22 +70,26 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   },
   forbids: (value) => {
     const forbids = z.array(ComponentForbid).safeParse(value);
-    if (!forbids.success) return undefined;
+    if (!forbids.success) {
+      return undefined;
+    }
     if (!forbids.data.some(isExplained)) {
       return <RefList keys={forbids.data.map(forbidTarget)} tone="forbid" />;
     }
     return (
       <span className="flex flex-col gap-1.5">
-        {forbids.data.map((f) => {
-          const target = forbidTarget(f);
+        {forbids.data.map((componentForbid) => {
+          const target = forbidTarget(componentForbid);
           return (
             <span key={target.id} className="flex flex-col gap-0.5">
               <Ref entityKey={target} tone="forbid" />
-              {f.reason !== undefined && <Prose text={f.reason} className="t-note" />}
-              {f.per !== undefined && (
+              {componentForbid.reason !== undefined && (
+                <Prose text={componentForbid.reason} className="t-note" />
+              )}
+              {componentForbid.per !== undefined && (
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <span className="t-label">per</span>
-                  <Ref entityKey={f.per} />
+                  <Ref entityKey={componentForbid.per} />
                 </span>
               )}
             </span>
@@ -88,7 +100,9 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   },
   guarantees: (value) => {
     const guarantees = StateGuarantees.safeParse(value);
-    if (!guarantees.success) return undefined;
+    if (!guarantees.success) {
+      return undefined;
+    }
     return <NamedRows entries={Object.fromEntries(guaranteeAnswers(guarantees.data))} />;
   },
   phases: (value) => {
@@ -99,15 +113,25 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
 
 function byShape(value: unknown): ReactNode {
   const scalar = Scalar.safeParse(value);
-  if (scalar.success) return <span className="t-mono">{String(scalar.data)}</span>;
+  if (scalar.success) {
+    return <span className="t-mono">{String(scalar.data)}</span>;
+  }
   const one = RefValue.safeParse(value);
-  if (one.success) return <Ref entityKey={one.data} />;
+  if (one.success) {
+    return <Ref entityKey={one.data} />;
+  }
   const refs = z.array(RefValue).safeParse(value);
-  if (refs.success) return <RefList keys={refs.data} />;
+  if (refs.success) {
+    return <RefList keys={refs.data} />;
+  }
   const scalars = z.array(Scalar).safeParse(value);
-  if (scalars.success) return <MonoList items={scalars.data.map(String)} />;
+  if (scalars.success) {
+    return <MonoList items={scalars.data.map(String)} />;
+  }
   const record = z.record(z.string(), z.string()).safeParse(value);
-  if (record.success) return <NamedRows entries={record.data} />;
+  if (record.success) {
+    return <NamedRows entries={record.data} />;
+  }
   return <span className="t-mono break-all">{JSON.stringify(value)}</span>;
 }
 

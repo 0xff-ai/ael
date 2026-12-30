@@ -1,16 +1,18 @@
 // Every present field belongs to exactly one list, inline or folded.
 import type { EntityKind } from '../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
+import type { Density } from '../document/fields';
 import {
   classifyFields,
   DENSITY,
-  type Density,
   fieldLabel,
   inlineAt,
   isEmptyValue,
   KIND_SPEC,
 } from '../document/fields';
-import { type RelGroup, relationGroups } from './relations';
+import type { RelGroup } from './relations';
+import { relationGroups } from './relations';
 
 /** `body.<field>` or one of the generic fields in FIELD_ORDER. */
 export type FieldId = string;
@@ -98,7 +100,9 @@ const kindFieldCache = new Map<EntityKind, FieldDef[]>();
 /** Every field an entity of `kind` can have, in passage order. */
 export function kindFields(kind: EntityKind): FieldDef[] {
   const cached = kindFieldCache.get(kind);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    return cached;
+  }
   const densities: Readonly<Record<string, Density>> = DENSITY[kind];
   const body = Object.keys(KIND_SPEC[kind].shape).filter((f) => !DIAGRAMMED[kind]?.has(f));
   const bodyDefs = (keep: (f: string) => boolean): FieldDef[] =>
@@ -133,56 +137,72 @@ const BODY_LABEL: Readonly<Record<string, string>> = {
 /** The label of a body field in the document, the inspector and the settings. */
 export const bodyLabel = (field: string): string => BODY_LABEL[field] ?? fieldLabel(field);
 
-const bodyDef = (f: string, density: Density): FieldDef => ({
-  id: `body.${f}`,
-  label: bodyLabel(f),
+const bodyDef = (field: string, density: Density): FieldDef => ({
+  id: `body.${field}`,
+  label: bodyLabel(field),
   density,
 });
 
 /** The passage field an entity's relation group belongs to. */
-export function fieldOfGroup(d: ShowEntityDetail, g: RelGroup): FieldId {
-  if (g.dir === 'in') return g.rel === 'affects' ? 'affected' : 'relations.in';
-  const { kind, spec } = bodyOf(d.entity.body);
+export function fieldOfGroup(detail: ShowEntityDetail, group: RelGroup): FieldId {
+  if (group.dir === 'in') {
+    return group.rel === 'affects' ? 'affected' : 'relations.in';
+  }
+  const { kind, spec } = bodyOf(detail.entity.body);
   const body: Readonly<Record<string, unknown>> = spec;
-  if (!isEmptyValue(body[g.rel])) return bodyFieldId(kind, g.rel);
-  if (!isEmptyValue(d.entity.extra?.[g.rel])) return 'extra';
+  if (!isEmptyValue(body[group.rel])) {
+    return bodyFieldId(kind, group.rel);
+  }
+  if (!isEmptyValue(detail.entity.extra?.[group.rel])) {
+    return 'extra';
+  }
   return 'relations.out';
 }
 
-/** The fields `d` has a value for, in its kind's passage order. */
-export function presentFields(d: ShowEntityDetail): FieldId[] {
-  return presentDefinitions(d, relationGroups(d)).map((f) => f.id);
+/** The fields `detail` has a value for, in its kind's passage order. */
+export function presentFields(detail: ShowEntityDetail): FieldId[] {
+  return presentDefinitions(detail, relationGroups(detail)).map((f) => f.id);
 }
 
-function presentDefinitions(d: ShowEntityDetail, groups: RelGroup[]): FieldDef[] {
-  const { entity } = d;
+function presentDefinitions(detail: ShowEntityDetail, groups: RelGroup[]): FieldDef[] {
+  const { entity } = detail;
   const kind = entity.key.kind;
   const sheet = classifyFields(entity);
   const present = new Set<FieldId>(['id']);
-  for (const f of PROSE) if (!isEmptyValue(entity[f])) present.add(f);
-  for (const f of [
+  for (const proseField of PROSE) {
+    if (!isEmptyValue(entity[proseField])) {
+      present.add(proseField);
+    }
+  }
+  for (const field of [
     ...sheet.heading,
     ...sheet.prose.map((p) => p.field),
     ...sheet.table.map((r) => r.field),
     ...sheet.section,
   ]) {
-    present.add(bodyFieldId(kind, f));
+    present.add(bodyFieldId(kind, field));
   }
   if (kind === 'operation') {
     const { spec } = bodyOf(entity.body);
     const body: Readonly<Record<string, unknown>> = spec;
-    if (BLAST.some((f) => !isEmptyValue(body[f]))) present.add('diagram');
+    if (BLAST.some((f) => !isEmptyValue(body[f]))) {
+      present.add('diagram');
+    }
   }
-  if (sheet.extra.length > 0) present.add('extra');
-  for (const g of groups) {
-    const f = fieldOfGroup(d, g);
-    if (f === 'relations.out' || f === 'relations.in' || f === 'affected') present.add(f);
+  if (sheet.extra.length > 0) {
+    present.add('extra');
   }
-  const code = d.impl_binding;
+  for (const group of groups) {
+    const fieldId = fieldOfGroup(detail, group);
+    if (fieldId === 'relations.out' || fieldId === 'relations.in' || fieldId === 'affected') {
+      present.add(fieldId);
+    }
+  }
+  const code = detail.impl_binding;
   if (code !== undefined && [code.code, code.verifiers, code.gaps].some((v) => !isEmptyValue(v))) {
     present.add('code');
   }
-  const trust = d.security_binding;
+  const trust = detail.security_binding;
   if (
     trust !== undefined &&
     [trust.privilege, trust.integrity, trust.confidentiality, trust.sanitizes].some(
@@ -191,7 +211,9 @@ function presentDefinitions(d: ShowEntityDetail, groups: RelGroup[]): FieldDef[]
   ) {
     present.add('security');
   }
-  if (entity.loc !== undefined) present.add('provenance');
+  if (entity.loc !== undefined) {
+    present.add('provenance');
+  }
   return kindFields(kind).filter((f) => present.has(f.id));
 }
 
@@ -206,8 +228,8 @@ interface FoldedGroup {
   groups: RelGroup[];
 }
 
-function folded(d: ShowEntityDetail, field: FieldId, groups: RelGroup[]): FoldedGroup {
-  return { field, groups: groups.filter((g) => fieldOfGroup(d, g) === field) };
+function folded(detail: ShowEntityDetail, field: FieldId, groups: RelGroup[]): FoldedGroup {
+  return { field, groups: groups.filter((g) => fieldOfGroup(detail, g) === field) };
 }
 
 export interface Passage {
@@ -215,13 +237,15 @@ export interface Passage {
   folded: FoldedGroup[];
 }
 
-export function passage(d: ShowEntityDetail, density: Density): Passage {
-  const groups = relationGroups(d);
+export function passage(detail: ShowEntityDetail, density: Density): Passage {
+  const groups = relationGroups(detail);
   const out: Passage = { inline: [], folded: [] };
-  for (const f of presentDefinitions(d, groups)) {
-    if (f.id !== 'id' && inlineAt(f.density, density))
-      out.inline.push({ field: f.id, label: f.label });
-    else out.folded.push(folded(d, f.id, groups));
+  for (const fieldDef of presentDefinitions(detail, groups)) {
+    if (fieldDef.id !== 'id' && inlineAt(fieldDef.density, density)) {
+      out.inline.push({ field: fieldDef.id, label: fieldDef.label });
+    } else {
+      out.folded.push(folded(detail, fieldDef.id, groups));
+    }
   }
   return out;
 }

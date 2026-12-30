@@ -5,12 +5,12 @@
 import { keyOf } from '../ael/keys';
 import type {
   AgentDiagnostic,
+  AnchorBindingKind,
   AnchoredSymbolDto,
   AnchorPinKind,
   ResolvedAnchor,
   Rule,
   Severity,
-  ShowEntityDetail,
 } from '../ael/schema';
 
 // ---------------------------------------------------------------- the `#L` range
@@ -22,11 +22,13 @@ export interface LineRange {
 
 /** `L12` or `L12-L20` (a leading `#` allowed, either order); null for anything else. */
 export function parseLineHash(hash: string): LineRange | null {
-  const m = /^#?L([1-9]\d{0,8})(?:-L?([1-9]\d{0,8}))?$/.exec(hash);
-  if (m === null) return null;
-  const a = Number(m[1]);
-  const b = m[2] === undefined ? a : Number(m[2]);
-  return { start: Math.min(a, b), end: Math.max(a, b) };
+  const match = /^#?L([1-9]\d{0,8})(?:-L?([1-9]\d{0,8}))?$/.exec(hash);
+  if (match === null) {
+    return null;
+  }
+  const firstLine = Number(match[1]);
+  const secondLine = match[2] === undefined ? firstLine : Number(match[2]);
+  return { start: Math.min(firstLine, secondLine), end: Math.max(firstLine, secondLine) };
 }
 
 /** The hash for a range, without its `#`: `L12` for one line, `L12-L20` for more. */
@@ -35,26 +37,27 @@ export const lineHash = ({ start, end }: LineRange): string =>
 
 /** The range a click on `line` makes: the line alone, or with Shift from `from` to it. */
 export function clickRange(line: number, from: LineRange | null, shift: boolean): LineRange {
-  if (!shift || from === null) return { start: line, end: line };
+  if (!shift || from === null) {
+    return { start: line, end: line };
+  }
   const anchor = from.start;
   return { start: Math.min(anchor, line), end: Math.max(anchor, line) };
 }
 
 /** `range` clamped to lines `1..count`; null when it lies wholly past the end. */
 export function clampRange(range: LineRange, count: number): LineRange | null {
-  if (count < 1 || range.start > count) return null;
+  if (count < 1 || range.start > count) {
+    return null;
+  }
   return { start: Math.max(1, range.start), end: Math.min(count, range.end) };
 }
 
 // ---------------------------------------------------------------- anchors and findings
 
-/** How an anchor reads in the source view: bound code or a verifier. */
-type AnchorKind = 'code' | 'verifier';
-
 /** One entity's anchor on lines `start..end` of the file. */
 export interface SourceAnchor {
   entity: string;
-  kind: AnchorKind;
+  kind: AnchorBindingKind;
   /** The anchored symbol (`src::pager::Pager`). */
   symbol: string;
   start: number;
@@ -74,65 +77,65 @@ export interface SourceFinding {
   entity?: string;
 }
 
-/** Whether an entity binds `name` as a verifier (`impl.Bind.verifiers`), not as code. */
-function bindsVerifier(
-  detail: Pick<ShowEntityDetail, 'impl_binding'> | undefined,
-  name: string,
-): boolean {
-  return (detail?.impl_binding?.verifiers ?? []).some(
-    (c) => c.kind === 'symbol' && (c.name === name || c.name.endsWith(`::${name}`)),
-  );
-}
-
 const byPlace = (a: SourceAnchor, b: SourceAnchor) =>
-  a.start - b.start || b.end - a.end || a.entity.localeCompare(b.entity);
+  a.start - b.start ||
+  b.end - a.end ||
+  a.entity.localeCompare(b.entity) ||
+  a.kind.localeCompare(b.kind);
 
 /**
- * The anchors bound into `file`: the engine's resolved anchors there, then any symbol the edit
- * contract anchors that they leave out (one per entity). A pin, or a binding under `verifiers`,
- * makes a `verifier`; everything else is `code`.
+ * The anchors bound into `file`: the engine's resolved anchors there (with their explicit
+ * `code` or `verifier` kind), then any code symbol the edit contract anchors that they leave out.
  */
 export function sourceAnchors(
   file: string,
   resolved: readonly ResolvedAnchor[],
   contract: readonly AnchoredSymbolDto[],
-  detailOf: (key: string) => Pick<ShowEntityDetail, 'impl_binding'> | undefined,
 ): SourceAnchor[] {
   const anchors = new Map<string, SourceAnchor>();
-  const id = (entity: string, symbol: string, start: number) => `${entity} ${symbol} ${start}`;
-  for (const a of resolved) {
-    if (a.file !== file) continue;
-    const entity = keyOf(a.entity);
-    const kind: AnchorKind =
-      a.pinned === 'verifier' || bindsVerifier(detailOf(entity), a.anchor) ? 'verifier' : 'code';
-    const key = id(entity, a.qualified, a.start_line);
-    if (anchors.has(key)) continue;
+  const id = (entity: string, kind: AnchorBindingKind, symbol: string, start: number) =>
+    `${entity} ${kind} ${symbol} ${start}`;
+  for (const resolvedAnchor of resolved) {
+    if (resolvedAnchor.file !== file) {
+      continue;
+    }
+    const entity = keyOf(resolvedAnchor.entity);
+    const key = id(
+      entity,
+      resolvedAnchor.kind,
+      resolvedAnchor.qualified,
+      resolvedAnchor.start_line,
+    );
+    if (anchors.has(key)) {
+      continue;
+    }
     anchors.set(key, {
       entity,
-      kind,
-      symbol: a.qualified,
-      start: a.start_line,
-      end: Math.max(a.start_line, a.end_line),
-      purpose: a.purpose ?? undefined,
-      pinned: a.pinned,
-      dirty: a.dirty,
+      kind: resolvedAnchor.kind,
+      symbol: resolvedAnchor.qualified,
+      start: resolvedAnchor.start_line,
+      end: Math.max(resolvedAnchor.start_line, resolvedAnchor.end_line),
+      purpose: resolvedAnchor.purpose ?? undefined,
+      pinned: resolvedAnchor.pinned,
+      dirty: resolvedAnchor.dirty,
     });
   }
-  for (const s of contract) {
-    const [start = 0, end = start] = s.lines;
-    const name = s.symbol.slice(s.symbol.lastIndexOf('::') + 2);
-    for (const entity of s.entities) {
-      const key = id(entity, s.symbol, start);
-      const purpose = s.purposes?.[entity]?.join(' ');
+  for (const anchoredSymbol of contract) {
+    const [start = 0, end = start] = anchoredSymbol.lines;
+    for (const entity of anchoredSymbol.entities) {
+      const key = id(entity, 'code', anchoredSymbol.symbol, start);
+      const purpose = anchoredSymbol.purposes?.[entity]?.join(' ');
       const existing = anchors.get(key);
       if (existing) {
-        if (existing.kind === 'code' && purpose !== undefined) existing.purpose = purpose;
+        if (purpose !== undefined) {
+          existing.purpose = purpose;
+        }
         continue;
       }
       anchors.set(key, {
         entity,
-        kind: bindsVerifier(detailOf(entity), name) ? 'verifier' : 'code',
-        symbol: s.symbol,
+        kind: 'code',
+        symbol: anchoredSymbol.symbol,
         start,
         end: Math.max(start, end),
         purpose,
@@ -149,16 +152,16 @@ export function sourceFindings(
   diagnostics: readonly Pick<AgentDiagnostic, 'loc' | 'rule' | 'severity' | 'message' | 'entity'>[],
 ): SourceFinding[] {
   return diagnostics
-    .flatMap((d) =>
-      d.loc === null || d.loc.file !== file
+    .flatMap((diagnostic) =>
+      diagnostic.loc === null || diagnostic.loc.file !== file
         ? []
         : [
             {
-              line: d.loc.line,
-              rule: d.rule,
-              severity: d.severity,
-              message: d.message,
-              entity: d.entity === null ? undefined : keyOf(d.entity),
+              line: diagnostic.loc.line,
+              rule: diagnostic.rule,
+              severity: diagnostic.severity,
+              message: diagnostic.message,
+              entity: diagnostic.entity === null ? undefined : keyOf(diagnostic.entity),
             },
           ],
     )
@@ -196,13 +199,17 @@ export function sourceRows(
   const pin = (line: number) => Math.min(Math.max(1, line), Math.max(1, count));
   const bands = new Map<number, SourceAnchor[]>();
   const cover = new Uint8Array(count + 1);
-  for (const a of anchors) {
-    if (count < 1) break;
-    const start = pin(a.start);
+  for (const anchor of anchors) {
+    if (count < 1) {
+      break;
+    }
+    const start = pin(anchor.start);
     const list = bands.get(start) ?? [];
-    list.push(a);
+    list.push(anchor);
     bands.set(start, list);
-    for (let n = start; n <= pin(a.end); n++) cover[n] = Math.max(cover[n] ?? 0, 1);
+    for (let lineNo = start; lineNo <= pin(anchor.end); lineNo++) {
+      cover[lineNo] = Math.max(cover[lineNo] ?? 0, 1);
+    }
     cover[start] = 2;
   }
   const flagged = Map.groupBy(count < 1 ? [] : findings, (f) => pin(f.line));
@@ -210,18 +217,22 @@ export function sourceRows(
   const rowOf = new Int32Array(count + 1);
   for (let line = 1; line <= count; line++) {
     const band = bands.get(line);
-    if (band !== undefined) rows.push({ type: 'band', line, anchors: band });
+    if (band !== undefined) {
+      rows.push({ type: 'band', line, anchors: band });
+    }
     rowOf[line] = rows.length;
     rows.push({ type: 'line', line });
     const found = flagged.get(line);
-    if (found !== undefined) rows.push({ type: 'finding', line, findings: found });
+    if (found !== undefined) {
+      rows.push({ type: 'finding', line, findings: found });
+    }
   }
   return { rows, rowOf, cover };
 }
 
 /** A file's lines as the viewer shows them: a final newline does not open an empty last line. */
 export function displayLines(lines: readonly string[]): readonly string[] {
-  return lines.length > 1 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines;
+  return lines.length > 1 && lines.at(-1) === '' ? lines.slice(0, -1) : lines;
 }
 
 /** The widest line in columns, a tab counting `tab` columns. */
@@ -229,8 +240,12 @@ export function widestLine(lines: readonly string[], tab = 4): number {
   let widest = 0;
   for (const line of lines) {
     let width = line.length;
-    for (let i = line.indexOf('\t'); i !== -1; i = line.indexOf('\t', i + 1)) width += tab - 1;
-    if (width > widest) widest = width;
+    for (let i = line.indexOf('\t'); i !== -1; i = line.indexOf('\t', i + 1)) {
+      width += tab - 1;
+    }
+    if (width > widest) {
+      widest = width;
+    }
   }
   return widest;
 }

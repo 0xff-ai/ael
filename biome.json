@@ -1,0 +1,38 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["scripts/**", "npm/**", "ui/**", "!**/*.md"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "plugins": [
+    "./scripts/lint/clsx-class-names.grit",
+    "./scripts/lint/copying-sort.grit",
+    "./scripts/lint/optional-properties.grit",
+    "./scripts/lint/index-casts.grit"
+  ],
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "complexity": {
+        "noExcessiveLinesPerFunction": {
+          "level": "error",
+          "options": { "maxLines": 180, "skipBlankLines": true }
+        }
+      },
+      "suspicious": { "noExplicitAny": "error", "noImportCycles": "error", "noShadow": "error" },
+      "style": {
+        "noNegationElse": "error",
+        "noNestedTernary": "error",
+        "noNonNullAssertion": "error",
+        "useAtIndex": "error",
+        "useBlockStatements": "error",
+        "useCollapsedIf": "error",
+        "useConsistentArrayType": { "level": "error", "options": { "syntax": "shorthand" } },
+        "useErrorCause": "error",
+        "useImportType": { "level": "error", "options": { "style": "separatedType" } },
+        "useNumericSeparators": "error"
+      }
+    }
+  },
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+}

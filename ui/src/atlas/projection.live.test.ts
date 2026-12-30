@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildGraph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { Edge } from '../ael/schema';
 import { GRAPH_WORKSPACES } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
-import { type AtlasNode, interiorOf, levelOf, project, systemView } from './projection';
+import type { AtlasNode } from './projection';
+import { interiorOf, levelOf, project, systemView } from './projection';
 
 const flat = (nodes: readonly AtlasNode[]): AtlasNode[] =>
   nodes.flatMap((n) => [n, ...flat(n.members)]);
@@ -27,36 +29,41 @@ describe('atlas projection', () => {
     });
 
     it(`${ws}: every system entity stands for a drawn node or a rail entry`, () => {
-      const drawn = new Set(flat(system.nodes).map((n) => n.key));
-      const rail = new Set(system.rail.flatMap((g) => g.keys));
-      for (const [entity, node] of system.standsFor) {
-        expect(drawn.has(node) || rail.has(node), `${entity} -> ${node}`).toBe(true);
-      }
+      const shown = new Set([
+        ...flat(system.nodes).map((n) => n.key),
+        ...system.rail.flatMap((g) => g.keys),
+      ]);
+      expect([...system.standsFor].filter(([, node]) => !shown.has(node))).toEqual([]);
     });
 
     it(`${ws}: system edges join drawn nodes, uses and forbids between components`, () => {
       const drawn = new Set(flat(system.nodes).map((n) => n.key));
-      for (const e of system.edges) {
-        expect(drawn.has(e.src) && drawn.has(e.dst), e.id).toBe(true);
-        if (e.rel === 'uses' || e.rel === 'forbids') {
-          expect(e.src.startsWith('component.') && e.dst.startsWith('component.'), e.id).toBe(true);
-        }
-        if (e.rel === 'forbids') expect(e.upper, e.id).toBeUndefined();
-      }
+      const ends = new Set(system.edges.flatMap((edge) => [edge.src, edge.dst]));
+      expect(ends.difference(drawn)).toEqual(new Set());
+
+      const forbids = system.edges.filter((edge) => edge.rel === 'forbids');
+      const uses = system.edges.filter((edge) => edge.rel === 'uses');
+      const boundaryEnds = [...uses, ...forbids].flatMap((edge) => [edge.src, edge.dst]);
+      expect(boundaryEnds.filter((key) => !key.startsWith('component.'))).toEqual([]);
+      expect(forbids.filter((edge) => edge.upper !== undefined)).toEqual([]);
     });
 
     it(`${ws}: a scope draws its interior, and every edge leaving it ends at a stub`, () => {
-      for (const c of components) {
-        const p = project(graph, { kind: 'scope', component: c });
-        const nodes = new Map(p.nodes.map((n) => [n.key, n]));
-        const interior = new Set(interiorOf(graph, c));
-        for (const key of interior) expect(nodes.get(key)?.stub, `${c}: ${key}`).toBe(false);
-        for (const e of p.edges) {
-          const src = nodes.get(e.src);
-          const dst = nodes.get(e.dst);
-          expect(src !== undefined && dst !== undefined, `${c}: ${e.id}`).toBe(true);
+      for (const componentKey of components) {
+        const scopeProjection = project(graph, { kind: 'scope', component: componentKey });
+        const nodes = new Map(scopeProjection.nodes.map((n) => [n.key, n]));
+        const interior = new Set(interiorOf(graph, componentKey));
+        for (const key of interior) {
+          expect(nodes.get(key)?.stub, `${componentKey}: ${key}`).toBe(false);
+        }
+        for (const edge of scopeProjection.edges) {
+          const src = nodes.get(edge.src);
+          const dst = nodes.get(edge.dst);
+          expect(src !== undefined && dst !== undefined, `${componentKey}: ${edge.id}`).toBe(true);
           // An edge never runs stub to stub: one end is always inside the component.
-          expect(src?.stub === true && dst?.stub === true, `${c}: ${e.id}`).toBe(false);
+          expect(src?.stub === true && dst?.stub === true, `${componentKey}: ${edge.id}`).toBe(
+            false,
+          );
         }
       }
     });
@@ -70,7 +77,7 @@ describe('atlas projection', () => {
       'component.aof',
       'component.rdb',
     ]);
-    expect(system.nodes.some((n) => n.key === 'component.aof')).toBe(false);
+    expect(system.nodes.map((n) => n.key)).not.toContain('component.aof');
   });
 
   it('rolls an operation up to its component at the system level', () => {

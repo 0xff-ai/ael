@@ -2,7 +2,6 @@ use std::{env, fs, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/build.rs");
-    println!("cargo:rustc-check-cfg=cfg(ael_embedded_ui)");
     #[cfg(feature = "embed-ui")]
     let assets = embedded_assets()?;
     #[cfg(not(feature = "embed-ui"))]
@@ -21,24 +20,19 @@ fn embedded_assets() -> Result<String, Box<dyn std::error::Error>> {
     let dist = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets manifest dir"))
         .join("../../ui/dist");
     println!("cargo:rerun-if-changed={}", dist.display());
-    // A static GitHub Pages build copies the exported demo workspaces into `demo-data/`, which is
-    // far too heavy (and stale) for the binary's embedded Workbench. Refuse loudly instead of
-    // silently shipping a Pages snapshot.
-    let pages_marker = dist.join("demo-data");
-    if pages_marker.exists() {
-        return Err(std::io::Error::other(format!(
-            "ui/dist contains a static GitHub Pages build ({} exists), but `ael` embeds ui/dist as the regular Workbench. Delete ui/dist and rebuild it with `bun run --cwd ui build` (not `bun run --cwd ui build:pages`, which writes ui/dist-pages).",
-            pages_marker.display()
-        ))
-        .into());
+    // Pages builds include exported demo workspaces that must never ship in the CLI.
+    if dist.join("demo-data").exists() {
+        return Err("ui/dist contains a Pages snapshot. Run `mise run ui-build`.".into());
     }
-    if !dist.join("index.html").is_file() {
-        println!(
-            "cargo:warning=ui/dist is absent. Build it with bun run --cwd ui build to embed the Workbench."
+    if !dist
+        .join("index.html")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > 0)
+    {
+        return Err(
+            "embed-ui requires a nonempty ui/dist/index.html. Run `mise run ui-build`.".into(),
         );
-        return Ok(String::new());
     }
-    println!("cargo:rustc-cfg=ael_embedded_ui");
 
     let mut assets = std::collections::BTreeMap::new();
     for entry in walkdir::WalkDir::new(&dist) {

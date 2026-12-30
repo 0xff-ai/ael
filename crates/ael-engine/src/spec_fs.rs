@@ -88,7 +88,7 @@ impl<'a> SpecDir<'a> {
     ///
     /// Returns `Ok(None)` if `.ael/` or `.ael/<filename>` does not exist, and errors if `.ael/` or
     /// `<filename>` is a symlink, escapes `.ael/`, or is not a regular file.
-    pub(crate) fn read_raw(&self, filename: &str) -> Result<Option<String>> {
+    fn read_raw(&self, filename: &str) -> Result<Option<String>> {
         ensure_flat_ael_filename(filename)?;
         let dir = match self.open() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),

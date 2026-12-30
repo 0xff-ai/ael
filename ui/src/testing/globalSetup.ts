@@ -29,7 +29,7 @@ const REASONED: Record<string, readonly string[]> = {
   ],
 };
 
-function startServer(root: string, runtimeDir: string) {
+function startServer(root: string, stateDir: string) {
   const child = spawn(
     aelBin(root),
     [
@@ -38,10 +38,10 @@ function startServer(root: string, runtimeDir: string) {
     ],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
-      // A private runtime dir keeps this server's socket, lock, and metadata away from the
+      // A private state dir keeps this server's socket, lock, and metadata away from the
       // per-worktree directory a developer's daemon for the same checkout uses: sharing it would
       // replace (and stop) that daemon as a binary-mismatched server.
-      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_RUNTIME_DIR: runtimeDir },
+      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_STATE_HOME: stateDir },
     },
   );
 
@@ -53,20 +53,26 @@ function startServer(root: string, runtimeDir: string) {
     let stderr = '';
     let settled = false;
     const timer = setTimeout(() => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       reject(new Error(`Timed out waiting for ael serve to listen. stderr:\n${stderr}`));
     }, 15_000);
 
     child.once('error', (err) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       reject(err);
     });
 
     child.once('close', (code) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       reject(new Error(`ael serve exited (${code}) before listening. stderr:\n${stderr}`));
@@ -75,7 +81,9 @@ function startServer(root: string, runtimeDir: string) {
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk;
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       const match = /ael serve listening on (http:\/\/[^\s]+)/.exec(stderr);
       if (match?.[1]) {
         settled = true;
@@ -101,14 +109,13 @@ async function capture(baseUrl: string, endpoint: string, dest: string): Promise
 export default async function setup() {
   const root = repoRoot();
   const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-live-')));
-  // `mkdtempSync` creates it (0700): `$XDG_RUNTIME_DIR/ael/<hash>` must exist to be used.
-  const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-runtime-')));
-  const server = startServer(root, runtimeDir);
+  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-state-')));
+  const server = startServer(root, stateDir);
 
   const stop = async () => {
     server.child.kill('SIGTERM');
     await server.exited;
-    rmSync(runtimeDir, { recursive: true, force: true });
+    rmSync(stateDir, { recursive: true, force: true });
   };
 
   try {

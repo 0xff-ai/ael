@@ -1,0 +1,237 @@
+name: Nightly
+
+# Every night that main has new commits: tests the CLI, publishes the binaries as the `nightly` prerelease on GitHub,
+# and runs mutation tests on the Rust code that changed. A manual run always does all three, but only a run on main
+# publishes. Nothing is published to npm, PyPI, Homebrew or the container registry.
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AEL_NO_DAEMON: '1'
+
+jobs:
+  plan:
+    name: Find changes
+    if: github.repository == '0xff-ai/ael'
+    runs-on: nscloud-ubuntu-26.04-amd64-2x4
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      changed: ${{ steps.base.outputs.changed }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the commit the last scheduled run tested
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml --event schedule \
+              --status completed --limit 1 --json headSha --jq '.[0].headSha // empty')
+          fi
+          if [[ -z "$base" ]] || ! git merge-base --is-ancestor "$base" HEAD; then
+            base=$(git rev-list -1 --before='24 hours ago' HEAD)
+          fi
+          changed=true
+          if [[ "$GITHUB_EVENT_NAME" == schedule && "$base" == "$GITHUB_SHA" ]]; then
+            changed=false
+            echo "No commits since the last nightly run ($base)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        if: steps.base.outputs.changed == 'true'
+        with:
+          version: 2026.12.6
+          install_args: bun
+      - name: Set the nightly version
+        id: version
+        if: steps.base.outputs.changed == 'true'
+        run: |
+          mise run scripts-install
+          version=$(bun run scripts/ci/nightly-version.ts --sha "$GITHUB_SHA")
+          # Writes the new version to Cargo.lock, which the `--locked` builds need.
+          cargo metadata --format-version 1 > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.base.outputs.changed == 'true'
+        with:
+          name: nightly_manifests
+          path: |
+            Cargo.toml
+            Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  cli-tests:
+    name: CLI tests
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    uses: ./.github/workflows/cli-tests.yml
+    with:
+      # Every released target except x86_64-apple-darwin. Its tests need a GitHub-hosted runner, and GitHub often has
+      # none free, which would block the build. Releases still test it.
+      targets: '["aarch64-apple-darwin","x86_64-unknown-linux-gnu","aarch64-unknown-linux-gnu","x86_64-pc-windows-msvc"]'
+
+  # Needs the CLI tests, so a nightly build is published only if they pass.
+  binaries:
+    name: Build
+    needs: cli-tests
+    uses: ./.github/workflows/build-binaries.yml
+    with:
+      # Built by cli-tests.yml in this run.
+      workbench_artifact: workbench_cli_tests
+      manifests_artifact: nightly_manifests
+
+  publish:
+    name: Publish
+    needs: [plan, binaries]
+    if: github.ref == 'refs/heads/main'
+    runs-on: nscloud-ubuntu-26.04-amd64-2x4
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-*'
+          path: binaries/
+      - name: Package release assets
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          chmod +x binaries/x86_64-unknown-linux-gnu/ael
+          test "$(binaries/x86_64-unknown-linux-gnu/ael --version)" = "ael $VERSION"
+          mkdir release
+          for target in binaries/*; do
+            name=${target##*/}
+            if [[ -f "$target/ael.exe" ]]; then
+              zip -jq "release/ael-${name}.zip" "$target/ael.exe"
+            else
+              chmod +x "$target/ael"
+              tar -C "$target" -czf "release/ael-${name}.tar.gz" ael
+            fi
+          done
+          cd release
+          sha256sum ael-*.tar.gz ael-*.zip > SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/*.zip
+      # Updates one release in place. Creating a release each night would notify everyone who watches releases.
+      - name: Update the nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          cat > notes.md <<NOTES
+          Built from [\`${GITHUB_SHA:0:8}\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on main. Each nightly run that passes the CLI tests replaces these files.
+
+          The macOS binaries are not signed with an Apple Developer ID or notarized. If you download one in a browser, run \`xattr -c ael-*.tar.gz\` before you extract it, or macOS blocks it. Downloads with \`curl\` don't need this. The Intel macOS binary is built but not tested.
+          NOTES
+          if gh release view nightly > /dev/null 2>&1; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release upload nightly --clobber release/*
+            gh release edit nightly --prerelease --title "Nightly $VERSION" --notes-file notes.md
+          else
+            gh release create nightly --target "$GITHUB_SHA" --prerelease \
+              --title "Nightly $VERSION" --notes-file notes.md release/*
+          fi
+
+  mutants:
+    name: Mutation tests (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: nscloud-ubuntu-26.04-amd64-8x16
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        # rustup reads rust-toolchain.toml.
+        run: rustup show
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # mise.toml supplies cargo-nextest and cargo-mutants.
+          version: 2026.12.6
+      - name: Test mutants of the changed Rust code
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          SHARD: ${{ matrix.shard }}/8
+        run: |
+          git diff "$BASE" HEAD -- '*.rs' > "$RUNNER_TEMP/changes.diff"
+          # The order is random, so the mutants tested before the time limit are a sample of all of them.
+          # Exit codes: 124 is the time limit, 2 is surviving mutants, 3 is mutants whose tests timed out.
+          status=0
+          timeout --signal=INT --kill-after=60 60m mise run mutants -- --in-diff "$RUNNER_TEMP/changes.diff" \
+            --shard "$SHARD" --shuffle --colors never --output "$RUNNER_TEMP" || status=$?
+          case "$status" in
+            0 | 2 | 3 | 124) ;;
+            *) exit "$status" ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants_${{ matrix.shard }}
+          path: ${{ runner.temp }}/mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Surviving mutants do not fail the run. They are listed on the run's page.
+  mutants-report:
+    name: Mutation report
+    needs: mutants
+    if: ${{ !cancelled() && needs.mutants.result != 'skipped' }}
+    runs-on: nscloud-ubuntu-26.04-amd64-2x4
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants_*
+          path: mutants/
+      - name: List surviving mutants
+        run: |
+          shopt -s nullglob
+          files=(mutants/*/mutants.json)
+          if (( ${#files[@]} == 0 )); then
+            echo 'No mutants in the changed Rust code.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          total=$(jq -s 'map(length) | add' "${files[@]}")
+          count() { cat mutants/*/"$1.txt" | wc -l; }
+          {
+            echo '| Mutants | Caught | Survived | Timed out | Did not compile | Not tested |'
+            echo '| --: | --: | --: | --: | --: | --: |'
+            caught=$(count caught) missed=$(count missed) timeout=$(count timeout) unviable=$(count unviable)
+            echo "| $total | $caught | $missed | $timeout | $unviable | $((total - caught - missed - timeout - unviable)) |"
+            if (( missed > 0 )); then
+              printf '\nSurviving mutants (no test failed):\n\n```text\n'
+              cat mutants/*/missed.txt | sort | head -n 500
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

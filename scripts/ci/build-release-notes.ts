@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-import { Command } from 'commander';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Command } from 'commander';
 import semver from 'semver';
 
 export interface ReleaseNotesInput {
@@ -59,8 +59,7 @@ export function buildReleaseNotes(input: ReleaseNotesInput): ReleaseNotesOutput 
   }
 
   const bodyLines: string[] = [];
-  for (let i = startIdx + 1; i < lines.length; i += 1) {
-    const line = lines[i];
+  for (const line of lines.slice(startIdx + 1)) {
     if (/^## /.test(line) || /^\[[^\]]+\]:\s+https?:\/\//.test(line)) {
       break;
     }
@@ -86,10 +85,16 @@ export function buildReleaseNotes(input: ReleaseNotesInput): ReleaseNotesOutput 
 function main(): void {
   const program = new Command()
     .name('build-release-notes')
-    .description('Build GitHub Release notes from CHANGELOG.md (curated full notes for stable, draft pointer for RCs)')
+    .description(
+      'Build GitHub Release notes from CHANGELOG.md (curated full notes for stable, draft pointer for RCs)',
+    )
     .requiredOption('--tag <tag>', 'Release tag with leading v (e.g. v0.3.0 or v0.3.0-rc.2)')
     .option('--changelog <path>', 'Path to CHANGELOG.md', 'CHANGELOG.md')
-    .option('--repo <owner/repo>', 'Target repository', process.env.GITHUB_REPOSITORY ?? '0xff-ai/ael')
+    .option(
+      '--repo <owner/repo>',
+      'Target repository',
+      process.env.GITHUB_REPOSITORY ?? '0xff-ai/ael',
+    )
     .option('--output <path>', 'Write rendered Markdown to this file instead of stdout')
     .parse(process.argv);
 

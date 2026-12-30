@@ -47,8 +47,11 @@ ael.Operation("refresh_inputs") {
     satisfies = [ref.Requirement("interactive_queries")]
     binds = [
         impl.Bind {
-            code = [impl.Symbol("Engine::refresh_if_stale")]
-            verifiers = [impl.Symbol("split_invalidation_reloads_only_stale_layers")]
+            code = [impl.Symbol("Engine::refresh_if_stale"), impl.Symbol("SpecTree")]
+            verifiers = [
+                impl.Symbol("split_invalidation_reloads_only_stale_layers")
+                impl.Symbol("cache_invalidates_on_sources_manifests_and_local_dependencies")
+            ]
         }
     ]
 }

@@ -1,8 +1,8 @@
-//! Split spec, source, and OID-keyed Git revision caches with BLAKE3 fingerprinting.
+//! Split spec, source, and OID-keyed Git revision caches.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -11,9 +11,10 @@ use ael_ast::{
 };
 use ael_model::{Graph, Workspace};
 use anyhow::{Context, Result};
-use walkdir::WalkDir;
+use gix::ObjectId;
 
 use crate::bound::{CleanSources, ComponentOwnership};
+use crate::compile_cache;
 use crate::error::{EngineError, EngineResult};
 use crate::features::build_head_index_config;
 use crate::git::{
@@ -21,7 +22,7 @@ use crate::git::{
     worktree_changed,
 };
 use crate::session::reports::CheckReport;
-use crate::spec_fs::{LEGACY_PINS_FILENAME, PINS_FILENAME, SpecDir};
+use crate::spec_tree::SpecTree;
 
 const MAX_CACHED_GIT_ENTRIES: usize = 32;
 const RACY_CLEAN_WINDOW: Duration = Duration::from_secs(2);
@@ -65,63 +66,11 @@ fn path_stat(root: &Path, path: &str) -> Option<FileStat> {
         .and_then(|meta| FileStat::from_metadata(&meta))
 }
 
-/// Deterministic BLAKE3 fingerprint of a set of filesystem entries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Fingerprint(blake3::Hash);
-
-impl Fingerprint {
-    pub(crate) fn for_spec(repo_root: &Path, ael_dir: &Path) -> Result<Self> {
-        let mut entries = Vec::new();
-        for entry in WalkDir::new(ael_dir)
-            .follow_root_links(false)
-            .into_iter()
-            .filter_entry(|e| {
-                let name = e.file_name().to_str().unwrap_or("");
-                e.file_type().is_symlink() || (name != ".gen" && name != PINS_FILENAME)
-            })
-        {
-            let entry = entry?;
-            let path = entry.path();
-            let kind = entry.file_type();
-            // An empty package directory can shadow its sibling .k module.
-            let digest = if kind.is_dir() {
-                blake3::hash(b"dir\0")
-            } else if kind.is_symlink() {
-                blake3::Hasher::new()
-                    .update(b"symlink\0")
-                    .update(fs::read_link(path)?.as_os_str().as_encoded_bytes())
-                    .finalize()
-            } else if kind.is_file() {
-                blake3::Hasher::new()
-                    .update(b"file\0")
-                    .update(&fs::read(path)?)
-                    .finalize()
-            } else {
-                continue;
-            };
-            entries.push((path.strip_prefix(repo_root)?.to_owned(), digest));
-        }
-        Ok(Self::finalize(entries))
-    }
-
-    fn finalize(mut entries: Vec<(PathBuf, blake3::Hash)>) -> Self {
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut hasher = blake3::Hasher::new();
-        for (path, digest) in entries {
-            let path = path.as_os_str().as_encoded_bytes();
-            hasher.update(&(path.len() as u64).to_le_bytes());
-            hasher.update(path);
-            hasher.update(digest.as_bytes());
-        }
-        Self(hasher.finalize())
-    }
-}
-
 #[derive(Debug, Clone)]
 struct CompiledWorkspace {
     workspace: Workspace,
     config: IndexConfig,
-    fingerprint: Fingerprint,
+    compile_id: ObjectId,
 }
 
 pub(super) struct SourceInputs {
@@ -342,6 +291,8 @@ struct SharedLive {
 
 #[derive(Debug, Default)]
 struct LiveState {
+    /// Capture that `workspace` was compiled from, with the latest pins.
+    spec: Option<Arc<SpecTree>>,
     workspace: Option<Arc<CompiledWorkspace>>,
     index: Option<Arc<LiveIndex>>,
     ownership: Option<Arc<ComponentOwnership>>,
@@ -362,16 +313,22 @@ impl LiveState {
             self.ownership = None;
             return Err(EngineError::MissingSpec);
         }
-        let latest_spec = Fingerprint::for_spec(repo_root, ael_dir).map_err(EngineError::Io)?;
+        let spec =
+            retry_worktree(|| SpecTree::read_worktree(repo_root)).map_err(EngineError::Io)?;
+        let compile_id = spec.compile_id().map_err(EngineError::Io)?;
         if self
             .workspace
             .as_ref()
-            .is_some_and(|c| c.fingerprint == latest_spec)
+            .is_some_and(|c| c.compile_id == compile_id)
         {
+            self.spec = Some(Arc::new(spec));
             return Ok(false);
         }
 
-        let workspace = match ael_kcl::load_workspace_from_ael_dir(ael_dir) {
+        // Runs on the worktree first so that a rejected layout is reported with the user's paths.
+        let compiled =
+            ael_kcl::prepare_for_editors(ael_dir).and_then(|()| compile_cache::load(&spec));
+        let workspace = match compiled {
             Ok(workspace) => workspace,
             Err(err) if crate::error::is_empty_workspace(&err) => {
                 if self.workspace.take().is_some() {
@@ -390,8 +347,9 @@ impl LiveState {
         self.workspace = Some(Arc::new(CompiledWorkspace {
             workspace,
             config,
-            fingerprint: latest_spec,
+            compile_id,
         }));
+        self.spec = Some(Arc::new(spec));
         self.workspace_generation = self.workspace_generation.wrapping_add(1);
         self.ownership = None;
         Ok(true)
@@ -524,19 +482,12 @@ impl LiveState {
     }
 }
 
-/// Digest state of `.ael/ael.pins` for check-report memoization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PinsDigest {
-    Absent,
-    Hash([u8; 32]),
-}
-
 /// Key identifying one memoized [`CheckReport`] for the live cache generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CheckCacheKey {
-    pub(super) spec_fingerprint: Fingerprint,
+    /// Git tree ID of `.ael/`, including the pins.
+    pub(super) spec: ObjectId,
     pub(super) index_generation: u64,
-    pub(super) pins_digest: PinsDigest,
     pub(super) base_oid: Option<String>,
     pub(super) base_display: String,
     pub(super) strict: bool,
@@ -550,6 +501,7 @@ pub(super) struct CheckCacheKey {
 pub(crate) struct LiveCache {
     pub(super) lowerings: Arc<LoweringCache>,
     shared: Arc<SharedLive>,
+    spec: Option<Arc<SpecTree>>,
     workspace: Option<Arc<CompiledWorkspace>>,
     index: Option<Arc<LiveIndex>>,
     ownership: Option<Arc<ComponentOwnership>>,
@@ -572,6 +524,7 @@ impl LiveCache {
         Self {
             lowerings: shared.0.lowerings.clone(),
             shared: shared.0,
+            spec: None,
             workspace: None,
             index: None,
             ownership: None,
@@ -602,6 +555,7 @@ impl LiveCache {
         if ws_changed || idx_changed {
             self.clean_sources = CleanSources::default();
         }
+        self.spec = state.spec.clone();
         self.workspace = state.workspace.clone();
         self.index = state.index.clone();
         self.ownership = state.ownership.clone();
@@ -612,6 +566,10 @@ impl LiveCache {
 
     pub(crate) fn workspace(&self) -> Option<&Workspace> {
         self.workspace.as_ref().map(|c| &c.workspace)
+    }
+
+    pub(super) fn spec(&self) -> &SpecTree {
+        self.spec.as_deref().expect("spec loaded")
     }
 
     pub(crate) fn index(&self) -> Option<&SymbolIndex> {
@@ -831,7 +789,7 @@ impl LiveCache {
         })?;
         let workspace = self.workspace.as_ref().expect("workspace loaded");
         Ok(CheckKeyMeta {
-            spec_fingerprint: workspace.fingerprint,
+            spec: self.spec().id().map_err(EngineError::Io)?,
             index_generation: self.index_generation,
             has_active_changes: !workspace.workspace.active_changes.is_empty(),
         })
@@ -875,23 +833,9 @@ impl LiveCache {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CheckKeyMeta {
-    pub(super) spec_fingerprint: Fingerprint,
+    pub(super) spec: ObjectId,
     pub(super) index_generation: u64,
     pub(super) has_active_changes: bool,
-}
-
-/// BLAKE3 digest of `.ael/ael.pins`, [`PinsDigest::Absent`] when absent, or `None` when unreadable.
-pub(super) fn pins_digest(repo_root: &Path) -> Option<PinsDigest> {
-    let spec_dir = SpecDir::new(repo_root);
-    let text = match spec_dir.read_raw(PINS_FILENAME) {
-        Ok(Some(text)) => text,
-        Ok(None) => {
-            return matches!(spec_dir.read_raw(LEGACY_PINS_FILENAME), Ok(None))
-                .then_some(PinsDigest::Absent);
-        }
-        Err(_) => return None,
-    };
-    Some(PinsDigest::Hash(*blake3::hash(text.as_bytes()).as_bytes()))
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
@@ -1255,7 +1199,7 @@ mod tests {
     }
 
     #[test]
-    fn for_spec_hashes_symlinks_and_detects_add_retarget_and_remove() {
+    fn spec_tree_id_covers_symlinks_and_detects_add_retarget_and_remove() {
         let tmp = tempfile::tempdir().unwrap();
         let repo_root = tmp.path();
         let ael_dir = repo_root.join(".ael");
@@ -1267,24 +1211,27 @@ mod tests {
         fs::write(&outside_a, "# a\n").unwrap();
         fs::write(&outside_b, "# b\n").unwrap();
 
-        let fp_clean = Fingerprint::for_spec(repo_root, &ael_dir).unwrap();
+        let id = || {
+            SpecTree::read_worktree(repo_root)
+                .unwrap()
+                .compile_id()
+                .unwrap()
+        };
+        let clean = id();
 
         let link_path = ael_dir.join("escape.k");
         symlink(&outside_a, &link_path).unwrap();
-        let fp_link_a = Fingerprint::for_spec(repo_root, &ael_dir).unwrap();
-        assert_ne!(fp_clean, fp_link_a, "a planted symlink must invalidate");
+        let with_a = id();
+        assert_ne!(clean, with_a, "a planted symlink must invalidate");
 
         fs::remove_file(&link_path).unwrap();
         symlink(&outside_b, &link_path).unwrap();
-        let fp_link_b = Fingerprint::for_spec(repo_root, &ael_dir).unwrap();
-        assert_ne!(fp_link_a, fp_link_b, "retargeting must invalidate");
+        let with_b = id();
+        assert_ne!(with_a, with_b, "retargeting must invalidate");
 
         fs::remove_file(&link_path).unwrap();
-        let fp_after_remove = Fingerprint::for_spec(repo_root, &ael_dir).unwrap();
-        assert_eq!(
-            fp_clean, fp_after_remove,
-            "removal restores the fingerprint"
-        );
+        let removed = id();
+        assert_eq!(clean, removed, "removal restores the ID");
     }
 
     #[test]

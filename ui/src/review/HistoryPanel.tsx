@@ -26,8 +26,8 @@ export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelPro
       {decisions.length > 0 && (
         <Section label="Decisions">
           <div className="flex flex-col gap-5">
-            {decisions.map((d) => (
-              <DecisionCard key={d.key.id} decision={d} />
+            {decisions.map((decision) => (
+              <DecisionCard key={decision.key.id} decision={decision} />
             ))}
           </div>
         </Section>
@@ -35,8 +35,8 @@ export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelPro
       {tradeoffs.length > 0 && (
         <Section label="Tradeoffs">
           <div className="flex flex-col gap-5">
-            {tradeoffs.map((t) => (
-              <div key={t.key.id}>{renderTradeoff(t)}</div>
+            {tradeoffs.map((tradeoff) => (
+              <div key={tradeoff.key.id}>{renderTradeoff(tradeoff)}</div>
             ))}
           </div>
         </Section>
@@ -44,8 +44,8 @@ export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelPro
       {assumptions.length > 0 && (
         <Section label="Assumptions">
           <div className="flex flex-col gap-5">
-            {assumptions.map((a) => (
-              <AssumptionRow key={a.key.id} a={a} />
+            {assumptions.map((assumption) => (
+              <AssumptionRow key={assumption.key.id} assumption={assumption} />
             ))}
           </div>
         </Section>
@@ -53,8 +53,8 @@ export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelPro
       {changes.length > 0 && (
         <Section label="Active changes">
           <div className="flex flex-col gap-5">
-            {changes.map((c) => (
-              <ActiveChange key={c.id} change={c} />
+            {changes.map((change) => (
+              <ActiveChange key={change.id} change={change} />
             ))}
           </div>
         </Section>
@@ -72,9 +72,9 @@ function ActiveChange({ change }: { change: HistoryChange }) {
         <h3 className="t-strong" title={change.id}>
           {change.title}
         </h3>
-        {change.relations.map((r) => (
-          <Stamp key={r} tone="direct">
-            {r.replace('_', ' ')}
+        {change.relations.map((relation) => (
+          <Stamp key={relation} tone="direct">
+            {relation.replace('_', ' ')}
           </Stamp>
         ))}
       </div>

@@ -5,11 +5,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { createContext, use, useMemo } from 'react';
 import { anchorsQuery, diffQuery, staticDemo, useCheckReport } from '../ael/api';
-import { anchoredKeys, type Graph } from '../ael/graph';
+import type { Graph } from '../ael/graph';
+import { anchoredKeys } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
 import type { AnchorPinKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
-import { marksOf, type ShellSearch } from '../ael/search';
+import type { ShellSearch } from '../ael/search';
+import { marksOf } from '../ael/search';
 
 export type { MarkData };
 
@@ -20,9 +22,11 @@ export const useMarks = (): MarkData => use(MarksContext);
 
 function healthMarks(check: CheckReport): Map<string, number> {
   const out = new Map<string, number>();
-  for (const d of check.diagnostics) {
-    if (d.entity === null) continue;
-    const key = keyOf(d.entity);
+  for (const diagnostic of check.diagnostics) {
+    if (diagnostic.entity === null) {
+      continue;
+    }
+    const key = keyOf(diagnostic.entity);
     out.set(key, (out.get(key) ?? 0) + 1);
   }
   return out;
@@ -38,18 +42,21 @@ function pinnedMarks(
   anchors: Pick<ContextEnvelope, 'resolved_anchors'>,
 ): Map<string, Set<AnchorPinKind>> {
   const out = new Map<string, Set<AnchorPinKind>>();
-  for (const a of anchors.resolved_anchors) {
-    if (a.pinned === undefined) continue;
-    const key = keyOf(a.entity);
+  for (const resolvedAnchor of anchors.resolved_anchors) {
+    if (resolvedAnchor.pinned === undefined) {
+      continue;
+    }
+    const key = keyOf(resolvedAnchor.entity);
     const kinds = out.get(key) ?? new Set();
-    kinds.add(a.pinned);
+    kinds.add(resolvedAnchor.pinned);
     out.set(key, kinds);
   }
   return out;
 }
 
 export function useMarkData(ws: string, graph: Graph, search: ShellSearch): MarkData {
-  const on = marksOf(search);
+  const { marks } = search;
+  const on = useMemo(() => marksOf({ marks }), [marks]);
   const check = useCheckReport(ws);
   const diff = useQuery({ ...diffQuery(ws), enabled: !staticDemo && on.has('diff') }).data;
   const keys = useMemo(() => anchoredKeys(graph), [graph]);
@@ -60,8 +67,6 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
     () => (anchors === undefined ? undefined : pinnedMarks({ resolved_anchors: anchors.resolved })),
     [anchors],
   );
-  const marks = search.marks;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `on` is derived from `marks`
   return useMemo(
     () => ({
       on,
@@ -69,6 +74,6 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
       diff: on.has('diff') ? changed : undefined,
       pinned: on.has('pinned') ? pinned : undefined,
     }),
-    [marks, health, changed, pinned],
+    [on, health, changed, pinned],
   );
 }

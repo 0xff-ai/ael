@@ -1,12 +1,13 @@
 //! Pure structural pinfile data model (`.ael/ael.pins`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
 use crate::Graph;
-use crate::entity::{EntityKey, ModelParseError, SymbolRef};
+use crate::entity::{Entity, EntityKey, EntityKind, ModelParseError, SymbolRef};
 
 /// Fingerprint algorithms supported by this reader. The wire retains unknown versions
 /// so callers can diagnose unsupported pinfiles separately from malformed JSON.
@@ -52,11 +53,15 @@ pub struct Pinfile {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub entities: BTreeMap<EntityKey, PinnedEntity>,
-    /// Keys of the entries that were read and whose entity kind this version of AEL does not have,
-    /// such as `constraint.old`. No spec can declare such an entity, so nothing compares the entry
-    /// with the code, and writing the pinfile drops it.
+    /// Entries read whose entity kind this version of AEL does not have, such as
+    /// `constraint.old`. No spec can declare such an entity, so nothing compares the entry with
+    /// the code, and writing the pinfile drops it.
     #[serde(skip)]
-    pub unknown_entities: BTreeSet<String>,
+    pub unknown_entities: BTreeMap<String, PinnedEntity>,
+    /// Entities whose pinfile entries carried legacy `"labels"` from removed `impl.Label`
+    /// bindings. Writing the pinfile drops them.
+    #[serde(skip)]
+    pub removed_labels: BTreeSet<EntityKey>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +69,38 @@ struct WirePinfile {
     #[serde(default = "default_pin_scheme")]
     scheme: u32,
     #[serde(default)]
-    entities: BTreeMap<String, PinnedEntity>,
+    entities: BTreeMap<String, WirePinnedEntity>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WirePinnedEntity {
+    #[serde(default)]
+    signatures: BTreeMap<String, PinnedSignature>,
+    #[serde(default)]
+    verifier_files: BTreeMap<String, PinnedFile>,
+    #[serde(default)]
+    verifier_symbols: BTreeMap<String, PinnedSymbol>,
+    #[serde(default)]
+    signature_bindings: BTreeMap<String, String>,
+    #[serde(default)]
+    verifier_bindings: BTreeMap<String, String>,
+    #[serde(default)]
+    labels: Option<serde_json::Value>,
+}
+
+fn parse_pin_key(key: &str) -> Result<(&str, &str), ModelParseError> {
+    key.split_once('.')
+        .filter(|(kind, id)| {
+            let mut bytes = kind.bytes();
+            !id.is_empty()
+                && matches!(bytes.next(), Some(b'a'..=b'z'))
+                && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+        .ok_or_else(|| ModelParseError::InvalidEntityKey {
+            input: key.to_string(),
+            reason: "expected `<kind>.<id>`",
+        })
 }
 
 impl TryFrom<WirePinfile> for Pinfile {
@@ -72,15 +108,37 @@ impl TryFrom<WirePinfile> for Pinfile {
 
     fn try_from(wire: WirePinfile) -> Result<Self, Self::Error> {
         let mut pin = Self::with_scheme(wire.scheme);
-        for (key, entry) in wire.entities {
-            match key.parse() {
-                Ok(key) => {
-                    pin.entities.insert(key, entry);
+        for (
+            key,
+            WirePinnedEntity {
+                signatures,
+                verifier_files,
+                verifier_symbols,
+                signature_bindings,
+                verifier_bindings,
+                labels,
+            },
+        ) in wire.entities
+        {
+            let has_labels = labels.is_some();
+            let entry = PinnedEntity {
+                signatures,
+                verifier_files,
+                verifier_symbols,
+                signature_bindings,
+                verifier_bindings,
+            };
+            let (kind_str, id) = parse_pin_key(&key)?;
+            if let Ok(kind) = EntityKind::from_str(kind_str) {
+                let entity_key = EntityKey::new(kind, id);
+                if has_labels {
+                    pin.removed_labels.insert(entity_key.clone());
                 }
-                Err(ModelParseError::UnknownEnumValue { .. }) => {
-                    pin.unknown_entities.insert(key);
+                if !has_labels || !entry.is_empty() {
+                    pin.entities.insert(entity_key, entry);
                 }
-                Err(err) => return Err(err),
+            } else {
+                pin.unknown_entities.insert(key, entry);
             }
         }
         Ok(pin)
@@ -110,7 +168,8 @@ impl Pinfile {
         Self {
             scheme,
             entities: BTreeMap::new(),
-            unknown_entities: BTreeSet::new(),
+            unknown_entities: BTreeMap::new(),
+            removed_labels: BTreeSet::new(),
         }
     }
 
@@ -119,12 +178,14 @@ impl Pinfile {
         PinScheme::try_from(self.scheme)
     }
 
-    /// True when any pinned entry requires parsing source ASTs (signatures or verifier symbols).
+    /// True when any pinned entry (including entries for removed entity kinds) requires parsing
+    /// source ASTs (signatures or verifier symbols).
     #[must_use]
     pub fn requires_source(&self) -> bool {
         self.entities
             .values()
-            .any(|entry| !entry.signatures.is_empty() || !entry.verifier_symbols.is_empty())
+            .chain(self.unknown_entities.values())
+            .any(PinnedEntity::requires_source)
     }
 
     /// Entries keyed by `<owner>::<id>`, the ID that operations and states had before `owner` was a
@@ -138,16 +199,22 @@ impl Pinfile {
             .values()
             .filter(|entity| !self.entities.contains_key(&entity.key))
             .filter_map(|entity| {
-                let owner = entity.owner()?;
-                let old = EntityKey::new(
-                    entity.key.kind,
-                    format!("{}::{}", owner.key().id, entity.key.id),
-                );
+                let old = legacy_owner_key(entity)?;
                 self.entities
                     .contains_key(&old)
                     .then(|| (old, entity.key.clone()))
             })
             .collect()
+    }
+
+    /// Look up the pinned entry for `key`, falling back to its legacy `<owner>::<id>` key when
+    /// `key` has no entry of its own in `self`.
+    #[must_use]
+    pub fn entry_for(&self, key: &EntityKey, graph: &Graph) -> Option<&PinnedEntity> {
+        self.entities.get(key).or_else(|| {
+            let old = legacy_owner_key(graph.entities.get(key)?)?;
+            self.entities.get(&old)
+        })
     }
 
     /// Move each entry in `renames` from its old key to its new one, replacing an entry there.
@@ -195,7 +262,21 @@ pub struct PinnedEntity {
     pub verifier_bindings: BTreeMap<String, String>,
 }
 
+fn legacy_owner_key(entity: &Entity) -> Option<EntityKey> {
+    let owner = entity.owner()?;
+    Some(EntityKey::new(
+        entity.key.kind,
+        format!("{}::{}", owner.key().id, entity.key.id),
+    ))
+}
+
 impl PinnedEntity {
+    /// True when this entry pins AST symbols (signatures or verifier symbols).
+    #[must_use]
+    pub fn requires_source(&self) -> bool {
+        !self.signatures.is_empty() || !self.verifier_symbols.is_empty()
+    }
+
     /// File pinned for the `code` anchor `symbol`, or `None` unless exactly one signature has
     /// that name.
     #[must_use]

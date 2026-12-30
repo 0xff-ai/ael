@@ -8,21 +8,19 @@ export interface ProvenanceRow {
   formerly?: string;
 }
 
-/** Commits newest first (ties keep the engine's order); `id` is the entity's current id. */
+/** Commits in the engine's newest-first order; `id` is the entity's current id. */
 export function provenanceRows(
   git: Extract<HistoryGitProvenance, { status: 'history' }>,
   id: string,
 ): ProvenanceRow[] {
-  return git.value
-    .toSorted((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .map((commit) => {
-      const other = (commit.matched_names ?? []).filter((n) => n !== id);
-      return {
-        commit,
-        date: commit.date.slice(0, 10),
-        formerly: other.length === 0 ? undefined : other.join(', '),
-      };
-    });
+  return git.value.map((commit) => {
+    const other = (commit.matched_names ?? []).filter((n) => n !== id);
+    return {
+      commit,
+      date: commit.date.slice(0, 10),
+      formerly: other.length === 0 ? undefined : other.join(', '),
+    };
+  });
 }
 
 export type ProvenanceEvent = ProvenanceCommit['event'];
@@ -37,35 +35,36 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
  * so it never shifts with the reader's zone or locale.
  */
 export function shortDate(date: string, thisYear: number): string {
-  const [y, m, d] = date.split('-').map(Number);
-  if (y === undefined || m === undefined || d === undefined) return date;
-  const md = `${MONTHS[m - 1] ?? m} ${d}`;
-  return y === thisYear ? md : `${md}, ${y}`;
+  const [year, month, day] = date.split('-').map(Number);
+  if (year === undefined || month === undefined || day === undefined) {
+    return date;
+  }
+  const monthDay = `${MONTHS[month - 1] ?? month} ${day}`;
+  return year === thisYear ? monthDay : `${monthDay}, ${year}`;
 }
 
 interface HistorySummary {
-  /** `8 changes`. */
-  count: string;
-  /** `latest Dec 6 by alice`; absent without commits. */
-  latest?: string;
+  /** The newest commit's date and author, each absent when Git has none; absent without commits. */
+  latest?: { date?: string; author?: string };
   /** How many commits of each event, in `EVENTS` order, events with none left out. */
   events: [ProvenanceEvent, number][];
 }
 
-/** The history in one line: how much, how recent, by whom. `rows` newest first. */
-export function historySummary(rows: readonly ProvenanceRow[], thisYear: number): HistorySummary {
+/** What the folded history says: how recent, by whom, which events. `rows` newest first. */
+export function historySummary(rows: readonly ProvenanceRow[]): HistorySummary {
   const first = rows[0];
   const tally = new Map<ProvenanceEvent, number>();
-  for (const r of rows) tally.set(r.commit.event, (tally.get(r.commit.event) ?? 0) + 1);
+  for (const row of rows) {
+    tally.set(row.commit.event, (tally.get(row.commit.event) ?? 0) + 1);
+  }
   return {
-    count: rows.length === 1 ? '1 change' : `${rows.length} changes`,
-    latest:
-      first === undefined
-        ? undefined
-        : `latest ${shortDate(first.date, thisYear)} by ${first.commit.author}`,
-    events: EVENTS.flatMap((e) => {
-      const n = tally.get(e);
-      return n === undefined ? [] : [[e, n] as [ProvenanceEvent, number]];
+    latest: first && {
+      date: first.date === '' ? undefined : first.date,
+      author: first.commit.author === '' ? undefined : first.commit.author,
+    },
+    events: EVENTS.flatMap((event) => {
+      const count = tally.get(event);
+      return count === undefined ? [] : [[event, count] as [ProvenanceEvent, number]];
     }),
   };
 }

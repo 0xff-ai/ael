@@ -10,13 +10,17 @@ import {
   WarningDiamondIcon,
   XIcon,
 } from '@phosphor-icons/react';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { clsx } from 'clsx';
+import type { KeyboardEvent } from 'react';
+import { useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import { ownerOf } from '../ael/body';
-import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
-import { Glide, KindIcon, kindLabel, layerText } from '../atoms';
+import { Glide, KindIcon, kindLabel, layerText, useScope } from '../atoms';
 import { useCoarse } from '../theme/media';
-import { type JumpItem, jumpResults } from './jumpMatch';
+import type { JumpItem } from './jumpMatch';
+import { jumpResults } from './jumpMatch';
+import { useWorkspaceFiles } from './useWorkspaceFiles';
 
 /** `page`: the reader asked for the entity's page (cmd/ctrl) rather than its place. */
 type JumpPick = (item: JumpItem, page: boolean) => void;
@@ -24,13 +28,11 @@ type JumpPick = (item: JumpItem, page: boolean) => void;
 export const JUMP_PLACEHOLDER = 'Jump…';
 
 export function Jump({
-  graph,
   open,
   onOpenChange,
   onPick,
   initialQuery,
 }: {
-  graph: Graph;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: JumpPick;
@@ -44,7 +46,6 @@ export function Jump({
         <Dialog.Viewport className="fixed inset-0 z-40 flex items-start justify-center pt-12 max-lg:px-4">
           <Dialog.Popup aria-label="Jump" className="surface-popup motion-popup relative">
             <JumpPanel
-              graph={graph}
               defaultQuery={initialQuery}
               onDismiss={() => onOpenChange(false)}
               onPick={(item, page) => {
@@ -71,33 +72,41 @@ const VISIBLE_ROWS = 12;
 
 /** The field and its results, inside the dialog. */
 function JumpPanel({
-  graph,
   onPick,
   onDismiss,
   defaultQuery = '',
 }: {
-  graph: Graph;
   onPick: JumpPick;
   /** Escape. Base UI's own Escape only clears a keyboard highlight, so it would take two presses. */
   onDismiss?: () => void;
   defaultQuery?: string;
 }) {
+  const { ws, graph } = useScope();
+  const { files } = useWorkspaceFiles(ws, graph);
   const [query, setQuery] = useState(defaultQuery);
   const row = useCoarse() ? ROW.coarse : ROW.fine;
   const highlighted = useRef<JumpItem | undefined>(undefined);
-  const results = jumpResults(graph, query);
+  const results = jumpResults(graph, query, files);
 
   // Base UI answers Enter with a synthetic click that carries no modifier keys, so the
   // page variant is taken here, before Base UI sees the key.
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void }) => {
-    if (e.key === 'Escape' && onDismiss !== undefined) {
-      e.preventBaseUIHandler();
+  const onKeyDown = (
+    event: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void },
+  ) => {
+    if (event.key === 'Escape' && onDismiss !== undefined) {
+      event.preventBaseUIHandler();
       onDismiss();
       return;
     }
-    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || highlighted.current === undefined) return;
-    e.preventBaseUIHandler();
-    e.preventDefault();
+    if (
+      event.key !== 'Enter' ||
+      !(event.metaKey || event.ctrlKey) ||
+      highlighted.current === undefined
+    ) {
+      return;
+    }
+    event.preventBaseUIHandler();
+    event.preventDefault();
     onPick(highlighted.current, true);
   };
 
@@ -129,7 +138,7 @@ function JumpPanel({
         </div>
         <Glide source="highlighted" fill="bg-selection" className="overflow-hidden">
           <Autocomplete.List
-            className="overflow-y-auto pb-1 empty:pb-0"
+            className="overflow-y-auto overscroll-contain pb-1 empty:pb-0"
             style={{ maxHeight: row * VISIBLE_ROWS + 4 }}
           >
             {(item: JumpItem) => (
@@ -145,6 +154,15 @@ function JumpPanel({
             )}
           </Autocomplete.List>
         </Glide>
+        {/* A live region, so it stays mounted and only its text comes and goes. */}
+        <Autocomplete.Empty>
+          {/* A lone `/` has not named a file yet. */}
+          {query.trim() !== '/' && (
+            <p className="t-note mb-1 flex items-center px-3" style={{ height: row }}>
+              No matches
+            </p>
+          )}
+        </Autocomplete.Empty>
       </Autocomplete.Root>
     </div>
   );
@@ -159,8 +177,10 @@ function Row({ item }: { item: JumpItem }) {
       return (
         <>
           <KindIcon kind={kind} />
-          <span className={`t-note w-[80px] shrink-0 ${layerText(kind)}`}>{kindLabel(kind)}</span>
-          <span className={`min-w-0 truncate ${title.mono ? 't-mono' : 't-body'}`}>
+          <span className={clsx('t-note w-[80px] shrink-0', layerText(kind))}>
+            {kindLabel(kind)}
+          </span>
+          <span className={clsx('min-w-0 truncate', title.mono ? 't-mono' : 't-body')}>
             {title.text}
           </span>
           <span className="t-mono-s ml-auto shrink-0 pl-3 text-tertiary max-lg:hidden">
@@ -189,15 +209,15 @@ function Row({ item }: { item: JumpItem }) {
 }
 
 const itemId = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? item.key
-    : item.type === 'file'
-      ? `file:${item.path}`
-      : `rule:${item.rule}`;
+  match(item)
+    .with({ type: 'entity' }, ({ key }) => key)
+    .with({ type: 'file' }, ({ path }) => `file:${path}`)
+    .with({ type: 'rule' }, ({ rule }) => `rule:${rule}`)
+    .exhaustive();
 
 const itemText = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? titleOf(item.detail.entity).text
-    : item.type === 'file'
-      ? `/${item.path}`
-      : item.rule;
+  match(item)
+    .with({ type: 'entity' }, ({ detail }) => titleOf(detail.entity).text)
+    .with({ type: 'file' }, ({ path }) => `/${path}`)
+    .with({ type: 'rule' }, ({ rule }) => rule)
+    .exhaustive();

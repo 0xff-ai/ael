@@ -644,12 +644,13 @@ impl State {
             State::Partial => "partly installed",
             State::Missing => "not installed",
             State::Stale => "out of date",
+            State::Invalid => "invalid configuration",
         }
     }
 }
 
 fn quantity(count: usize, singular: &str, plural: &str) -> String {
-    let unit = if count == 1 { singular } else { plural };
+    let unit = crate::render::plural_noun(count, singular, plural);
     format!("{} {unit}", thousands(count))
 }
 
@@ -691,7 +692,7 @@ struct RunningServer {
 }
 
 fn running_http_server(root: &Path) -> Option<RunningServer> {
-    let info = DaemonPaths::new(root).read_info()?;
+    let info = DaemonPaths::new(root).ok()?.read_info()?;
     block_on(async {
         let live = DaemonClient::new(info.socket).health().await.ok()?;
         if live.root != root {

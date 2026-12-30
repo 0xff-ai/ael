@@ -4,7 +4,8 @@
 import type { z } from 'zod';
 import { cached } from './cache';
 import { snapshotUnavailable } from './errors';
-import { type ResolvedAnchor, WorkspacesReport } from './schema';
+import type { ResolvedAnchor } from './schema';
+import { WorkspacesReport } from './schema';
 import { EntitySnapshot, FileSnapshot, SnapshotIndex, SourceLines } from './snapshot';
 import { WasmBundle } from './wasm';
 
@@ -38,7 +39,9 @@ type ReportReaders<K extends ReportKind = ReportKind> = { [P in K]?: () => Promi
 
 /** The directory of `ws`'s chunks, or `undefined` for a name that could leave `w/`. */
 function workspaceRoot(ws: string): string | undefined {
-  if (ws === '' || ws === '.' || ws === '..' || /[/\\]/.test(ws)) return undefined;
+  if (ws === '' || ws === '.' || ws === '..' || /[/\\]/.test(ws)) {
+    return undefined;
+  }
   return `w/${encodeURIComponent(ws)}/`;
 }
 
@@ -51,7 +54,9 @@ export function pagesSnapshot(fetchChunk: (path: string) => Promise<unknown>) {
   const unavailableMessage = 'Unavailable in this snapshot.';
   const read = async <T>(path: string, schema: z.ZodType<T>) => {
     const value = await fetchChunk(path);
-    if (value === undefined) throw snapshotUnavailable(unavailableMessage);
+    if (value === undefined) {
+      throw snapshotUnavailable(unavailableMessage);
+    }
     return schema.parse(value);
   };
   const readWorkspaces = cached(() => read('workspaces', WorkspacesReport));
@@ -89,7 +94,9 @@ export function pagesSnapshot(fetchChunk: (path: string) => Promise<unknown>) {
 export function wasmBundleChunks(bundle: WasmBundle): SnapshotChunks {
   const unavailableMessage = 'Unavailable in browser WASM mode.';
   const present = async <T>(value: T | undefined): Promise<T> => {
-    if (value === undefined) throw snapshotUnavailable(unavailableMessage);
+    if (value === undefined) {
+      throw snapshotUnavailable(unavailableMessage);
+    }
     return value;
   };
   const sources = bundle.sources;

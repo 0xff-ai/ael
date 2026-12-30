@@ -8,16 +8,10 @@ import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  type MouseEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { clsx } from 'clsx';
+import type { MouseEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import {
   ApiError,
   anchorsQuery,
@@ -30,24 +24,16 @@ import { anchoredKeys } from '../ael/graph';
 import { layerOf, parseKey } from '../ael/keys';
 import { carried, navigateToEntity, placeForView, shellSearch } from '../ael/search';
 import { Note, Ref, RuleMark, Stamp, useScope } from '../atoms';
-import {
-  type AelLineMeta,
-  type AelLink,
-  analyzeAelLines,
-  leadingSpaces,
-  structuralBreaks,
-} from './aelHighlight';
+import type { AelLineMeta, AelLink } from './aelHighlight';
+import { analyzeAelLines, leadingSpaces, structuralBreaks } from './aelHighlight';
 import { grammarOf, tokenize } from './highlight';
 import { tokenStyle } from './SourceSnippet';
+import type { LineRange, SourceAnchor, SourceFinding, SourceRow } from './sourceModel';
 import {
   clampRange,
   clickRange,
   displayLines,
-  type LineRange,
   lineHash,
-  type SourceAnchor,
-  type SourceFinding,
-  type SourceRow,
   sourceAnchors,
   sourceFindings,
   sourceRows,
@@ -64,9 +50,13 @@ const KIND_LABEL = { code: 'Code', verifier: 'Verifier' } as const;
 const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 function aelLinkTitle(link: AelLink): string {
-  if (link.kind === 'file') return `Open ${link.path}`;
+  if (link.kind === 'file') {
+    return `Open ${link.path}`;
+  }
   const parsed = parseKey(link.key);
-  if (parsed === null) return link.key;
+  if (parsed === null) {
+    return link.key;
+  }
   const layer = capitalize(layerOf(parsed.kind));
   const kind = capitalize(parsed.kind);
   return `${kind} (${layer}) — ${parsed.id}`;
@@ -77,13 +67,17 @@ function useFileTokens(file: string, lines: readonly string[] | undefined) {
   const [result, setResult] = useState<{ lines: readonly string[]; tokens: ThemedToken[][] }>();
   const grammar = grammarOf(file);
   useEffect(() => {
-    if (grammar === undefined || lines === undefined || lines.length === 0) return;
+    if (grammar === undefined || lines === undefined || lines.length === 0) {
+      return;
+    }
     let live = true;
     // After the plain lines have painted.
     const frame = requestAnimationFrame(() => {
       void tokenize(grammar, lines.join('\n'))
         .then((tokens) => {
-          if (live) setResult({ lines, tokens });
+          if (live) {
+            setResult({ lines, tokens });
+          }
         })
         .catch(() => {});
     });
@@ -108,7 +102,9 @@ interface SourceViewerProps {
 
 export function SourceViewer({ ws, file, range, onRange, embedded = false }: SourceViewerProps) {
   const source = useQuery(fullSourceQuery(ws, file));
-  if (source.isPending) return <SourceFrame label={file} embedded={embedded} />;
+  if (source.isPending) {
+    return <SourceFrame label={file} embedded={embedded} />;
+  }
   if (source.isError) {
     const missing = source.error instanceof ApiError && source.error.code === NO_SNAPSHOT_SOURCE;
     return (
@@ -175,8 +171,8 @@ function Loaded({
   const check = useCheckReport(ws);
   const lines = useMemo(() => displayLines(all), [all]);
   const anchors = useMemo(
-    () => sourceAnchors(file, resolved?.resolved ?? [], terms?.anchors ?? [], (k) => graph.get(k)),
-    [file, resolved, terms, graph],
+    () => sourceAnchors(file, resolved?.resolved ?? [], terms?.anchors ?? []),
+    [file, resolved, terms],
   );
   const findings = useMemo(
     () => (check === undefined ? [] : sourceFindings(file, check.diagnostics)),
@@ -207,7 +203,9 @@ function Loaded({
         });
         return;
       }
-      if (graph.get(link.key) === undefined) return;
+      if (graph.get(link.key) === undefined) {
+        return;
+      }
       navigateToEntity(navigate, {
         ws,
         key: link.key,
@@ -225,7 +223,9 @@ function Loaded({
   const [paneWidth, setPaneWidth] = useState(0);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     setPaneWidth(el.clientWidth);
     const observer = new ResizeObserver(() => setPaneWidth(el.clientWidth));
     observer.observe(el);
@@ -235,12 +235,12 @@ function Loaded({
   const virtualizer = useVirtualizer({
     count: model.rows.length,
     getScrollElement: () => scroller.current,
-    estimateSize: (i) => {
-      const row = model.rows[i];
-      if (row?.type === 'band') return 28 + row.anchors.length * 40;
-      if (row?.type === 'finding') return 32 * row.findings.length;
-      return LINE;
-    },
+    estimateSize: (i) =>
+      match(model.rows[i])
+        .with({ type: 'band' }, (band) => 28 + band.anchors.length * 40)
+        .with({ type: 'finding' }, (finding) => 32 * finding.findings.length)
+        .otherwise(() => LINE),
+
     overscan: 24,
     getItemKey: (i) => {
       const row = model.rows[i];
@@ -261,11 +261,15 @@ function Loaded({
   const reveal = useRef(() => {});
   reveal.current = () => {
     const pane = scroller.current;
-    if (start === undefined || pane === null) return;
+    if (start === undefined || pane === null) {
+      return;
+    }
     const index = model.rowOf[start] ?? 0;
     const at = virtualizer.getVirtualItems().find((v) => v.index === index);
     const top = pane.scrollTop;
-    if (at !== undefined && at.start >= top && at.end <= top + pane.clientHeight) return;
+    if (at !== undefined && at.start >= top && at.end <= top + pane.clientHeight) {
+      return;
+    }
     const lead = model.rows[index - 1];
     const target = lead?.type === 'band' && lead.line === start ? index - 1 : index;
     virtualizer.scrollToIndex(target, { align: 'start' });
@@ -273,20 +277,26 @@ function Loaded({
   const here = selected === null ? undefined : lineHash(selected);
   useEffect(() => {
     void start;
-    if (here !== undefined && here === picked.current) return;
+    if (here !== undefined && here === picked.current) {
+      return;
+    }
     touched.current = false;
     reveal.current();
   }, [start, here]);
   useEffect(() => {
     void model;
-    if (!touched.current) reveal.current();
+    if (!touched.current) {
+      reveal.current();
+    }
   }, [model]);
   const router = useRouter();
   useEffect(
     () =>
       router.subscribe('onRendered', (event) => {
         const to = event.toLocation.hash;
-        if (event.fromLocation?.hash === to || to === picked.current) return;
+        if (event.fromLocation?.hash === to || to === picked.current) {
+          return;
+        }
         reveal.current();
       }),
     [router],
@@ -299,14 +309,20 @@ function Loaded({
   };
   useEffect(() => {
     const pane = scroller.current;
-    if (pane === null) return;
+    if (pane === null) {
+      return;
+    }
     const touch = () => {
       touched.current = true;
     };
     const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
-    for (const e of events) pane.addEventListener(e, touch, { passive: true });
+    for (const eventName of events) {
+      pane.addEventListener(eventName, touch, { passive: true });
+    }
     return () => {
-      for (const e of events) pane.removeEventListener(e, touch);
+      for (const eventName of events) {
+        pane.removeEventListener(eventName, touch);
+      }
     };
   }, []);
   const items = virtualizer.getVirtualItems();
@@ -333,21 +349,23 @@ function Loaded({
             width: wrap ? '100%' : `max(100%, calc(${columns}ch + ${GUTTER + 48}px))`,
           }}
         >
-          {items.map((v) => {
-            const row = model.rows[v.index];
-            if (row === undefined) return null;
+          {items.map((virtualItem) => {
+            const row = model.rows[virtualItem.index];
+            if (row === undefined) {
+              return null;
+            }
             const meta = row.type === 'line' ? aelMeta?.[row.line - 1] : undefined;
             return (
               <div
-                key={v.key}
-                data-index={v.index}
+                key={virtualItem.key}
+                data-index={virtualItem.index}
                 ref={
                   wrap || row.type !== 'line' || meta?.blockStart
                     ? virtualizer.measureElement
                     : undefined
                 }
                 className="absolute top-0 left-0 w-full"
-                style={{ transform: `translateY(${v.start}px)` }}
+                style={{ transform: `translateY(${virtualItem.start}px)` }}
               >
                 <Row
                   row={row}
@@ -374,6 +392,14 @@ function Loaded({
 
 // ---------------------------------------------------------------- toolbar
 
+/** The copy-lines button's label: `Copied` right after a copy, else what a copy takes. */
+function copyLinesLabel(copied: 'link' | 'lines' | undefined, selected: LineRange | null): string {
+  return match({ copied, selected })
+    .with({ copied: 'lines' }, () => 'Copied')
+    .with({ selected: null }, () => 'Copy file')
+    .otherwise(() => 'Copy lines');
+}
+
 function Toolbar({
   file,
   lines,
@@ -389,7 +415,9 @@ function Toolbar({
 }) {
   const [copied, setCopied] = useState<'link' | 'lines'>();
   useEffect(() => {
-    if (copied === undefined) return;
+    if (copied === undefined) {
+      return;
+    }
     const timer = setTimeout(() => setCopied(undefined), 1400);
     return () => clearTimeout(timer);
   }, [copied]);
@@ -414,7 +442,7 @@ function Toolbar({
         <button
           type="button"
           aria-pressed={wrap}
-          className={`${button} ${wrap ? 'text-ink' : ''}`}
+          className={clsx(button, wrap && 'text-ink')}
           onClick={onToggleWrap}
         >
           Wrap
@@ -423,7 +451,7 @@ function Toolbar({
           {copied === 'link' ? 'Copied' : 'Copy link'}
         </button>
         <button type="button" className={button} onClick={() => copy('lines')}>
-          {copied === 'lines' ? 'Copied' : selected === null ? 'Copy file' : 'Copy lines'}
+          {copyLinesLabel(copied, selected)}
         </button>
       </span>
     </div>
@@ -445,12 +473,20 @@ interface RowProps {
   onLink: (link: AelLink) => void;
 }
 
+/** The class of the rail: coral on a `forbids` target, accent inside an anchor, none otherwise. */
+function railClass(on: boolean, forbid: boolean): string {
+  return match({ on, forbid })
+    .with({ forbid: true }, () => 'bg-forbid')
+    .with({ on: true }, () => 'bg-accent')
+    .otherwise(() => '');
+}
+
 /** The extent rule beside the code: inside an anchor, accent; on a `forbids` target, coral. */
 function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
   return (
     <span
       aria-hidden
-      className={`absolute top-0 bottom-0 w-0.5 ${forbid ? 'bg-forbid' : on ? 'bg-accent' : ''}`}
+      className={clsx('absolute top-0 bottom-0 w-0.5', railClass(on, forbid))}
       style={{ left: GUTTER + 6 }}
     />
   );
@@ -468,32 +504,35 @@ function Row({
   onPick,
   onLink,
 }: RowProps) {
-  if (row.type === 'band') return <Band anchors={row.anchors} paneWidth={paneWidth} />;
-  if (row.type === 'finding')
+  if (row.type === 'band') {
+    return <Band anchors={row.anchors} paneWidth={paneWidth} />;
+  }
+  if (row.type === 'finding') {
     return <Findings findings={row.findings} paneWidth={paneWidth} cover={cover > 0} />;
+  }
   const bg = selected ? 'bg-selection' : 'bg-ground';
   const indent = wrap ? Math.min(20, leadingSpaces(text)) : 0;
   const links = meta?.links;
   const breaks = wrap && meta !== undefined ? structuralBreaks(tokens, text) : undefined;
-  const renderToken = (t: ThemedToken) => {
-    const link = links?.get(t.offset);
+  const renderToken = (token: ThemedToken) => {
+    const link = links?.get(token.offset);
     if (link !== undefined) {
       return (
         <button
-          key={t.offset}
+          key={token.offset}
           type="button"
           title={aelLinkTitle(link)}
           onClick={() => onLink(link)}
-          style={tokenStyle(t)}
+          style={tokenStyle(token)}
           className="inline cursor-pointer p-0 font-inherit underline decoration-current/40 underline-offset-2 hover:decoration-current"
         >
-          {t.content}
+          {token.content}
         </button>
       );
     }
     return (
-      <span key={t.offset} style={tokenStyle(t)}>
-        {t.content}
+      <span key={token.offset} style={tokenStyle(token)}>
+        {token.content}
       </span>
     );
   };
@@ -501,18 +540,17 @@ function Row({
   if (wrap && breaks !== undefined && tokens !== undefined) {
     // Group tokens into semantic sub-lines while keeping exact verbatim characters and line number.
     const segments: { indent: number; items: ThemedToken[] }[] = [{ indent, items: [] }];
-    for (let i = 0; i < tokens.length; i++) {
-      const t = tokens[i] as ThemedToken;
+    for (const [i, token] of tokens.entries()) {
       const nextIndent = breaks.get(i);
-      if (nextIndent !== undefined) {
+      if (nextIndent === undefined) {
+        segments.at(-1)?.items.push(token);
+      } else {
         // Trim trailing whitespace-only token before the visual break.
         const cur = segments.at(-1)?.items;
         if (cur !== undefined && cur.length > 0 && /^\s+$/.test(cur.at(-1)?.content ?? '')) {
           cur.pop();
         }
-        segments.push({ indent: nextIndent, items: [t] });
-      } else {
-        segments.at(-1)?.items.push(t);
+        segments.push({ indent: nextIndent, items: [token] });
       }
     }
     body = (
@@ -551,14 +589,23 @@ function Row({
     <div
       data-line={row.line}
       data-selected={selected || undefined}
-      className={`relative flex ${wrap ? 'min-h-5' : 'h-5'} ${selected ? 'bg-selection' : ''} ${meta?.blockStart ? 'mt-1.5 border-resting/50 border-t pt-1.5' : ''}`}
+      className={clsx(
+        'relative flex',
+        wrap ? 'min-h-5' : 'h-5',
+        selected && 'bg-selection',
+        meta?.blockStart === true && 'mt-1.5 border-resting/50 border-t pt-1.5',
+      )}
     >
       <button
         type="button"
         tabIndex={-1}
         aria-label={`Line ${row.line}`}
         onClick={(e) => onPick(row.line, e)}
-        className={`t-mono-s sticky left-0 z-[1] h-5 shrink-0 select-none pr-3 text-right leading-5 hover:text-ink ${bg} ${selected ? 'text-ink' : 'text-tertiary'}`}
+        className={clsx(
+          't-mono-s sticky left-0 z-[1] h-5 shrink-0 select-none pr-3 text-right leading-5 hover:text-ink',
+          bg,
+          selected ? 'text-ink' : 'text-tertiary',
+        )}
         style={{ width: GUTTER }}
       >
         {row.line}
@@ -578,24 +625,24 @@ function Band({ anchors, paneWidth }: { anchors: readonly SourceAnchor[]; paneWi
         className="sticky left-0 flex flex-col gap-1.5 pr-4"
         style={{ width: paneWidth > 0 ? paneWidth : undefined, paddingLeft: GUTTER + 16 }}
       >
-        {anchors.map((a) => (
+        {anchors.map((anchor) => (
           <li
-            key={`${a.entity} ${a.symbol}`}
-            data-anchor={a.symbol}
-            data-anchor-kind={a.kind}
+            key={`${anchor.entity} ${anchor.symbol}`}
+            data-anchor={anchor.symbol}
+            data-anchor-kind={anchor.kind}
             className="flex min-w-0 flex-col font-sans"
           >
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="t-caps text-secondary">{KIND_LABEL[a.kind]}</span>
-              <Ref entityKey={a.entity} />
-              <span className="t-mono-s min-w-0 truncate" title={a.symbol}>
-                {a.symbol}
+              <span className="t-caps text-secondary">{KIND_LABEL[anchor.kind]}</span>
+              <Ref entityKey={anchor.entity} />
+              <span className="t-mono-s min-w-0 truncate" title={anchor.symbol}>
+                {anchor.symbol}
               </span>
-              {a.pinned !== undefined && <Stamp tone="inherited">pinned</Stamp>}
-              {a.dirty && <Stamp tone="direct">dirty</Stamp>}
+              {anchor.pinned !== undefined && <Stamp tone="inherited">pinned</Stamp>}
+              {anchor.dirty && <Stamp tone="direct">dirty</Stamp>}
             </span>
-            {a.purpose !== undefined && (
-              <span className="t-body max-w-[72ch] text-secondary">{a.purpose}</span>
+            {anchor.purpose !== undefined && (
+              <span className="t-body max-w-[72ch] text-secondary">{anchor.purpose}</span>
             )}
           </li>
         ))}
@@ -621,16 +668,16 @@ function Findings({
         className="sticky left-0 flex flex-col gap-1 pr-4"
         style={{ width: paneWidth > 0 ? paneWidth : undefined, paddingLeft: GUTTER + 16 }}
       >
-        {findings.map((f, i) => (
+        {findings.map((finding, i) => (
           <li
             // biome-ignore lint/suspicious/noArrayIndexKey: findings on one line have no identity
             key={i}
-            data-finding={f.severity}
+            data-finding={finding.severity}
             className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans"
           >
-            <RuleMark rule={f.rule} severity={f.severity} />
-            <span className="t-body min-w-0 text-ink">{f.message}</span>
-            {f.entity !== undefined && <Ref entityKey={f.entity} />}
+            <RuleMark rule={finding.rule} severity={finding.severity} />
+            <span className="t-body min-w-0 text-ink">{finding.message}</span>
+            {finding.entity !== undefined && <Ref entityKey={finding.entity} />}
           </li>
         ))}
       </ul>

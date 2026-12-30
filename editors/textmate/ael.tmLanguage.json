@@ -9,7 +9,6 @@
     { "include": "#imports" },
     { "include": "#declarations" },
     { "include": "#forbid" },
-    { "include": "#relations" },
     { "include": "#refs" },
     { "include": "#impl-anchors" },
     { "include": "#fields" },
@@ -24,157 +23,175 @@
       "match": "#.*$"
     },
     "docstrings": {
-      "name": "string.quoted.docstring.multi.ael",
-      "begin": "\"\"\"",
-      "end": "\"\"\""
+      "patterns": [
+        {
+          "name": "string.quoted.docstring.multi.ael",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [{ "include": "#escapes" }]
+        },
+        {
+          "name": "string.quoted.docstring.multi.ael",
+          "begin": "'''",
+          "end": "'''",
+          "patterns": [{ "include": "#escapes" }]
+        }
+      ]
+    },
+    "escapes": {
+      "name": "constant.character.escape.ael",
+      "match": "\\\\."
     },
     "imports": {
-      "match": "\\b(import|as|schema|rule|check|if|else|for|in|not|and|or)\\b",
+      "match": "\\b(import|as|schema|rule|check|if|elif|else|for|in|not|and|or|is|lambda|type|all|any|filter|map|mixin|protocol|assert)\\b",
       "name": "keyword.control.ael"
     },
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(ael)\\.(Requirement|Invariant)\\b",
+          "match": "\\b(ael)(\\.)(System|Term)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
-            "2": { "name": "entity.name.type.intent.ael" }
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.context.ael" }
           }
         },
         {
-          "match": "\\b(ael)\\.(Component|Extern|Interface|State)\\b",
+          "match": "\\b(ael)(\\.)(Requirement|Invariant|Regime)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
-            "2": { "name": "entity.name.type.architecture.ael" }
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.intent.ael" }
           }
         },
         {
-          "match": "\\b(ael)\\.(Operation|Flow)\\b",
+          "match": "\\b(ael)(\\.)(Component|Extern|Interface|State|PhaseRef)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
-            "2": { "name": "entity.name.type.behavior.ael" }
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.architecture.ael" }
           }
         },
         {
-          "match": "\\b(ael)\\.(Decision|Tradeoff|Assumption)\\b",
+          "match": "\\b(ael)(\\.)(Operation|Flow|Phase|Transition|Step)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
-            "2": { "name": "entity.name.type.reasoning.ael" }
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.behavior.ael" }
           }
         },
         {
-          "match": "\\b(impl|security)\\.(Bind)\\b",
+          "match": "\\b(ael)(\\.)(Decision|Tradeoff|TradeoffSide|Assumption)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
-            "2": { "name": "entity.name.type.bind.ael" }
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.reasoning.ael" }
           }
         },
         {
-          "match": "\\b(ext)\\.([A-Z][A-Za-z0-9_]*)\\b",
+          "match": "\\b(change)(\\.)(Change|Waiver)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
-            "2": { "name": "entity.name.type.extension.ael" }
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.change.ael" }
+          }
+        },
+        {
+          "match": "\\b([a-z_]+)(\\.)(Bind)\\b",
+          "captures": {
+            "1": { "name": "support.namespace.bind.ael" },
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.bind.ael" }
+          }
+        },
+        {
+          "match": "\\b(ext)(\\.)([A-Z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "support.namespace.ael" },
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.extension.ael" }
           }
         }
       ]
     },
     "forbid": {
-      "patterns": [
-        {
-          "match": "\\b(forbids)\\b(?=\\s*=)",
-          "name": "keyword.control.forbid.ael"
-        }
-      ]
-    },
-    "relations": {
-      "match": "\\b(ael)\\.(Step|Side|Change|Phase|Transition|Regime)\\b",
-      "captures": {
-        "1": { "name": "support.namespace.ael" },
-        "2": { "name": "entity.name.type.constructor.ael" }
-      }
+      "match": "\\b(forbids)\\b(?=\\s*(?:\\+|:|\\|)?=(?!=))",
+      "name": "keyword.control.forbid.ael"
     },
     "refs": {
       "patterns": [
         {
-          "match": "\\bref\\.(Requirement|Invariant)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\b(ref)(\\.)(Requirement|Invariant)(?:(\\()\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')(?=\\s*[),])|\\b)",
           "captures": {
-            "1": { "name": "entity.name.type.ref.intent.ael" },
-            "2": { "name": "punctuation.separator.ael" },
-            "3": { "name": "variable.other.ref.intent.ael" },
-            "4": { "name": "punctuation.separator.ael" }
+            "1": { "name": "support.namespace.ael" },
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.ref.intent.ael" },
+            "4": { "name": "punctuation.separator.ael" },
+            "5": { "name": "variable.other.ref.intent.ael" }
           }
         },
         {
-          "match": "\\bref\\.(Component|Extern|Interface|State)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\b(ref)(\\.)(Component|Extern|Interface|State)(?:(\\()\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')(?=\\s*[),])|\\b)",
           "captures": {
-            "1": { "name": "entity.name.type.ref.architecture.ael" },
-            "2": { "name": "punctuation.separator.ael" },
-            "3": { "name": "variable.other.ref.architecture.ael" },
-            "4": { "name": "punctuation.separator.ael" }
+            "1": { "name": "support.namespace.ael" },
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.ref.architecture.ael" },
+            "4": { "name": "punctuation.separator.ael" },
+            "5": { "name": "variable.other.ref.architecture.ael" }
           }
         },
         {
-          "match": "\\bref\\.(Operation|Flow|Phase)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\b(ref)(\\.)(Operation|Flow|Phase)(?:(\\()\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')(?=\\s*[),])|\\b)",
           "captures": {
-            "1": { "name": "entity.name.type.ref.behavior.ael" },
-            "2": { "name": "punctuation.separator.ael" },
-            "3": { "name": "variable.other.ref.behavior.ael" },
-            "4": { "name": "punctuation.separator.ael" }
+            "1": { "name": "support.namespace.ael" },
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.ref.behavior.ael" },
+            "4": { "name": "punctuation.separator.ael" },
+            "5": { "name": "variable.other.ref.behavior.ael" }
           }
         },
         {
-          "match": "\\bref\\.(Decision|Tradeoff|Assumption)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\b(ref)(\\.)(Decision|Tradeoff|Assumption)(?:(\\()\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')(?=\\s*[),])|\\b)",
           "captures": {
-            "1": { "name": "entity.name.type.ref.reasoning.ael" },
-            "2": { "name": "punctuation.separator.ael" },
-            "3": { "name": "variable.other.ref.reasoning.ael" },
-            "4": { "name": "punctuation.separator.ael" }
-          }
-        },
-        {
-          "match": "\\.(state)(\\()(\"[^\"]*\")(\\))",
-          "captures": {
-            "1": { "name": "entity.name.type.ref.architecture.ael" },
-            "2": { "name": "punctuation.separator.ael" },
-            "3": { "name": "variable.other.ref.architecture.ael" },
-            "4": { "name": "punctuation.separator.ael" }
-          }
-        },
-        {
-          "match": "\\.(operation)(\\()(\"[^\"]*\")(\\))",
-          "captures": {
-            "1": { "name": "entity.name.type.ref.behavior.ael" },
-            "2": { "name": "punctuation.separator.ael" },
-            "3": { "name": "variable.other.ref.behavior.ael" },
-            "4": { "name": "punctuation.separator.ael" }
+            "1": { "name": "support.namespace.ael" },
+            "2": { "name": "punctuation.accessor.ael" },
+            "3": { "name": "entity.name.type.ref.reasoning.ael" },
+            "4": { "name": "punctuation.separator.ael" },
+            "5": { "name": "variable.other.ref.reasoning.ael" }
           }
         }
       ]
     },
     "impl-anchors": {
-      "match": "\\b(impl)\\.(Symbol|Glob|File|Package)\\b",
+      "match": "\\b(impl)(\\.)(Symbol|Glob|File|Package|Gap)\\b",
       "captures": {
-        "1": { "name": "support.namespace.ael" },
-        "2": { "name": "entity.name.type.anchor.ael" }
+        "1": { "name": "support.namespace.bind.ael" },
+        "2": { "name": "punctuation.accessor.ael" },
+        "3": { "name": "entity.name.type.anchor.ael" }
       }
     },
     "fields": {
-      "match": "\\b([a-z_][a-z0-9_]*)\\b(?=\\s*=)",
+      "match": "\\b([a-z_][a-z0-9_]*)\\b(?=\\s*(?:\\+|:|\\|)?=(?!=))",
       "name": "variable.other.property.ael"
     },
     "strings": {
-      "name": "string.quoted.double.ael",
-      "begin": "\"",
-      "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.ael",
-          "match": "\\\\."
+          "name": "string.quoted.double.ael",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "include": "#escapes" }]
+        },
+        {
+          "name": "string.quoted.single.ael",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "include": "#escapes" }]
         }
       ]
     },
     "constants": {
-      "match": "\\b(True|False|None)\\b",
+      "match": "\\b(True|False|None|Undefined)\\b",
       "name": "constant.language.ael"
     },
     "numbers": {

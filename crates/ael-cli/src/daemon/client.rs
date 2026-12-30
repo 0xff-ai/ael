@@ -2,25 +2,25 @@
 //! `file lock`-guarded auto-start and automatic binary-mismatch replacement.
 
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
+use ael_engine::state_dir::{create_dir, state_dir, unused_for};
 use anyhow::{Context, Result, bail};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
-#[cfg(unix)]
-use rustix::io::Errno;
-#[cfg(unix)]
-use rustix::process::{Pid, test_kill_process};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 
+#[cfg(windows)]
+use super::pipe::connect;
 use super::protocol::{ApiErrorEnvelope, DaemonInfo};
 
 const STARTUP_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,6 +29,8 @@ const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(15);
+/// A starting server deletes the directories of servers that stopped longer ago than this.
+const UNUSED_DIR_LIMIT: Duration = Duration::from_hours(7 * 24);
 
 /// Stable fingerprint of the running `ael` binary so rebuilt binaries replace stale servers.
 pub(crate) fn current_binary_id() -> String {
@@ -47,55 +49,26 @@ pub(crate) fn current_binary_id() -> String {
     format!("{version}:{}:{}:{mtime}", exe.display(), meta.len())
 }
 
-/// Deterministic, short per-worktree runtime directory holding `ael.sock`, `daemon.json`, and
-/// `daemon.lock` together outside the repository (keeping `.ael/.gen/` strictly compiler-owned and
-/// well below POSIX's 104/108-byte `sun_path` limit).
-pub(crate) fn runtime_dir_for(canonical_root: &Path) -> PathBuf {
-    let hash = blake3::hash(canonical_root.as_os_str().as_encoded_bytes());
-    let short = &hash.to_hex()[..16];
-    #[cfg(unix)]
-    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
-    {
-        return xdg.join("ael").join(short);
-    }
-    #[cfg(windows)]
-    return std::env::temp_dir().join("ael").join(short);
-    #[cfg(unix)]
-    let uid = rustix::process::getuid().as_raw();
-    #[cfg(unix)]
-    std::env::temp_dir().join(format!("ael-{uid}")).join(short)
-}
-
-/// Create the per-worktree runtime directory (and its parent if needed) with `0o700` permissions.
-pub(crate) fn ensure_runtime_dir(dir: &Path) -> Result<()> {
-    fs::create_dir_all(dir).with_context(|| format!("creating runtime dir {}", dir.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o700);
-        if let Some(parent) = dir.parent() {
-            fs::set_permissions(parent, perms.clone()).with_context(|| {
-                format!("setting permissions on runtime dir {}", parent.display())
-            })?;
-        }
-        fs::set_permissions(dir, perms)
-            .with_context(|| format!("setting permissions on runtime dir {}", dir.display()))?;
-    }
-    Ok(())
-}
-
+/// A worktree's directory for `ael.sock`, `daemon.json` and `daemon.lock`.
 #[derive(Clone)]
 pub(crate) struct DaemonPaths {
     dir: PathBuf,
 }
 
 impl DaemonPaths {
-    pub(crate) fn new(canonical_root: &Path) -> Self {
-        Self {
-            dir: runtime_dir_for(canonical_root),
-        }
+    /// The name is short because a Unix socket path is limited to 104 bytes on macOS and 108 on
+    /// Linux.
+    ///
+    /// # Errors
+    /// Returns an error if the user has no state directory.
+    pub(crate) fn new(canonical_root: &Path) -> Result<Self> {
+        let hash = blake3::hash(canonical_root.as_os_str().as_encoded_bytes()).to_hex();
+        let dir = state_dir()?.join("daemons").join(&hash[..16]);
+        Ok(Self { dir })
+    }
+
+    pub(crate) fn create_dir(&self) -> Result<()> {
+        create_dir(&self.dir).with_context(|| format!("creating {}", self.dir.display()))
     }
 
     pub(crate) fn dir(&self) -> &Path {
@@ -136,6 +109,11 @@ impl ClientError {
     }
 }
 
+#[cfg(unix)]
+async fn connect(socket: &Path) -> std::io::Result<UnixStream> {
+    UnixStream::connect(socket).await
+}
+
 /// Thin HTTP-over-UDS client connected to one worktree server socket.
 #[derive(Debug, Clone)]
 pub(crate) struct DaemonClient {
@@ -145,6 +123,14 @@ pub(crate) struct DaemonClient {
 impl DaemonClient {
     pub(crate) fn new(socket: PathBuf) -> Self {
         Self { socket }
+    }
+
+    /// Whether a process has the socket open, even one that does not answer. Unlike the recorded
+    /// PID, this cannot match an unrelated process after a crash or a reboot.
+    async fn is_listening(&self) -> bool {
+        let connected = timeout(PROBE_TIMEOUT, connect(&self.socket)).await;
+        !matches!(connected, Ok(Err(error))
+            if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused))
     }
 
     pub(crate) async fn health(&self) -> Result<DaemonInfo> {
@@ -209,11 +195,8 @@ impl DaemonClient {
         path: &str,
         body: Option<Vec<u8>>,
     ) -> Result<(StatusCode, Bytes)> {
-        #[cfg(unix)]
-        let connection = UnixStream::connect(&self.socket).await;
-        #[cfg(windows)]
-        let connection = super::pipe::connect(&self.socket).await;
-        let stream = connection
+        let stream = connect(&self.socket)
+            .await
             .with_context(|| format!("connecting to server socket {}", self.socket.display()))?;
         let io = TokioIo::new(stream);
         let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
@@ -280,13 +263,13 @@ pub(crate) async fn ensure_daemon(canonical_root: &Path) -> Result<DaemonClient>
 }
 
 async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
-    let paths = DaemonPaths::new(canonical_root);
+    let paths = DaemonPaths::new(canonical_root)?;
     let want_id = current_binary_id();
     if let Some(client) = probe_matching_daemon(&paths, &want_id).await {
         return Ok(client);
     }
 
-    ensure_runtime_dir(paths.dir())?;
+    paths.create_dir()?;
     let lock_file = OpenOptions::new()
         .create(true)
         .read(true)
@@ -304,7 +287,7 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
         if health.as_ref().is_ok_and(|info| info.binary_id == want_id) {
             return Ok(stale_client);
         }
-        if health.is_ok() || is_pid_alive(stale.pid) {
+        if health.is_ok() || stale_client.is_listening().await {
             if stale.http_url.is_some() || health.as_ref().is_ok_and(|info| info.http_url.is_some())
             {
                 bail!(
@@ -345,7 +328,7 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
     clear_std_handle_inheritance();
-    cmd.spawn().context("spawning background ael server")?;
+    let mut server = cmd.spawn().context("spawning background ael server")?;
 
     let client = DaemonClient::new(socket);
     loop {
@@ -354,7 +337,26 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
         {
             return Ok(client);
         }
+        if let Some(status) = server.try_wait()? {
+            bail!("background ael server exited during startup ({status})");
+        }
         sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// Delete the directories of servers that stopped long ago, except those a client has locked to
+/// start one. Ignores failures.
+pub(crate) async fn delete_unused_daemon_dirs(current: DaemonPaths) {
+    let daemons = current.dir.parent().map(fs::read_dir);
+    for entry in daemons.into_iter().flatten().flatten().flatten() {
+        let paths = DaemonPaths { dir: entry.path() };
+        let locked = || File::open(paths.lock()).is_ok_and(|lock| lock.try_lock().is_err());
+        if unused_for(&paths.dir) > Some(UNUSED_DIR_LIMIT)
+            && !DaemonClient::new(paths.socket()).is_listening().await
+            && !locked()
+        {
+            let _ = fs::remove_dir_all(&paths.dir);
+        }
     }
 }
 
@@ -388,31 +390,6 @@ async fn lock_startup(file: &File) -> Result<()> {
             result => return result.context("acquiring server startup lock"),
         }
     }
-}
-
-#[cfg(windows)]
-fn is_pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-    // SAFETY: the process handle is used only while owned and closed exactly once.
-    unsafe {
-        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if handle.is_null() {
-            return GetLastError() != ERROR_INVALID_PARAMETER;
-        }
-        let alive = WaitForSingleObject(handle, 0) != 0;
-        CloseHandle(handle);
-        alive
-    }
-}
-
-#[cfg(unix)]
-fn is_pid_alive(pid: u32) -> bool {
-    let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
-    // Unknown or inaccessible PIDs cannot establish that the server is gone.
-    pid.is_none_or(|pid| test_kill_process(pid) != Err(Errno::SRCH))
 }
 
 /// Best-effort shutdown. Without metadata, only remove a socket that answered.

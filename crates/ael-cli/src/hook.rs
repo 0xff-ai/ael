@@ -7,15 +7,14 @@ pub(crate) use install::{HookStatus, State, pi_status, statuses};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fs::DirBuilder;
 #[cfg(unix)]
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-#[cfg(unix)]
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
+use ael_engine::state_dir::{create_dir, delete_unused_files, state_dir};
 use ael_engine::{CheckOptions, CheckReport, FindingId, GitRepo, GitRev};
 use ael_model::{AgentDiagnostic, Severity};
 use anyhow::{Context, Result, ensure};
@@ -91,19 +90,9 @@ mod error_counts {
     }
 }
 
-/// Resolve the worktree's XDG session file, rejecting a state directory inside the worktree.
+/// Resolve the worktree's session file, rejecting a state directory inside the worktree.
 pub fn session_state_path(worktree_root: &Path, session_id: &str) -> Result<PathBuf> {
-    let base = match env::var_os("XDG_STATE_HOME").map(PathBuf::from) {
-        Some(path) if path.is_absolute() => path,
-        _ => {
-            let home = env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .context("an absolute HOME is required when XDG_STATE_HOME is unset or relative")?;
-            home.join(".local/state")
-        }
-    };
-    scoped_session_file(&base.join("ael/sessions"), worktree_root, session_id)
+    scoped_session_file(&state_dir()?.join("sessions"), worktree_root, session_id)
 }
 
 fn scoped_session_file(path: &Path, worktree_root: &Path, session_id: &str) -> Result<PathBuf> {
@@ -157,23 +146,25 @@ fn session_file(path: &Path, lock: bool) -> std::io::Result<File> {
 #[cfg(windows)]
 use ael_engine::spec_fs::windows::open_file as session_file;
 
+/// Starting a session deletes the files of sessions idle for longer than this.
+const SESSION_LIMIT: Duration = Duration::from_hours(30 * 24);
+
 fn update_session_file<T>(
     path: &Path,
     update: impl FnOnce(&mut HookSessionState) -> Result<T>,
 ) -> Result<T> {
-    let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    builder.mode(0o700);
-    builder
-        .recursive(true)
-        .create(path.parent().expect("session file has a parent"))?;
+    let dir = path.parent().expect("session file has a parent");
+    create_dir(dir)?;
 
     // Keep the lock on a separate file so it still protects the state after rename.
     let lock = session_file(&path.with_extension("lock"), true)?;
     lock.lock()?;
     let previous: HookSessionState = match session_file(path, false) {
         Ok(file) => serde_json::from_reader(file)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HookSessionState::default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            delete_unused_files(dir, SESSION_LIMIT);
+            HookSessionState::default()
+        }
         Err(error) => return Err(error.into()),
     };
 
@@ -498,7 +489,8 @@ impl HookRequest {
 
 fn readonly_spec_notice(rev: &GitRev, count: usize) -> String {
     format!(
-        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} file(s)). Ask the user to review intentional changes."
+        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({}). Ask the user to review intentional changes.",
+        crate::render::plural(count, "file", "files")
     )
 }
 

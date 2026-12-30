@@ -4,11 +4,15 @@
 // turn. Another click on the same reference, or the entity's close button, folds it again. A
 // reference already open further up the trail, or past the depth limit, goes to its page.
 import { XIcon } from '@phosphor-icons/react';
-import { createContext, type ReactNode, useContext, useState } from 'react';
+import { clsx } from 'clsx';
+import type { ReactNode } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { regimesOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import type { EntityKey, EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import { titleOf } from '../ael/title';
+import type { RefHandler } from '../atoms';
 import {
   ForbidIcon,
   HoldsIn,
@@ -18,10 +22,10 @@ import {
   layerText,
   Prose,
   Ref,
-  type RefHandler,
   RefHandlerProvider,
 } from '../atoms';
-import { type RelGroup, relationGroups } from './relations';
+import type { RelGroup } from './relations';
+import { relationGroups } from './relations';
 
 /** How deep inline entities nest. */
 const MAX_DEPTH = 4;
@@ -47,12 +51,15 @@ export function useExpanding(
   const memory = useContext(ExpansionMemory);
   const id = trail.join('\n');
   const [open, setOpenState] = useState<string[]>(() => memory?.get(id) ?? []);
-  const setOpen = (next: (o: string[]) => string[]) =>
-    setOpenState((o) => {
-      const n = next(o);
-      if (n.length === 0) memory?.delete(id);
-      else memory?.set(id, n);
-      return n;
+  const setOpen = (next: (openKeys: string[]) => string[]) =>
+    setOpenState((prev) => {
+      const nextOpen = next(prev);
+      if (nextOpen.length === 0) {
+        memory?.delete(id);
+      } else {
+        memory?.set(id, nextOpen);
+      }
+      return nextOpen;
     });
   const handler: RefHandler = {
     open: (key: string) => {
@@ -97,11 +104,13 @@ function InlineEntity({
   incoming: boolean;
   onClose: () => void;
 }) {
-  const d = graph.get(entityKey);
+  const detail = graph.get(entityKey);
   const inner = useExpanding(graph, trail, incoming);
-  if (d === undefined) return null;
-  const title = titleOf(d.entity);
-  const groups = relationGroups(d).filter((g) => incoming || g.dir === 'out');
+  if (detail === undefined) {
+    return null;
+  }
+  const title = titleOf(detail.entity);
+  const groups = relationGroups(detail).filter((g) => incoming || g.dir === 'out');
   return (
     <section
       aria-label={title.text}
@@ -109,13 +118,16 @@ function InlineEntity({
       className="flex flex-col gap-1.5 border-resting border-l-[1.5px] pl-4"
     >
       <header className="flex items-start gap-1.5">
-        <KindIcon kind={d.entity.key.kind} className="mt-[18px] shrink-0" />
+        <KindIcon kind={detail.entity.key.kind} className="mt-[18px] shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
-            {kindLabel(d.entity.key.kind)}
+          <span className={clsx('t-note leading-none', layerText(detail.entity.key.kind))}>
+            {kindLabel(detail.entity.key.kind)}
           </span>
           <span
-            className={`min-w-0 break-words ${title.mono ? 't-mono font-medium' : 'font-medium'}`}
+            className={clsx(
+              'min-w-0 break-words',
+              title.mono ? 't-mono font-medium' : 'font-medium',
+            )}
           >
             {title.text}
           </span>
@@ -125,17 +137,17 @@ function InlineEntity({
           aria-label={`Fold ${title.text}`}
           title={`Fold ${title.text}`}
           onClick={onClose}
-          className="touch-hit flex size-5 shrink-0 items-center justify-center text-tertiary hover:text-ink"
+          className="touch-hit -m-0.5 flex size-6 shrink-0 items-center justify-center text-tertiary hover:text-ink"
         >
           <XIcon size={12} aria-hidden />
         </button>
       </header>
-      {d.entity.statement !== '' && (
+      {detail.entity.statement !== '' && (
         <p className="text-secondary">
-          <Prose text={d.entity.statement} />
+          <Prose text={detail.entity.statement} />
         </p>
       )}
-      <HoldsIn regimes={regimesOf(d.entity.body)} />
+      <HoldsIn regimes={regimesOf(detail.entity.body)} />
       <RefHandlerProvider value={inner.handler}>
         <RelationLines groups={groups} />
       </RefHandlerProvider>
@@ -146,11 +158,13 @@ function InlineEntity({
 
 /** A passage's relations, one line per verb: the verb, then its references. */
 export function RelationLines({ groups }: { groups: readonly RelGroup[] }) {
-  if (groups.length === 0) return null;
+  if (groups.length === 0) {
+    return null;
+  }
   return (
     <div className="flex flex-col gap-1">
-      {groups.map((g) => (
-        <RelationLine key={g.id} group={g} />
+      {groups.map((group) => (
+        <RelationLine key={group.id} group={group} />
       ))}
     </div>
   );
@@ -159,42 +173,51 @@ export function RelationLines({ groups }: { groups: readonly RelGroup[] }) {
 /** Groups refs by entity kind in order of first appearance, so each kind is named once. */
 function groupRefsByKind(refs: readonly EntityKey[]): { kind: EntityKind; refs: EntityKey[] }[] {
   const by = new Map<EntityKind, EntityKey[]>();
-  for (const k of refs) {
-    const list = by.get(k.kind);
-    if (list === undefined) by.set(k.kind, [k]);
-    else list.push(k);
+  for (const refKey of refs) {
+    const list = by.get(refKey.kind);
+    if (list === undefined) {
+      by.set(refKey.kind, [refKey]);
+    } else {
+      list.push(refKey);
+    }
   }
   return [...by.entries()].map(([kind, list]) => ({ kind, refs: list }));
 }
 
-function RelationLine({ group: g }: { group: RelGroup }) {
+function RelationLine({ group }: { group: RelGroup }) {
   const [all, setAll] = useState(false);
-  const forbid = isForbidRel(g.rel);
-  const shown = all ? g.refs : g.refs.slice(0, LINE_CAP);
+  const forbid = isForbidRel(group.rel);
+  const shown = all ? group.refs : group.refs.slice(0, LINE_CAP);
   const runs = groupRefsByKind(shown);
-  const hasMore = shown.length < g.refs.length;
+  const hasMore = shown.length < group.refs.length;
   return (
     <div
-      data-relation={g.id}
+      data-relation={group.id}
       className="grid grid-cols-[104px_minmax(0,1fr)] gap-x-3 @max-[480px]:grid-cols-1"
     >
       <span
-        className={`t-label flex h-6 items-center gap-1 ${forbid ? 'text-forbid' : 'text-secondary'}`}
+        className={clsx(
+          't-label flex h-6 items-center gap-1',
+          forbid ? 'text-forbid' : 'text-secondary',
+        )}
       >
         {forbid && <ForbidIcon size={12} />}
-        {g.verb}
+        {group.verb}
       </span>
       <div className="flex min-w-0 flex-col gap-1">
         {runs.map((run, i) => (
           <div key={run.kind} className="flex min-w-0 items-baseline gap-x-2.5">
             <span
-              className={`t-note w-[84px] shrink-0 leading-6 ${forbid ? 'text-forbid/85' : layerText(run.kind)}`}
+              className={clsx(
+                't-note w-[84px] shrink-0 leading-6',
+                forbid ? 'text-forbid/85' : layerText(run.kind),
+              )}
             >
               {kindLabel(run.kind, run.refs.length)}
             </span>
             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
-              {run.refs.map((k) => (
-                <Ref key={keyOf(k)} entityKey={k} tone={forbid ? 'forbid' : undefined} />
+              {run.refs.map((refKey) => (
+                <Ref key={keyOf(refKey)} entityKey={refKey} tone={forbid ? 'forbid' : undefined} />
               ))}
               {hasMore && i === runs.length - 1 && (
                 <button

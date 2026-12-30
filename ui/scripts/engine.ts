@@ -32,24 +32,41 @@ export function fixtureWorkspaceArgs(root: string): string[] {
 function newestSource(root: string): { path: string; mtimeMs: number } {
   let newest = { path: '', mtimeMs: 0 };
   const visit = (path: string) => {
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) {
+      return;
+    }
     const stat = statSync(path);
     if (stat.isDirectory()) {
       for (const entry of readdirSync(path, { withFileTypes: true })) {
-        if (entry.name === 'tests' || entry.name === 'tests.rs' || entry.name === '.gen') continue;
+        if (entry.name === 'tests' || entry.name === 'tests.rs' || entry.name === '.gen') {
+          continue;
+        }
         visit(join(path, entry.name));
       }
       return;
     }
-    if (stat.mtimeMs > newest.mtimeMs) newest = { path, mtimeMs: stat.mtimeMs };
+    if (stat.mtimeMs > newest.mtimeMs) {
+      newest = { path, mtimeMs: stat.mtimeMs };
+    }
   };
 
-  for (const top of ['Cargo.toml', 'Cargo.lock', 'ontology', 'handbook', 'skills/'])
+  for (const top of [
+    'Cargo.toml',
+    'Cargo.lock',
+    'rust-toolchain.toml',
+    'schema',
+    'handbook',
+    'skills/',
+    'npm/pi-ael/ael.ts',
+  ]) {
     visit(join(root, top));
+  }
   const cratesDir = join(root, 'crates');
   if (existsSync(cratesDir)) {
     for (const crate of readdirSync(cratesDir, { withFileTypes: true })) {
-      if (!crate.isDirectory() || crate.name === 'ael-testkit') continue;
+      if (!crate.isDirectory() || crate.name === 'ael-testkit') {
+        continue;
+      }
       visit(join(cratesDir, crate.name, 'Cargo.toml'));
       visit(join(cratesDir, crate.name, 'src'));
       visit(join(cratesDir, crate.name, 'queries'));
@@ -114,8 +131,8 @@ export function runAel(root: string, args: readonly string[]): Promise<AelResult
   });
 }
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function mapRevisionExports(text: string, root: string): string {
@@ -134,18 +151,22 @@ function relativize<T>(json: T, root: string): T {
 
   const walk = (value: unknown): unknown => {
     if (typeof value === 'string') {
-      let s = mapRevisionExports(value, root);
-      for (const r of roots) {
-        s = s.replaceAll(`${r}/`, '');
-        if (s === r) s = '.';
+      let rewritten = mapRevisionExports(value, root);
+      for (const rootDir of roots) {
+        rewritten = rewritten.replaceAll(`${rootDir}/`, '');
+        if (rewritten === rootDir) {
+          rewritten = '.';
+        }
       }
-      return s;
+      return rewritten;
     }
-    if (Array.isArray(value)) return value.map(walk);
+    if (Array.isArray(value)) {
+      return value.map(walk);
+    }
     if (value !== null && typeof value === 'object') {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) {
-        out[k] = walk(v);
+      for (const [key, child] of Object.entries(value)) {
+        out[key] = walk(child);
       }
       return out;
     }

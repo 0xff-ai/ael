@@ -29,7 +29,7 @@
 {%- endif %}
 {%- endif %}
 
-{{ map.total_entities }} entities | pins: {{ map.pin_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
+{{ map.total_entities|plural("entity", "entities") }} | pins: {{ map.pin_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
 intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | behavior: {{ map.facets.behavior }} | reasoning: {{ map.facets.reasoning }}
 {%- if map.query.is_none() %}
 {{- ids("Requirements", map.facets.requirements) }}
@@ -82,7 +82,7 @@ External components: {{ map.external_components.join(", ") }}
 {%- endif %}
 {%- if map.local_invariants > 0 %}
 
-+{{ map.local_invariants }} component-local invariants
++{{ map.local_invariants|plural("component-local invariant", "component-local invariants") }}
 {%- endif %}
 
 Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`.

@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { entitiesOf, ORDERS, orderDocument } from '../reading/order';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
-import { type ExplorerNode, explorerKeys, explorerTree, openFor } from './explorerTree';
+import type { ExplorerNode } from './explorerTree';
+import { explorerKeys, explorerTree, openFor } from './explorerTree';
 
 /** Every entity node whose own key reappears anywhere beneath it. */
 function selfChildren(nodes: readonly ExplorerNode[]): string[] {
-  return nodes.flatMap((n) => [
-    ...(n.type === 'entity' && explorerKeys(n.children).includes(n.key) ? [n.key] : []),
-    ...selfChildren(n.children),
+  return nodes.flatMap((explorerNode) => [
+    ...(explorerNode.type === 'entity' &&
+    explorerKeys(explorerNode.children).includes(explorerNode.key)
+      ? [explorerNode.key]
+      : []),
+    ...selfChildren(explorerNode.children),
   ]);
 }
 

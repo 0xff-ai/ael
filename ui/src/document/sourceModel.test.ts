@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { AnchoredSymbolDto, ResolvedAnchor, ShowEntityDetail } from '../ael/schema';
+import type { AnchoredSymbolDto, ResolvedAnchor } from '../ael/schema';
+import type { SourceAnchor } from './sourceModel';
 import {
   clampRange,
   clickRange,
   displayLines,
   lineHash,
   parseLineHash,
-  type SourceAnchor,
   sourceAnchors,
   sourceFindings,
   sourceRows,
@@ -15,6 +15,7 @@ import {
 
 const resolved = (over: Partial<ResolvedAnchor> = {}): ResolvedAnchor => ({
   anchor: 'Pager',
+  kind: 'code',
   dirty: false,
   start_line: 10,
   end_line: 20,
@@ -44,8 +45,6 @@ const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => 
   ...over,
 });
 
-const none = () => undefined;
-
 describe('the `#L` range', () => {
   it.each<[string, string]>([
     ['one line, with or without its #', 'L42'],
@@ -55,7 +54,9 @@ describe('the `#L` range', () => {
   ])('reads %s', (_name, hash) => {
     const range = parseLineHash(hash);
     expect(range).not.toBeNull();
-    if (range !== null) expect(parseLineHash(lineHash(range))).toEqual(range);
+    if (range !== null) {
+      expect(parseLineHash(lineHash(range))).toEqual(range);
+    }
   });
 
   it.each(['', 'spec', 'L0', 'L-3', 'L1-L0', 'Lx', 'L12-', 'line12'])('rejects %j', (hash) =>
@@ -83,7 +84,7 @@ describe('clickRange and clampRange', () => {
 });
 
 describe('sourceAnchors', () => {
-  it('keeps only the file, keyed by entity, with pin, purpose and dirtiness', () => {
+  it('keeps only the file, keyed by entity and kind, with pin, purpose and dirtiness', () => {
     const out = sourceAnchors(
       'src/pager.c',
       [
@@ -91,7 +92,6 @@ describe('sourceAnchors', () => {
         resolved({ file: 'src/btree.c' }),
       ],
       [],
-      none,
     );
     expect(out).toEqual([
       {
@@ -107,35 +107,32 @@ describe('sourceAnchors', () => {
     ]);
   });
 
-  it('a verifier pin or a binding under verifiers makes a verifier', () => {
-    const detail: Pick<ShowEntityDetail, 'impl_binding'> = {
-      impl_binding: {
-        verifiers: [{ kind: 'symbol', name: 'writeListSync' }],
-      },
-    };
+  it('uses the engine anchor kind directly, even when unpinned or bound as both code and verifier', () => {
     const out = sourceAnchors(
-      'src/test6.c',
+      'ui/src/MapView.live.test.ts',
       [
         resolved({
-          anchor: 'writeListSync',
-          qualified: 'src::test6::writeListSync',
-          file: 'src/test6.c',
+          anchor: 'MapView.live.test::renders',
+          kind: 'verifier',
+          qualified: 'ui::src::MapView.live.test::renders',
+          file: 'ui/src/MapView.live.test.ts',
           entity: { kind: 'invariant', id: 'crash_atomic_commit' },
           pinned: undefined,
         }),
         resolved({
-          anchor: 'other',
-          qualified: 'src::test6::other',
-          file: 'src/test6.c',
-          pinned: 'verifier',
+          anchor: 'MapView.live.test::renders',
+          kind: 'code',
+          qualified: 'ui::src::MapView.live.test::renders',
+          file: 'ui/src/MapView.live.test.ts',
+          entity: { kind: 'invariant', id: 'crash_atomic_commit' },
+          pinned: undefined,
         }),
       ],
       [],
-      (key) => (key === 'invariant.crash_atomic_commit' ? detail : undefined),
     );
     expect(out.map((a) => [a.kind, a.symbol])).toEqual([
-      ['verifier', 'src::test6::other'],
-      ['verifier', 'src::test6::writeListSync'],
+      ['code', 'ui::src::MapView.live.test::renders'],
+      ['verifier', 'ui::src::MapView.live.test::renders'],
     ]);
   });
 
@@ -151,7 +148,7 @@ describe('sourceAnchors', () => {
       entity: { kind: 'operation', id: 'write' },
       purpose: 'Appends pages.',
     });
-    const out = sourceAnchors('src/pager.c', [indexed], [shared], none);
+    const out = sourceAnchors('src/pager.c', [indexed], [shared]);
     expect(out.map((a) => [a.entity, a.purpose])).toEqual([
       ['component.pager', 'Owns the journal.'],
       ['interface.journal', undefined],
@@ -169,7 +166,7 @@ describe('sourceAnchors', () => {
         symbol: 'src::pager::aJournalMagic',
       }),
     ];
-    const out = sourceAnchors('src/pager.c', [resolved()], contract, none);
+    const out = sourceAnchors('src/pager.c', [resolved()], contract);
     expect(out.map((a) => [a.start, a.entity, a.symbol])).toEqual([
       [5, 'component.pager', 'src::pager::aJournalMagic'],
       [5, 'interface.journal', 'src::pager::aJournalMagic'],
@@ -203,10 +200,10 @@ describe('sourceFindings', () => {
 
 describe('sourceRows', () => {
   it('a band leads the line an anchor starts on; anchors sharing it share the band', () => {
-    const a = anchor({ start: 2, end: 4 });
-    const b = anchor({ entity: 'interface.x', start: 2, end: 2 });
-    const c = anchor({ start: 4, end: 5 });
-    const { rows, rowOf, cover } = sourceRows(5, [a, b, c], []);
+    const firstAnchor = anchor({ start: 2, end: 4 });
+    const secondAnchor = anchor({ entity: 'interface.x', start: 2, end: 2 });
+    const thirdAnchor = anchor({ start: 4, end: 5 });
+    const { rows, rowOf, cover } = sourceRows(5, [firstAnchor, secondAnchor, thirdAnchor], []);
     expect(rows.map((r) => `${r.type}:${r.line}`)).toEqual([
       'line:1',
       'band:2',
@@ -216,19 +213,23 @@ describe('sourceRows', () => {
       'line:4',
       'line:5',
     ]);
-    expect(rows[1]).toEqual({ type: 'band', line: 2, anchors: [a, b] });
+    expect(rows[1]).toEqual({
+      type: 'band',
+      line: 2,
+      anchors: [firstAnchor, secondAnchor],
+    });
     expect([...rowOf]).toEqual([0, 0, 2, 3, 5, 6]);
     expect([...cover]).toEqual([0, 0, 2, 1, 2, 1]);
   });
 
   it('a finding follows the line it flags; ones past the end pin to the last line', () => {
-    const f = (line: number) => ({
+    const finding = (line: number) => ({
       line,
       rule: 'arch/forbidden-dep' as const,
       severity: 'error' as const,
       message: `${line}`,
     });
-    const { rows, rowOf } = sourceRows(3, [], [f(2), f(2), f(99)]);
+    const { rows, rowOf } = sourceRows(3, [], [finding(2), finding(2), finding(99)]);
     expect(rows.map((r) => `${r.type}:${r.line}`)).toEqual([
       'line:1',
       'line:2',

@@ -5,16 +5,18 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import { contractQuery } from '../../ael/api';
 import type { ShellSearch } from '../../ael/search';
-import { Path } from '../../atoms';
+import { ErrorMessage, Path } from '../../atoms';
 import { SEGMENT, SEGMENTS } from '../../chrome/controls';
 import { SourceViewer } from '../../document/SourceViewer';
-import { type LineRange, lineHash, parseLineHash } from '../../document/sourceModel';
+import type { LineRange } from '../../document/sourceModel';
+import { lineHash, parseLineHash } from '../../document/sourceModel';
 import { EditContractView } from '../../review/EditContractView';
 import { Document, DocumentRow, SubjectHeader, useShellLayout } from '../document';
 import { oneColumn } from '../frame';
-import { DelayedReading, DocumentMessage, ErrorMessage } from '../states';
+import { DelayedReading, DocumentMessage } from '../states';
 
 type Tab = 'contract' | 'source';
 
@@ -80,14 +82,16 @@ export function FileSubject({
           aria-label="Reading"
           value={[tab]}
           onValueChange={(value) => {
-            const next = TABS.find((t) => t === value[0]);
-            if (next !== undefined) choose(next);
+            const next = TABS.find((option) => option === value[0]);
+            if (next !== undefined) {
+              choose(next);
+            }
           }}
-          className={`${SEGMENTS} mt-2 self-start`}
+          className={clsx(SEGMENTS, 'mt-2 self-start')}
         >
-          {TABS.map((t) => (
-            <Toggle key={t} value={t} className={SEGMENT}>
-              {TAB_LABEL[t]}
+          {TABS.map((option) => (
+            <Toggle key={option} value={option} className={SEGMENT}>
+              {TAB_LABEL[option]}
             </Toggle>
           ))}
         </ToggleGroup>

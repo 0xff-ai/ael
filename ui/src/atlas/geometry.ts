@@ -8,8 +8,10 @@ import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
 // From its module, not the `../atoms` barrel, which loads the search schemas (see `Canvas.tsx`).
 import { kindLabel } from '../atoms/layer';
-import { type Measure, type TypeRole, useMeasure, warmMeasure } from '../diagrams/measure';
-import { type AtlasGeometry, HEADER, type LayoutBox, layoutAtlas, warmElk } from './elk';
+import type { Measure, TypeRole } from '../diagrams/measure';
+import { useMeasure, warmMeasure } from '../diagrams/measure';
+import type { AtlasGeometry, LayoutBox } from './elk';
+import { HEADER, layoutAtlas, warmElk } from './elk';
 import type { AtlasNode, Projection } from './projection';
 
 /**
@@ -42,10 +44,15 @@ const CARD = {
 function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
   let seen: string | undefined;
   const walk = (list: readonly AtlasNode[]): boolean => {
-    for (const n of list) {
-      if (seen === undefined) seen = n.entity.kind;
-      else if (n.entity.kind !== seen) return true;
-      if (walk(n.members)) return true;
+    for (const node of list) {
+      if (seen === undefined) {
+        seen = node.entity.kind;
+      } else if (node.entity.kind !== seen) {
+        return true;
+      }
+      if (walk(node.members)) {
+        return true;
+      }
     }
     return false;
   };
@@ -54,8 +61,8 @@ function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
 
 /** A node's title as drawn: the entity's title, or its key when it is not in the graph. */
 export function nodeTitle(graph: Graph, key: string): { text: string; mono: boolean } {
-  const d = graph.get(key);
-  return d === undefined ? { text: key, mono: true } : titleOf(d.entity);
+  const detail = graph.get(key);
+  return detail === undefined ? { text: key, mono: true } : titleOf(detail.entity);
 }
 
 /** What a card shows, laid out: its title's lines, optional owner, and kind label on mixed maps. */
@@ -73,14 +80,19 @@ export interface Card {
  * boundaries (`_`, `/`, `.`, `:`, `-`). The second line takes the rest (it truncates).
  */
 function wrapTitle(text: string, role: TypeRole, measure: Measure, max: number): string[] {
-  if (measure(text, role) <= max) return [text];
+  if (measure(text, role) <= max) {
+    return [text];
+  }
   const tokens = text.split(/(?<=[\s_/.:-])/);
   let first = '';
   let i = 0;
-  for (; i < tokens.length; i++) {
-    const next = first + (tokens[i] as string);
-    if (first !== '' && measure(next.trimEnd(), role) > max) break;
+  for (const token of tokens) {
+    const next = first + token;
+    if (first !== '' && measure(next.trimEnd(), role) > max) {
+      break;
+    }
     first = next;
+    i++;
   }
   const rest = tokens.slice(i).join('');
   return rest === '' ? [first.trimEnd()] : [first.trimEnd(), rest];
@@ -94,9 +106,11 @@ export const partsText = (parts: number): string =>
 const BADGE = { glyph: 12, gap: 3, space: 10 } as const;
 
 function factsWidth(node: AtlasNode, measure: Measure): number {
-  if (node.parts === undefined) return 0;
-  const badge = (n: number) =>
-    n > 0 ? BADGE.space + BADGE.glyph + BADGE.gap + measure(String(n), 'mono') : 0;
+  if (node.parts === undefined) {
+    return 0;
+  }
+  const badge = (count: number) =>
+    count > 0 ? BADGE.space + BADGE.glyph + BADGE.gap + measure(String(count), 'mono') : 0;
   return (
     measure(partsText(node.parts), 'mono') +
     badge(node.rolled?.uses ?? 0) +
@@ -108,8 +122,12 @@ function factsWidth(node: AtlasNode, measure: Measure): number {
  * Buttons on a card or header: expand or collapse a container, and on an open container's
  * header, drill into its interior (a card drills from the map card, or a double click).
  */
-const buttonsOf = (node: AtlasNode): number =>
-  node.open === true ? 1 + (node.interior ? 1 : 0) : node.parts !== undefined ? 1 : 0;
+const buttonsOf = (node: AtlasNode): number => {
+  if (node.open === true) {
+    return 1 + (node.interior ? 1 : 0);
+  }
+  return node.parts === undefined ? 0 : 1;
+};
 
 function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean): Card {
   const title = nodeTitle(graph, node.key);
@@ -120,8 +138,8 @@ function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean)
     // An open container's header has the room its members give it: one line.
     lines: node.open === true ? [title.text] : wrapTitle(title.text, role, measure, CARD.text),
     mono: title.mono,
-    ...(owner === undefined ? {} : { owner }),
-    ...(kind === undefined ? {} : { kind }),
+    owner,
+    kind,
   };
 }
 
@@ -180,27 +198,27 @@ export interface AtlasDrawing {
 }
 
 export async function atlasDrawing(
-  p: Projection,
+  projection: Projection,
   graph: Graph,
   measure: Measure,
 ): Promise<AtlasDrawing> {
   const cards = new Map<string, Card>();
-  const mixed = hasMixedKinds(p.nodes);
-  const nodes = p.nodes.map((n) => box(graph, n, measure, cards, mixed));
+  const mixed = hasMixedKinds(projection.nodes);
+  const nodes = projection.nodes.map((n) => box(graph, n, measure, cards, mixed));
   const geometry = await layoutAtlas({
     nodes,
     // The resting skeleton is laid out; the rest is drawn only while an end is lit.
-    links: p.edges
-      .filter((e) => e.route)
-      .map((e) => ({
-        id: e.id,
-        src: e.src,
-        dst: e.dst,
-        ...(e.upper === undefined ? {} : { upper: e.upper }),
+    links: projection.edges
+      .filter((edge) => edge.route)
+      .map((edge) => ({
+        id: edge.id,
+        src: edge.src,
+        dst: edge.dst,
+        upper: edge.upper,
       })),
-    frame: p.level.kind === 'scope',
+    frame: projection.level.kind === 'scope',
   });
-  return { projection: p, geometry, cards };
+  return { projection, geometry, cards };
 }
 
 /**
@@ -212,10 +230,14 @@ export function useAtlasDrawing(projection: Projection, graph: Graph): AtlasDraw
   const measure = useMeasure();
   const [drawing, setDrawing] = useState<AtlasDrawing | null>(null);
   useEffect(() => {
-    if (measure === null) return;
+    if (measure === null) {
+      return;
+    }
     let live = true;
-    void atlasDrawing(projection, graph, measure).then((d) => {
-      if (live) setDrawing(d);
+    void atlasDrawing(projection, graph, measure).then((nextDrawing) => {
+      if (live) {
+        setDrawing(nextDrawing);
+      }
     });
     return () => {
       live = false;

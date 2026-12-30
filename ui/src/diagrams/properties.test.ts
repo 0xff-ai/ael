@@ -1,8 +1,11 @@
 import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
+import { match } from 'ts-pattern';
 import { describe, expect, it } from 'vitest';
-import { buildGraph, type Graph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { Graph } from '../ael/graph';
+import { buildGraph } from '../ael/graph';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type {
   Edge,
   FlowSpec,
@@ -17,7 +20,8 @@ import type {
 import { layoutBlastRadius } from './BlastRadius.layout';
 import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
 import { layoutFlowLine } from './FlowLine.layout';
-import { type Box, type Drawing, STROKE } from './geometry';
+import type { Box, Drawing } from './geometry';
+import { STROKE } from './geometry';
 import { charMeasure } from './measurer';
 import { layoutStateRail } from './StateRail.layout';
 import { layoutTradeoffBeam } from './TradeoffBeam.layout';
@@ -40,34 +44,39 @@ function assertValidBox(box: Box, label: string): void {
   expect(box.h, `${label}.h >= 0`).toBeGreaterThanOrEqual(0);
 }
 
-function assertDrawingInvariants(d: Drawing): void {
-  expect(Number.isFinite(d.width), 'drawing.width finite').toBe(true);
-  expect(Number.isFinite(d.height), 'drawing.height finite').toBe(true);
-  expect(d.width, 'drawing.width >= 0').toBeGreaterThanOrEqual(0);
-  expect(d.height, 'drawing.height >= 0').toBeGreaterThanOrEqual(0);
+function assertDrawingInvariants(drawing: Drawing): void {
+  expect(Number.isFinite(drawing.width), 'drawing.width finite').toBe(true);
+  expect(Number.isFinite(drawing.height), 'drawing.height finite').toBe(true);
+  expect(drawing.width, 'drawing.width >= 0').toBeGreaterThanOrEqual(0);
+  expect(drawing.height, 'drawing.height >= 0').toBeGreaterThanOrEqual(0);
 
   const inside = (x: number, y: number) =>
-    x >= -EPS - STROKE && y >= -EPS - STROKE && x <= d.width + EPS && y <= d.height + EPS;
+    x >= -EPS - STROKE &&
+    y >= -EPS - STROKE &&
+    x <= drawing.width + EPS &&
+    y <= drawing.height + EPS;
 
-  for (const [i, r] of d.rects.entries()) {
-    assertValidBox(r.box, `rect[${i}]`);
-    expect(inside(r.box.x, r.box.y), `rect[${i}] top-left inside bounds`).toBe(true);
-    expect(inside(r.box.x + r.box.w, r.box.y + r.box.h), `rect[${i}] bottom-right inside`).toBe(
-      true,
-    );
+  for (const [i, rect] of drawing.rects.entries()) {
+    assertValidBox(rect.box, `rect[${i}]`);
+    expect(inside(rect.box.x, rect.box.y), `rect[${i}] top-left inside bounds`).toBe(true);
+    expect(
+      inside(rect.box.x + rect.box.w, rect.box.y + rect.box.h),
+      `rect[${i}] bottom-right inside`,
+    ).toBe(true);
   }
-  for (const [i, l] of d.labels.entries()) {
-    assertValidBox(l.box, `label[${i}]`);
-    expect(inside(l.box.x, l.box.y), `label[${i}] top-left inside bounds`).toBe(true);
-    expect(inside(l.box.x + l.box.w, l.box.y + l.box.h), `label[${i}] bottom-right inside`).toBe(
-      true,
-    );
+  for (const [i, label] of drawing.labels.entries()) {
+    assertValidBox(label.box, `label[${i}]`);
+    expect(inside(label.box.x, label.box.y), `label[${i}] top-left inside bounds`).toBe(true);
+    expect(
+      inside(label.box.x + label.box.w, label.box.y + label.box.h),
+      `label[${i}] bottom-right inside`,
+    ).toBe(true);
   }
-  for (const [si, s] of d.strokes.entries()) {
-    for (const [pi, p] of s.entries()) {
-      expect(Number.isFinite(p.x), `stroke[${si}][${pi}].x finite`).toBe(true);
-      expect(Number.isFinite(p.y), `stroke[${si}][${pi}].y finite`).toBe(true);
-      expect(inside(p.x, p.y), `stroke[${si}][${pi}] inside bounds`).toBe(true);
+  for (const [si, stroke] of drawing.strokes.entries()) {
+    for (const [pi, point] of stroke.entries()) {
+      expect(Number.isFinite(point.x), `stroke[${si}][${pi}].x finite`).toBe(true);
+      expect(Number.isFinite(point.y), `stroke[${si}][${pi}].y finite`).toBe(true);
+      expect(inside(point.x, point.y), `stroke[${si}][${pi}] inside bounds`).toBe(true);
     }
   }
 }
@@ -104,10 +113,22 @@ function drawStateTransitions(
       from: { name: from },
       to: { name: to },
       via,
-      ...(hasCond ? { condition: tc.draw(shortTextGen) } : {}),
+      ...(hasCond && { condition: tc.draw(shortTextGen) }),
     });
   }
   return transitions;
+}
+
+/**
+ * The run target of a flow step, drawn by `runKind`: 0 for none, 1 an operation, 2 a flow, and
+ * any other value a component.
+ */
+function drawRun(tc: hegel.TestCase, runKind: number): FlowStep['run'] {
+  return match(runKind)
+    .with(0, () => undefined)
+    .with(1, () => tc.draw(opRefGen))
+    .with(2, () => tc.draw(flowRefGen))
+    .otherwise(() => tc.draw(compRefGen));
 }
 
 describe('Hegel properties: diagram layouts', () => {
@@ -150,26 +171,17 @@ describe('Hegel properties: diagram layouts', () => {
       const steps: FlowStep[] = [];
       for (let i = 0; i < stepCount; i++) {
         const runKind = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
-        const run =
-          runKind === 0
-            ? undefined
-            : runKind === 1
-              ? tc.draw(opRefGen)
-              : runKind === 2
-                ? tc.draw(flowRefGen)
-                : tc.draw(compRefGen);
+        const run = drawRun(tc, runKind);
         const hasAction = run === undefined || tc.draw(gs.booleans());
         const hasOnError = tc.draw(gs.booleans());
         steps.push({
-          ...(run === undefined ? {} : { run }),
-          ...(hasAction ? { action: tc.draw(shortTextGen) } : {}),
-          ...(hasOnError
-            ? {
-                on_error: tc.draw(
-                  gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
-                ),
-              }
-            : {}),
+          run,
+          ...(hasAction && { action: tc.draw(shortTextGen) }),
+          ...(hasOnError && {
+            on_error: tc.draw(
+              gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
+            ),
+          }),
         });
       }
       const hasTrigger = tc.draw(gs.booleans());
@@ -177,26 +189,22 @@ describe('Hegel properties: diagram layouts', () => {
       const hasPreserves = tc.draw(gs.booleans());
       const spec: FlowSpec = {
         steps,
-        ...(hasTrigger
-          ? {
-              triggered_by: tc
-                .draw(
-                  gs.arrays(
-                    gs.oneOf<{ kind: 'operation' | 'state'; id: string }>(opRefGen, stateRefGen),
-                    { minSize: 1, maxSize: 3 },
-                  ),
-                )
-                .map((source) =>
-                  tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
-                ),
-            }
-          : {}),
-        ...(hasRecovers
-          ? { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
-        ...(hasPreserves
-          ? { preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
+        ...(hasTrigger && {
+          triggered_by: tc
+            .draw(
+              gs.arrays(
+                gs.oneOf<{ kind: 'operation' | 'state'; id: string }>(opRefGen, stateRefGen),
+                { minSize: 1, maxSize: 3 },
+              ),
+            )
+            .map((source) =>
+              tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
+            ),
+        }),
+        ...(hasRecovers && { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }),
+        ...(hasPreserves && {
+          preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })),
+        }),
       };
       const drawing = layoutFlowLine({ spec, graph: minimalGraph() }, charMeasure(scale));
       assertDrawingInvariants(drawing);
@@ -224,11 +232,11 @@ describe('Hegel properties: diagram layouts', () => {
         title: 'Tradeoff',
         statement: 'Statement',
         sides,
-        ...(hasRationale ? { rationale: tc.draw(shortTextGen) } : {}),
-        ...(hasVia ? { via: tc.draw(gs.arrays(compRefGen, { minSize: 1, maxSize: 3 })) } : {}),
-        ...(hasCiting
-          ? { citing_decisions: tc.draw(gs.arrays(decisionRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
+        ...(hasRationale && { rationale: tc.draw(shortTextGen) }),
+        ...(hasVia && { via: tc.draw(gs.arrays(compRefGen, { minSize: 1, maxSize: 3 })) }),
+        ...(hasCiting && {
+          citing_decisions: tc.draw(gs.arrays(decisionRefGen, { minSize: 1, maxSize: 2 })),
+        }),
       };
       const drawing = layoutTradeoffBeam({ tradeoff, graph: minimalGraph() }, charMeasure(scale));
       assertDrawingInvariants(drawing);
@@ -269,9 +277,9 @@ describe('Hegel properties: diagram layouts', () => {
   it('layoutBoundaryMatrix produces finite, non-negative, in-bounds geometry including parent cycles', () =>
     hegel.test((tc) => {
       const scale = tc.draw(measureScaleGen, 'scale');
-      const n = tc.draw(gs.integers({ minValue: 0, maxValue: 8 }));
+      const componentCount = tc.draw(gs.integers({ minValue: 0, maxValue: 8 }));
       const details: ShowEntityDetail[] = [];
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < componentCount; i++) {
         const external = tc.draw(gs.booleans());
         const hasLoc = tc.draw(gs.booleans());
         details.push({
@@ -280,14 +288,12 @@ describe('Hegel properties: diagram layouts', () => {
             title: `Component ${i}`,
             statement: `Comp ${i}`,
             body: { Component: { external } },
-            ...(hasLoc
-              ? {
-                  loc: {
-                    file: `f${i % 3}.ael`,
-                    line: tc.draw(gs.integers({ minValue: 1, maxValue: 100 })),
-                  },
-                }
-              : {}),
+            ...(hasLoc && {
+              loc: {
+                file: `f${i % 3}.ael`,
+                line: tc.draw(gs.integers({ minValue: 1, maxValue: 100 })),
+              },
+            }),
           },
           outgoing: [],
           incoming: [],
@@ -298,27 +304,41 @@ describe('Hegel properties: diagram layouts', () => {
         byKeyMap.get(keyOf(edge.src))?.outgoing?.push(edge);
         byKeyMap.get(keyOf(edge.dst))?.incoming?.push(edge);
       };
-      if (n > 0) {
-        for (let i = 0; i < n; i++) {
+      if (componentCount > 0) {
+        for (let i = 0; i < componentCount; i++) {
           const src = details[i]?.entity.key;
-          if (src === undefined) continue;
-          if (tc.draw(gs.booleans())) {
-            const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
-            if (dst !== undefined) addEdge({ src, dst, rel: 'parent' });
+          if (src === undefined) {
+            continue;
           }
           if (tc.draw(gs.booleans())) {
-            const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
-            if (dst !== undefined) addEdge({ src, dst, rel: 'uses' });
+            const dst =
+              details[tc.draw(gs.integers({ minValue: 0, maxValue: componentCount - 1 }))]?.entity
+                .key;
+            if (dst !== undefined) {
+              addEdge({ src, dst, rel: 'parent' });
+            }
           }
           if (tc.draw(gs.booleans())) {
-            const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
-            if (dst !== undefined) addEdge({ src, dst, rel: 'forbids' });
+            const dst =
+              details[tc.draw(gs.integers({ minValue: 0, maxValue: componentCount - 1 }))]?.entity
+                .key;
+            if (dst !== undefined) {
+              addEdge({ src, dst, rel: 'uses' });
+            }
+          }
+          if (tc.draw(gs.booleans())) {
+            const dst =
+              details[tc.draw(gs.integers({ minValue: 0, maxValue: componentCount - 1 }))]?.entity
+                .key;
+            if (dst !== undefined) {
+              addEdge({ src, dst, rel: 'forbids' });
+            }
           }
         }
       }
       const drawing = layoutBoundaryMatrix(minimalGraph(details), charMeasure(scale));
       assertDrawingInvariants(drawing);
-      expect(drawing.rows).toHaveLength(n);
-      expect(drawing.cells).toHaveLength(n * n);
+      expect(drawing.rows).toHaveLength(componentCount);
+      expect(drawing.cells).toHaveLength(componentCount * componentCount);
     }, HEGEL_SETTINGS));
 });

@@ -3,16 +3,15 @@
 // `classifyFields` then puts every non-empty field in exactly one of heading, prose, table or
 // section.
 import type { EntityKind } from '../ael/keys';
+import type { Entity, KindBody } from '../ael/schema';
 import {
   AssumptionSpec,
   bodyOf,
   ComponentSpec,
   DecisionSpec,
-  type Entity,
   FlowSpec,
   InterfaceSpec,
   InvariantSpec,
-  type KindBody,
   OperationSpec,
   RequirementSpec,
   StateSpec,
@@ -26,13 +25,13 @@ import {
  */
 export type Placement = 'heading' | 'prose' | 'table' | 'section';
 
-type SpecOf<K extends EntityKind> = Extract<KindBody, { kind: K }>['spec'];
+type SpecOf<Kind extends EntityKind> = Extract<KindBody, { kind: Kind }>['spec'];
 
-/** A body field name of kind `K`. */
-export type FieldOf<K extends EntityKind> = Extract<keyof SpecOf<K>, string>;
+/** A body field name of kind `Kind`. */
+export type FieldOf<Kind extends EntityKind> = Extract<keyof SpecOf<Kind>, string>;
 
 type Placements = {
-  readonly [K in EntityKind]: { readonly [F in keyof SpecOf<K>]-?: Placement };
+  readonly [Kind in EntityKind]: { readonly [Field in keyof SpecOf<Kind>]-?: Placement };
 };
 
 /** The zod schema of each kind's body, the source of truth `PLACEMENT` is checked against. */
@@ -111,17 +110,13 @@ export const PLACEMENT: Placements = {
   assumption: { if_broken: 'prose' },
 };
 
-/**
- * Densities, sparsest first: each writes inline every field whose density is at or below it.
- * `headline` is the peek (the statement and when it holds), `prose` the words a person wrote (the
- * reading default), `full` everything (the entity page).
- */
-import { DENSITIES, type Density } from '../ael/search';
+import type { Density } from '../ael/search';
+import { DENSITIES } from '../ael/search';
 
 export { DENSITIES, type Density };
 
 type DensityTable = {
-  readonly [K in EntityKind]: { readonly [F in keyof SpecOf<K>]-?: Density };
+  readonly [Kind in EntityKind]: { readonly [Field in keyof SpecOf<Kind>]-?: Density };
 };
 
 /**
@@ -215,12 +210,15 @@ interface SheetFields {
 }
 
 /** Absent, empty string, empty list and empty object are "no value"; `false` and `0` are values. */
-export const isEmptyValue = (v: unknown): boolean =>
-  v === undefined ||
-  v === null ||
-  v === '' ||
-  (Array.isArray(v) && v.length === 0) ||
-  (typeof v === 'object' && !Array.isArray(v) && v !== null && Object.keys(v).length === 0);
+export const isEmptyValue = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  value === '' ||
+  (Array.isArray(value) && value.length === 0) ||
+  (typeof value === 'object' &&
+    !Array.isArray(value) &&
+    value !== null &&
+    Object.keys(value).length === 0);
 
 /**
  * Puts each non-empty field in exactly one place. A field the section `owns` goes to the
@@ -235,15 +233,24 @@ export function classifyFields(
   const placement: Readonly<Record<string, Placement>> = PLACEMENT[body.kind];
   const out: SheetFields = { heading: [], prose: [], table: [], section: [], extra: [] };
   for (const [field, value] of Object.entries(body.spec)) {
-    if (isEmptyValue(value)) continue;
+    if (isEmptyValue(value)) {
+      continue;
+    }
     const at = owns.includes(field) ? 'section' : (placement[field] ?? 'table');
-    if (at === 'prose' && typeof value === 'string') out.prose.push({ field, text: value });
-    else if (at === 'heading') out.heading.push(field);
-    else if (at === 'section') out.section.push(field);
-    else out.table.push({ field, value });
+    if (at === 'prose' && typeof value === 'string') {
+      out.prose.push({ field, text: value });
+    } else if (at === 'heading') {
+      out.heading.push(field);
+    } else if (at === 'section') {
+      out.section.push(field);
+    } else {
+      out.table.push({ field, value });
+    }
   }
   for (const [field, value] of Object.entries(entity.extra ?? {})) {
-    if (!isEmptyValue(value)) out.extra.push({ field, value });
+    if (!isEmptyValue(value)) {
+      out.extra.push({ field, value });
+    }
   }
   return out;
 }

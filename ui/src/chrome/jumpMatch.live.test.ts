@@ -1,17 +1,19 @@
+import { match } from 'ts-pattern';
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { fixtureGraph } from '../testing/live';
-import { JUMP_LIMIT, type JumpItem, jumpResults } from './jumpMatch';
+import type { JumpItem } from './jumpMatch';
+import { JUMP_LIMIT, jumpResults } from './jumpMatch';
 
 const self = fixtureGraph('self');
 const redis = fixtureGraph('redis');
 
 const label = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? item.key
-    : item.type === 'file'
-      ? `file:${item.path}`
-      : `rule:${item.rule}`;
+  match(item)
+    .with({ type: 'entity' }, ({ key }) => key)
+    .with({ type: 'file' }, ({ path }) => `file:${path}`)
+    .with({ type: 'rule' }, ({ rule }) => `rule:${rule}`)
+    .exhaustive();
 const labels = (graph: typeof self, query: string) => jumpResults(graph, query).map(label);
 
 describe('jumpResults', () => {
@@ -56,11 +58,21 @@ describe('jumpResults', () => {
     const results = labels(self, 'forbidden');
     expect(results).toContain('rule:arch/forbidden-dep');
     const firstRule = results.findIndex((r) => r.startsWith('rule:'));
-    expect(results.slice(firstRule).every((r) => r.startsWith('rule:'))).toBe(true);
+    expect(results.slice(firstRule).filter((r) => !r.startsWith('rule:'))).toEqual([]);
   });
 
-  it('switches to files on a leading slash: the typed path first, then known spec files', () => {
+  it('switches to files on a leading slash: the typed path first, then known spec and source files', () => {
     expect(labels(self, '/crates/ael-engine/src/session/mod.rs')).toEqual([
+      'file:crates/ael-engine/src/session/mod.rs',
+    ]);
+    expect(
+      jumpResults(self, '/crates/ael-engine/src', [
+        'crates/ael-engine/src/session/mod.rs',
+        'crates/ael-engine/src/history/mod.rs',
+      ]).map(label),
+    ).toEqual([
+      'file:crates/ael-engine/src',
+      'file:crates/ael-engine/src/history/mod.rs',
       'file:crates/ael-engine/src/session/mod.rs',
     ]);
     const spec = labels(self, '/engine.k');

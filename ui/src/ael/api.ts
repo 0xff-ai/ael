@@ -3,19 +3,17 @@
 import { queryOptions, useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { cached } from './cache';
-import { pagesSnapshot, type SnapshotChunks, wasmBundleChunks } from './chunks';
+import type { SnapshotChunks } from './chunks';
+import { pagesSnapshot, wasmBundleChunks } from './chunks';
 import { ApiError, NetworkError } from './errors';
 import { isGithubWorkspace } from './github';
-import { buildGraph, type Graph } from './graph';
+import type { Graph } from './graph';
+import { buildGraph } from './graph';
 import { jsonlChunks } from './jsonl';
-import { type ContextScope, WorkspacesReport } from './schema';
-import {
-  type QueryKind,
-  type QueryResult,
-  readLiveQuery,
-  resolveFromChunks,
-  type WorkbenchQuery,
-} from './transport';
+import type { ContextScope } from './schema';
+import { WorkspacesReport } from './schema';
+import type { QueryKind, QueryResult, WorkbenchQuery } from './transport';
+import { readLiveQuery, resolveFromChunks } from './transport';
 import { loadGithubWasmBundle } from './wasm';
 
 export { ApiError, NetworkError, NO_SNAPSHOT_SOURCE } from './errors';
@@ -41,8 +39,9 @@ async function httpError(res: Response): Promise<ApiError> {
   const text = await res.text().catch(() => '');
   try {
     const body = ErrorBody.safeParse(JSON.parse(text));
-    if (body.success)
+    if (body.success) {
       return new ApiError(res.status, body.data.error.code, body.data.error.message);
+    }
   } catch {
     // A proxy, CDN or static host answered with HTML or plain text.
   }
@@ -65,8 +64,12 @@ const bodyText = (res: Response, path: string): Promise<string> =>
  */
 async function getJson(path: string, backend: 'live' | 'pages' = 'live'): Promise<unknown> {
   const res = await request(path, 'application/json');
-  if (backend === 'pages' && res.status === 404) return undefined;
-  if (!res.ok) throw await httpError(res);
+  if (backend === 'pages' && res.status === 404) {
+    return undefined;
+  }
+  if (!res.ok) {
+    throw await httpError(res);
+  }
   const text = await bodyText(res, path);
   try {
     const json: unknown = JSON.parse(text);
@@ -81,7 +84,9 @@ export const snapshotRoot = `${import.meta.env.BASE_URL}demo-data/`;
 /** The exported site's one data file, fetched whole on the first read. */
 const exportedChunks = cached(async (path: string) => {
   const res = await request(path, 'application/jsonl');
-  if (!res.ok) throw await httpError(res);
+  if (!res.ok) {
+    throw await httpError(res);
+  }
   return jsonlChunks(await bodyText(res, path));
 });
 
@@ -159,8 +164,11 @@ export const checkQuery = (ws: string, run: CheckRun = {}) =>
     queryFn: () => readQuery(ws, { kind: 'check', strict: run.strict, base: run.base }),
   });
 
+/** Subscribe to the default check query state. The shell schedules its background fetch. */
+export const useCheckQuery = (ws: string) => useQuery({ ...checkQuery(ws), enabled: false });
+
 /** Subscribe to the default report. The shell schedules its background fetch. */
-export const useCheckReport = (ws: string) => useQuery({ ...checkQuery(ws), enabled: false }).data;
+export const useCheckReport = (ws: string) => useCheckQuery(ws).data;
 
 export const historyQuery = (ws: string, key: string) =>
   queryOptions({
@@ -210,7 +218,7 @@ export const revisionsQuery = (ws: string) =>
     queryFn: () => readQuery(ws, { kind: 'revisions' }),
   });
 
-/** The diff and the Markdown `ael diff <a> <b> --fail-on-breaking` prints. */
+/** The diff and the Markdown `ael diff <a> <b> --fail-on=breaking` prints. */
 export const renderedDiffQuery = (ws: string, a?: string, b?: string) =>
   queryOptions({
     queryKey: ['ael', ws, 'rendered-diff', a ?? 'HEAD', b ?? 'worktree'],

@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rewriteReadme } from './stage-packages.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'ael-npm-'));
 const binaries = join(root, 'binaries');
@@ -26,7 +34,9 @@ async function waitForPid(path) {
   for (let attempt = 0; attempt < 200; attempt++) {
     if (existsSync(path)) {
       const pid = Number(readFileSync(path, 'utf8').trim());
-      if (Number.isInteger(pid) && pid > 0) return pid;
+      if (Number.isInteger(pid) && pid > 0) {
+        return pid;
+      }
     }
     await delay(25);
   }
@@ -45,10 +55,13 @@ function isAlive(pid) {
 try {
   for (const [target, platform, os] of platforms) {
     mkdirSync(join(binaries, target), { recursive: true });
-    writeFileSync(join(binaries, target, binaryName(os)), `#!/bin/sh
+    writeFileSync(
+      join(binaries, target, binaryName(os)),
+      `#!/bin/sh
 printf '%s:%s\\n' '${platform}' "$1"
 exit "$2"
-`);
+`,
+    );
   }
   const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
   const args = [stage, '--version', '2.3.4', '--binaries-dir', binaries];
@@ -92,16 +105,70 @@ exit "$2"
   assert.equal(manifest('ael').homepage, 'https://ael.sh');
   const stagedReadme = readFileSync(join(scope, 'ael', 'README.md'), 'utf8');
   assert.ok(
-    stagedReadme.includes('https://raw.githubusercontent.com/0xff-ai/ael/v2.3.4/assets/og-light.png'),
+    stagedReadme.includes(
+      'https://raw.githubusercontent.com/0xff-ai/ael/v2.3.4/assets/og-light.png',
+    ),
     'staged README should rewrite relative asset URLs to tag-pinned GitHub raw URLs',
   );
   assert.doesNotMatch(stagedReadme, /src(?:set)?="assets\//);
+  // npm has no repository to resolve relative links against.
+  assert.deepEqual(stagedReadme.match(/\]\((?!https?:|#|mailto:)[^)]+\)/g), null);
+  assert.deepEqual(stagedReadme.match(/href="(?!https?:|#|mailto:)[^"]+"/g), null);
+  assert.ok(
+    stagedReadme.includes('https://github.com/0xff-ai/ael/blob/v2.3.4/EVOLUTION.md'),
+    'staged README should rewrite relative Markdown links to tag-pinned GitHub blob URLs',
+  );
+  assert.ok(
+    stagedReadme.includes('https://github.com/0xff-ai/ael/blob/v2.3.4/LICENSE'),
+    'staged README should rewrite LICENSE link to tag-pinned GitHub blob URL',
+  );
 
-  const [, host] = platforms.find(([, , os, cpu]) => os === process.platform && cpu === process.arch);
+  // Fixture check: any new relative Markdown link or HTML href is rewritten automatically,
+  // while absolute URLs, fragments, and mailto: stay intact.
+  const fixture = [
+    '[Guide](docs/NEW_GUIDE.md#intro)',
+    '[DotRel](./CONTRIBUTING.md)',
+    '[Abs](https://ael.sh)',
+    '[Http](http://example.com)',
+    '[Frag](#section)',
+    '[Mail](mailto:hi@example.com)',
+    '<a href="docs/API.md#top">API</a>',
+    '<a href="./SECURITY.md">Security</a>',
+    '<a href="https://ael.sh/docs">Docs</a>',
+    '<a href="#top">Top</a>',
+    '<a href="mailto:hi@example.com">Mail</a>',
+    '<a href="assets/diagram.png">Asset</a>',
+    '<img src="assets/og.png" srcset="assets/og-dark.png">',
+  ].join('\n');
+  const rewritten = rewriteReadme(fixture, '9.8.7');
+  assert.equal(
+    rewritten,
+    [
+      '[Guide](https://github.com/0xff-ai/ael/blob/v9.8.7/docs/NEW_GUIDE.md#intro)',
+      '[DotRel](https://github.com/0xff-ai/ael/blob/v9.8.7/CONTRIBUTING.md)',
+      '[Abs](https://ael.sh)',
+      '[Http](http://example.com)',
+      '[Frag](#section)',
+      '[Mail](mailto:hi@example.com)',
+      '<a href="https://github.com/0xff-ai/ael/blob/v9.8.7/docs/API.md#top">API</a>',
+      '<a href="https://github.com/0xff-ai/ael/blob/v9.8.7/SECURITY.md">Security</a>',
+      '<a href="https://ael.sh/docs">Docs</a>',
+      '<a href="#top">Top</a>',
+      '<a href="mailto:hi@example.com">Mail</a>',
+      '<a href="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/diagram.png">Asset</a>',
+      '<img src="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og.png" srcset="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og-dark.png">',
+    ].join('\n'),
+  );
+
+  const [, host] = platforms.find(
+    ([, , os, cpu]) => os === process.platform && cpu === process.arch,
+  );
   const shim = join(scope, 'ael', wrapper.bin.ael);
   for (const code of [0, 37]) {
     const run = spawnSync(process.execPath, [shim, 'argument with spaces', String(code)], {
-      cwd: root, env, encoding: 'utf8',
+      cwd: root,
+      env,
+      encoding: 'utf8',
     });
     assert.equal(run.status, code, run.stderr);
     assert.equal(run.stdout, `${host}:argument with spaces\n`);
@@ -110,18 +177,27 @@ exit "$2"
   // (b) SIGTERM to the wrapper must reach the child and terminate both, orphaning nothing.
   const pidfile = join(root, 'child.pid');
   const hostBinary = join(scope, `ael-${host}`, 'bin', 'ael');
-  writeFileSync(hostBinary, `#!/bin/sh
+  writeFileSync(
+    hostBinary,
+    `#!/bin/sh
 echo $$ > '${pidfile}'
 while :; do sleep 0.05; done
-`);
+`,
+  );
   chmodSync(hostBinary, 0o755);
   const wrapperProcess = spawn(process.execPath, [shim], { cwd: root, env, stdio: 'ignore' });
-  const exited = new Promise((resolve) => wrapperProcess.on('exit', (code, signal) => resolve({ code, signal })));
+  const exited = new Promise((resolve) =>
+    wrapperProcess.on('exit', (code, signal) => resolve({ code, signal })),
+  );
   const childPid = await waitForPid(pidfile);
   assert.ok(isAlive(childPid), 'child should be running before SIGTERM');
   wrapperProcess.kill('SIGTERM');
   const result = await exited;
-  assert.equal(result.signal, 'SIGTERM', `wrapper should die of SIGTERM, got ${JSON.stringify(result)}`);
+  assert.equal(
+    result.signal,
+    'SIGTERM',
+    `wrapper should die of SIGTERM, got ${JSON.stringify(result)}`,
+  );
   await delay(100);
   assert.ok(!isAlive(childPid), `wrapper SIGTERM orphaned child ${childPid}`);
 
@@ -149,10 +225,16 @@ while :; do sleep 0.05; done
   }
 
   rmSync(join(scope, `ael-${host}`), { recursive: true });
-  const missing = spawnSync(process.execPath, [shim, '--version'], { cwd: root, env, encoding: 'utf8' });
+  const missing = spawnSync(process.execPath, [shim, '--version'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, new RegExp(`@0xff-ai/ael-${host}`));
-  console.log('npm staging, docs, binary resolution, argument forwarding, exit status, and signal forwarding passed');
+  console.log(
+    'npm staging, docs, binary resolution, argument forwarding, exit status, and signal forwarding passed',
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

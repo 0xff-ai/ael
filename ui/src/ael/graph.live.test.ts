@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixture } from '../testing/live';
 import { buildGraph } from './graph';
-import { KIND_ORDER, keyOf } from './keys';
+import { compareCodeUnits, KIND_ORDER, keyOf } from './keys';
 import { GraphReport, MapReport } from './schema';
 
 const self = buildGraph(fixture('self/graph.json', GraphReport));
@@ -15,11 +15,11 @@ describe('buildGraph', () => {
     const order = self.all.map(
       (d) => [KIND_ORDER.indexOf(d.entity.key.kind), d.entity.key.id] as const,
     );
-    const sorted = [...order].sort(
-      ([ka, ia], [kb, ib]) => ka - kb || (ia < ib ? -1 : ia > ib ? 1 : 0),
+    const sorted = order.toSorted(
+      ([kindA, idA], [kindB, idB]) => kindA - kindB || compareCodeUnits(idA, idB),
     );
     expect(order).toEqual(sorted);
-    const total = KIND_ORDER.reduce((n, k) => n + self.byKind(k).length, 0);
+    const total = KIND_ORDER.reduce((count, kind) => count + self.byKind(kind).length, 0);
     expect(total).toBe(self.all.length);
   });
 
@@ -35,9 +35,8 @@ describe('buildGraph', () => {
     const reads = self.outgoing('operation.run_check', 'reads');
     expect(reads.length).toBeGreaterThan(0);
     expect(reads).toEqual(all.filter((e) => e.rel === 'reads'));
-    for (const e of self.incoming('state.engine_session')) {
-      expect(keyOf(e.dst)).toBe('state.engine_session');
-    }
+    const targets = self.incoming('state.engine_session').map((edge) => keyOf(edge.dst));
+    expect(new Set(targets)).toEqual(new Set(['state.engine_session']));
   });
 
   it('lists child components through `parent` edges', () => {

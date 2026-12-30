@@ -37,10 +37,9 @@ use crate::ignore::collect_git_behavior_files;
 use crate::manifests::ManifestFacts;
 use crate::scan::{RepoScan, ScanOptions, render_scan_jsonl};
 pub use crate::session::cache::SharedEngineCache;
-use crate::session::cache::{
-    CheckCacheKey, CheckInputs, GitRevCache, LiveCache, SourceInputs, pins_digest,
-};
+use crate::session::cache::{CheckCacheKey, CheckInputs, GitRevCache, LiveCache, SourceInputs};
 use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
+use crate::spec_tree::SpecTree;
 use crate::vet::{VetOptions, VetReport};
 
 pub use self::reports::{
@@ -57,6 +56,16 @@ enum PinMode {
     Write,
     Preview,
     Migrate,
+}
+
+fn compile_error_detail(ws: &Workspace) -> Option<String> {
+    let summary = ws.compile_error_summary()?;
+    let noun = if ws.compile_errors().len() == 1 {
+        "error"
+    } else {
+        "errors"
+    };
+    Some(format!("`.ael/` compile {noun}:\n{summary}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,26 +346,22 @@ impl Engine {
                     return Ok(report);
                 }
             };
-        let cache_key = if prv_diags.is_empty() && !meta.has_active_changes {
-            pins_digest(&self.config.repo_root).map(|pins_digest| CheckCacheKey {
-                spec_fingerprint: meta.spec_fingerprint,
-                index_generation: meta.index_generation,
-                pins_digest,
-                base_oid: pinned_base.map(|oid| oid.as_str().to_owned()),
-                base_display: base.as_str().to_owned(),
-                strict: opts.strict,
-                allow_spec_edit: opts.allow_spec_edit,
-                incremental: opts.incremental,
-                review: opts.review,
-            })
-        } else {
-            None
-        };
+        let cache_key = (prv_diags.is_empty() && !meta.has_active_changes).then(|| CheckCacheKey {
+            spec: meta.spec,
+            index_generation: meta.index_generation,
+            base_oid: pinned_base.map(|oid| oid.as_str().to_owned()),
+            base_display: base.as_str().to_owned(),
+            strict: opts.strict,
+            allow_spec_edit: opts.allow_spec_edit,
+            incremental: opts.incremental,
+            review: opts.review,
+        });
         if let Some(key) = &cache_key
             && let Some(report) = self.live.cached_check(key)
         {
             return Ok(report);
         }
+        let pins = self.live.spec().pins();
         let CheckInputs {
             snapshot,
             workspace,
@@ -372,8 +377,8 @@ impl Engine {
             ownership,
             snapshot,
         )
-        .with_path_ignore(&config.exclude);
-        let pins = SpecDir::new(&self.config.repo_root).read_pins();
+        .with_path_ignore(&config.exclude)
+        .with_pins(pins.as_ref().ok().cloned().flatten());
         let (mut report, changed_files) = Self::evaluate_check_bound(
             &self.config.repo_root,
             &mut self.git_cache,
@@ -526,9 +531,6 @@ impl Engine {
             .map_err(
                 |err| match err.downcast::<crate::git::RevisionCompileError>() {
                     Ok(compile) => EngineError::Compile(compile.0),
-                    Err(err) if err.downcast_ref::<ael_kcl::KclError>().is_some() => {
-                        EngineError::Compile(err)
-                    }
                     Err(err) => EngineError::Git(err),
                 },
             )?;
@@ -550,7 +552,9 @@ impl Engine {
         let snapshot = git
             .revision_check_snapshot(&repo, &root_tree, repo_files, &ws.graph, &index)
             .map_err(EngineError::Git)?;
-        let pins = GitRepo::read_check_pins_in_tree(&ael_tree);
+        let pins = SpecTree::read_commit(&repo, &ael_tree)
+            .map_err(EngineError::Git)?
+            .pins();
         let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot)
             .with_pins(pins.as_ref().ok().cloned().flatten());
 
@@ -623,12 +627,9 @@ impl Engine {
                     .get_or_load_workspace(repo_root, rev)
                     .map_err(|err| format!("{err:#}"))
             };
-            workspace.and_then(|rev_ws| {
-                if let Some(summary) = rev_ws.compile_error_summary() {
-                    Err(format!("`.ael/` compile error(s):\n{summary}"))
-                } else {
-                    Ok(rev_ws.graph.clone())
-                }
+            workspace.and_then(|rev_ws| match compile_error_detail(rev_ws) {
+                Some(detail) => Err(detail),
+                None => Ok(rev_ws.graph.clone()),
             })
         });
 
@@ -1015,9 +1016,9 @@ impl Engine {
             .git_cache
             .workspace(&base_oid)
             .expect("base workspace loaded");
-        if let Some(msg) = base_workspace.compile_error_summary() {
+        if let Some(detail) = compile_error_detail(base_workspace) {
             return Err(EngineError::Compile(anyhow!(
-                "refusing to diff: base revision `{base}` has `.ael/` compile error(s):\n{msg}"
+                "refusing to diff: base revision `{base}` has {detail}"
             )));
         }
         if let Some(err) = missing
@@ -1038,9 +1039,9 @@ impl Engine {
             }
             None => self.live.workspace().unwrap_or(&empty),
         };
-        if let Some(msg) = target.compile_error_summary() {
+        if let Some(detail) = compile_error_detail(target) {
             return Err(EngineError::Compile(anyhow!(
-                "refusing to diff: head target `{head}` has `.ael/` compile error(s):\n{msg}"
+                "refusing to diff: head target `{head}` has {detail}"
             )));
         }
         let head_config = build_head_index_config(target)?;
@@ -1746,7 +1747,10 @@ impl Engine {
                 .len()
                 .checked_sub(5)
                 .filter(|&n| n > 0)
-                .map(|n| format!("\n  - ... and {n} more anchor/verifier error(s)"))
+                .map(|n| {
+                    let noun = if n == 1 { "error" } else { "errors" };
+                    format!("\n  - ... and {n} more anchor/verifier {noun}")
+                })
                 .unwrap_or_default();
             return Err(EngineError::Compile(anyhow!(
                 "refusing to {verb} `.ael/ael.pins` with unresolved anchors or verifiers:\n{}{extra}",
@@ -1765,7 +1769,6 @@ impl Engine {
         if !bound.index().has_source()
             && prior.is_some_and(|pin| {
                 pin.requires_source()
-                    || !pin.unknown_entities.is_empty()
                     || (!pin.entities.is_empty() && projection.pin.entities.is_empty())
             })
         {
@@ -1804,9 +1807,17 @@ impl Engine {
         delta.items.extend(
             prior
                 .into_iter()
-                .flat_map(|old| &old.unknown_entities)
+                .flat_map(|old| old.unknown_entities.keys())
                 .map(|key| {
                     format!("entity `{key}` (removed: AEL no longer has this kind of entity)")
+                }),
+        );
+        delta.items.extend(
+            prior
+                .into_iter()
+                .flat_map(|old| &old.removed_labels)
+                .map(|key| {
+                    format!("labels on `{key}` (removed: AEL no longer has `impl.Label` bindings)")
                 }),
         );
         if mode == PinMode::Migrate && prior != Some(snapshot) {

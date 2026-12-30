@@ -4,11 +4,13 @@
 // entity the reader is on. On a phone the row scrolls sideways on its own, never the window.
 import { CodeIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import { match } from 'ts-pattern';
 import { staticDemo } from '../ael/api';
 import { carried, shellSearch } from '../ael/search';
+import { atPerspective, useWorkbenchPerspectives } from '../app/perspective';
 import { useScope } from '../atoms';
-import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 import type { Subject } from './Explorer';
 
 /** Only the page a link leads to is current: the router's own match is by prefix. */
@@ -21,6 +23,18 @@ const TAB =
   't-label inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 focus-inset pointer-coarse:h-9';
 const tab = (current: boolean) =>
   `${TAB} ${current ? 'bg-invert text-on-invert' : 'text-secondary hover:bg-selection hover:text-ink'}`;
+
+/**
+ * `aria-current` of the Document tab: `page` on the document, `true` on an entity's spec, else
+ * unset.
+ */
+function documentCurrent(onDocument: boolean, onEntity: boolean): 'page' | 'true' | undefined {
+  return match({ onDocument, onEntity })
+    .returnType<'page' | 'true' | undefined>()
+    .with({ onDocument: true }, () => 'page')
+    .with({ onEntity: true }, () => 'true')
+    .otherwise(() => undefined);
+}
 
 export function Perspectives({
   subject,
@@ -47,7 +61,9 @@ export function Perspectives({
   useLayoutEffect(() => {
     const el = row.current;
     const current = el?.querySelector<HTMLElement>('[aria-current]');
-    if (el === null || current === null || current === undefined) return;
+    if (el === null || current === null || current === undefined) {
+      return;
+    }
     if (current.offsetLeft + current.offsetWidth > el.clientWidth + el.scrollLeft) {
       el.scrollLeft = current.offsetLeft + current.offsetWidth - el.clientWidth + 16;
     }
@@ -118,7 +134,7 @@ export function Perspectives({
               params={{ ws }}
               search={(prev) => ({ ...keep(prev), view: 'read' as const, at: entity })}
               // An entity's spec is a page of the document this leads to.
-              aria-current={system('read') ? 'page' : onEntity ? 'true' : undefined}
+              aria-current={documentCurrent(system('read'), onEntity)}
               className={className}
             >
               Document
@@ -157,18 +173,18 @@ export function Perspectives({
             .ael
           </Link>
         ))}
-        {extraPerspectives.map((p) =>
-          item(p.label, system(p.id), (className) => (
+        {extraPerspectives.map((perspective) =>
+          item(perspective.label, system(perspective.id), (className) => (
             <Link
               activeOptions={EXACT}
               to="/w/$ws"
               params={{ ws }}
-              search={(prev) => atPerspective(shellSearch.parse(prev), p, entity)}
-              aria-current={system(p.id) ? 'page' : undefined}
+              search={(prev) => atPerspective(shellSearch.parse(prev), perspective, entity)}
+              aria-current={system(perspective.id) ? 'page' : undefined}
               className={className}
             >
-              {p.icon}
-              {p.label}
+              {perspective.icon}
+              {perspective.label}
             </Link>
           )),
         )}

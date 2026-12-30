@@ -24,25 +24,24 @@ use ael_model::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
-use kcl_ast::ast::{ExternalPkg, Stmt};
+use kcl_ast::ast::ExternalPkg;
 use kcl_error::{Diagnostic as KclDiagnostic, Level as KclLevel, RenderedError};
-use kcl_parser::{ParseSession, load_program, parse_file_with_global_session};
+use kcl_parser::{
+    LoadProgramOptions, ParseMode, ParseSession, load_program, parse_file_with_global_session,
+};
 use kcl_runner::{ExecProgramArgs, execute};
 use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::KclError;
-use crate::anchors::add_missing_blocks;
+use crate::anchors::{add_missing_blocks, instrument_program};
 use crate::binds::{BindIndex, DecodedBinds, EvaluatedBind};
-use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
-    ContextKind, DiscoveredChange, DiscoveredContext, DiscoveredEntity, RegimeField,
-    SchemaHierarchy,
+    ContextKind, DiscoveredChange, DiscoveredContext, RegimeField, SchemaHierarchy,
 };
 use crate::edge_args::{Declaration, EdgeArgumentIndex};
 use crate::extern_refs::{ExternRefIndex, declared_schemas};
-use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
     reject_if_symlink, write_if_changed,
@@ -229,13 +228,31 @@ pub fn load_workspace_with_timeout(repo_root: &Path, timeout: Duration) -> Resul
 }
 
 /// Compile an `.ael/` directory end-to-end into a [`Workspace`] within `AEL_KCL_TIMEOUT_MS`
-/// (30 seconds by default). Portable workspaces reuse a persistent cache unless `AEL_NO_CACHE=1`.
+/// (30 seconds by default). Reads and writes `.gen/` inside `ael_dir`, so pass a private copy when
+/// another process can write there.
 ///
 /// # Errors
 /// Returns an error if workspace compilation fails, or [`KclError::CompileTimeout`]
 /// if the wall-clock budget expires before the result is available.
 pub fn load_workspace_from_ael_dir(ael_dir: &Path) -> Result<Workspace> {
     crate::timeout::load(ael_dir, crate::timeout::default_timeout())
+}
+
+pub(crate) fn compile_dir(ael_dir: &Path) -> Result<Workspace> {
+    WorkspaceLayout::discover(ael_dir)?.compile()
+}
+
+/// Write the schemas that editors resolve `import ael` against into `<ael_dir>/.gen/`. Does nothing
+/// on a read-only filesystem.
+///
+/// # Errors
+/// Returns an error if `ael_dir` holds a symlink, an invalid `kcl.mod`, an unknown pack or a
+/// dependency outside `ael_dir`.
+pub fn prepare_for_editors(ael_dir: &Path) -> Result<()> {
+    match WorkspaceLayout::discover(ael_dir)?.prepare() {
+        Err(err) if !is_readonly_io(&err) => Err(err),
+        _ => Ok(()),
+    }
 }
 
 /// Load optional custom `[ael] ignore` globs from `<ael_dir>/kcl.mod` (empty when absent).
@@ -263,6 +280,7 @@ struct LiveEvalBundle {
     systems: Vec<(Value, PathBuf, SourceLoc)>,
     terms: Vec<(Value, PathBuf, SourceLoc)>,
     entities: Vec<Value>,
+    entity_locs: Vec<Option<SourceLoc>>,
     binds: Vec<EvaluatedBind>,
 }
 
@@ -278,7 +296,7 @@ const CHANGES_SELECTOR: &str = "ael_changes";
 
 impl WorkspaceLayout {
     /// Compile this discovered workspace end-to-end through the 3-pass KCL pipeline.
-    pub(crate) fn compile(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
+    pub(crate) fn compile(self) -> Result<Workspace> {
         let mut layout = self;
         let settings = layout.manifest.take_index_settings()?;
         if layout.is_empty() {
@@ -291,14 +309,14 @@ impl WorkspaceLayout {
         // Reject unknown packs before preparing any generated packages.
         let packs = layout.manifest.enabled_packs()?;
         let root = layout.ael_dir.clone();
-        let mut ws = layout.compile_graph(snapshot)?;
+        let mut ws = layout.compile_graph()?;
         ws.packs = packs;
         ws.settings = settings;
         relativize_workspace_locs(&mut ws, &root);
         Ok(ws)
     }
 
-    fn compile_graph(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
+    fn compile_graph(self) -> Result<Workspace> {
         // Pass 1: Parse `.ael/ext/**/*.k` + live entity `.k` files once with `kcl-parser`,
         // and separately parse `.ael/changes/**/*.k` so import isolation covers every authored
         // file while keeping `change_files` out of Pass-1 live entity discovery.
@@ -318,25 +336,10 @@ impl WorkspaceLayout {
             return Ok(Workspace::from_diagnostics(diagnostics));
         }
 
-        if let Some(snapshot) = &snapshot {
-            let mut explicit = self.manifest.dep_paths();
-            if !self.manifest.ael.packs.is_empty() {
-                explicit.insert("packs".into(), Path::new(".gen/packs"));
-            }
-            // Collectors and the embedded ontology import `ael` even in workspaces
-            // whose authored modules have no imports.
-            anyhow::ensure!(snapshot.vendor_empty || explicit.contains_key("ael"));
-            anyhow::ensure!(
-                !live_and_ext
-                    .modules
-                    .iter()
-                    .chain(&changes.modules)
-                    .any(|parsed| uses_ambient_kcl(parsed, &explicit, snapshot.vendor_empty)),
-                "non-portable KCL import"
-            );
-        }
-
-        let hierarchy = SchemaHierarchy::from_modules(&live_and_ext.modules);
+        let hierarchy = SchemaHierarchy::from_workspace_modules(
+            &self.ael_dir,
+            live_and_ext.modules.iter().chain(&changes.modules),
+        );
         let discovered_context = hierarchy.discover_context(
             live_and_ext
                 .modules
@@ -358,87 +361,111 @@ impl WorkspaceLayout {
             .map(|item| (item.loc.clone(), item.key.clone()))
             .collect();
 
-        let mut failed_live_dirs: BTreeSet<PathBuf> = live_and_ext
-            .failed_files
-            .iter()
-            .filter(|path| self.live_files.contains(path))
-            .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf())
-            .collect();
-        let mut invalid_files = SchemaHierarchy::check_bind_placement(
+        let mut failed_files = live_and_ext.failed_files;
+        failed_files.extend(SchemaHierarchy::check_bind_placement(
             &live_and_ext.modules,
             self.manifest.dep_paths().get("packs").copied(),
             &self.manifest.enabled_packs()?,
             &mut diagnostics,
-        );
+        ));
+        failed_files.extend(SchemaHierarchy::check_reserved_ael_names(
+            &live_and_ext.modules,
+            &mut diagnostics,
+        ));
+        failed_files.extend(hierarchy.check_id_overrides(&live_and_ext.modules, &mut diagnostics));
         for parsed in &live_and_ext.modules {
             let found = invalid_steps(parsed, &hierarchy);
             if !found.is_empty() {
-                invalid_files.insert(parsed.path.clone());
+                failed_files.insert(parsed.path.clone());
                 diagnostics.extend(found);
             }
         }
-        failed_live_dirs.extend(
-            invalid_files
-                .iter()
-                .filter(|path| self.live_files.contains(path))
-                .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf()),
-        );
-
-        if let Some(snapshot) = &snapshot {
-            // Keep the live compiler's editor packages and validation on a miss; skip when
-            // `.ael/` is mounted read-only.
-            if let Err(err) = snapshot.live.clone().prepare()
-                && !is_readonly_io(&err)
-            {
-                return Err(err);
-            }
+        let ext_failed = failed_files
+            .iter()
+            .any(|path| self.ext_files.contains(path));
+        if ext_failed {
+            failed_files
+                .extend(hierarchy.files_importing_ext(&live_and_ext.modules, &self.ael_dir));
         }
-        let mut prepared = self.prepare()?;
-        prepared.portable = snapshot.is_some();
+        let mut failed_live_dirs: BTreeSet<PathBuf> = failed_files
+            .iter()
+            .filter(|path| self.live_files.contains(path))
+            .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf())
+            .collect();
+
+        let mut failed_change_files = changes.failed_files.clone();
+        failed_change_files.extend(SchemaHierarchy::check_reserved_ael_names(
+            &changes.modules,
+            &mut diagnostics,
+        ));
+        if ext_failed {
+            failed_change_files
+                .extend(hierarchy.files_importing_ext(&changes.modules, &self.ael_dir));
+        }
+
+        let prepared = self.prepare()?;
 
         // Pass 2: Evaluate live entity directories (excluding `.gen/**`, `ext/**`, `changes/**`).
         let mut bundle =
             prepared.evaluate_live(&entity_by_loc, &mut failed_live_dirs, &mut diagnostics)?;
 
-        bundle.split_binds(&bind_index, &prepared.layout.ael_dir, &mut diagnostics);
+        let unknown_loc = SourceLoc {
+            file: prepared.layout.ael_dir.clone(),
+            line: 1,
+        };
+        let discovered_locs: BTreeMap<EntityKey, SourceLoc> = discovered
+            .iter()
+            .map(|item| (item.key.clone(), item.loc.clone()))
+            .collect();
 
-        let references =
-            ReferenceIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
+        bundle.split_binds(
+            &bind_index,
+            &discovered_locs,
+            &unknown_loc,
+            &mut diagnostics,
+        );
+
+        let references = ReferenceIndex::from_modules(
+            &prepared.layout.ael_dir,
+            live_and_ext.modules.iter().chain(&changes.modules),
+        );
         let reference_checks = ReferenceChecks {
             edge_arguments: EdgeArgumentIndex::from_modules(
                 live_and_ext.modules.iter().chain(&changes.modules),
             ),
             extern_refs: ExternRefIndex::new(&references, declared_schemas(&bundle.entities)),
         };
-        diagnostics.extend(reference_checks.extern_refs.literal_mismatches());
         bundle.check_references(
             &reference_checks,
-            &discovered,
-            &prepared.layout.ael_dir,
+            &discovered_locs,
+            &unknown_loc,
             &mut diagnostics,
         );
         bundle.check_phases(
             &PhaseIndex::from_modules(&live_and_ext.modules),
-            &discovered,
-            &prepared.layout.ael_dir,
+            &discovered_locs,
+            &unknown_loc,
             &mut diagnostics,
         );
 
         let failed_dir_keys: BTreeSet<EntityKey> = if failed_live_dirs.is_empty() {
             BTreeSet::new()
         } else {
-            discovered
+            discovered_locs
                 .iter()
-                .filter(|item| {
-                    let dir = item.loc.file.parent().unwrap_or(&prepared.layout.ael_dir);
+                .filter(|(_, loc)| {
+                    let dir = loc.file.parent().unwrap_or(&prepared.layout.ael_dir);
                     failed_live_dirs.contains(dir)
                 })
-                .map(|item| item.key.clone())
+                .map(|(key, _)| key.clone())
                 .collect()
         };
 
-        let declarations =
-            bundle.decode(discovered, discovered_context, &prepared.layout.ael_dir)?;
+        let declarations = bundle.decode(
+            &discovered_locs,
+            discovered_context,
+            &prepared.layout.ael_dir,
+        )?;
         // A directory that failed to evaluate may hold the only guarantee that uses a field.
         if failed_live_dirs.is_empty() {
             diagnostics.extend(unused_regime_fields(regime_fields, &declarations.entities));
@@ -448,7 +475,7 @@ impl WorkspaceLayout {
 
         // Pass 3: Evaluate active change files with `.gen/ael` in scope.
         let active_changes = prepared.evaluate_changes(
-            &changes.failed_files,
+            &failed_change_files,
             hierarchy.discover_changes(&changes.modules),
             &entity_by_loc,
             &references,
@@ -563,38 +590,6 @@ fn unused_regime_fields(declared: Vec<RegimeField>, entities: &[Entity]) -> Vec<
         .collect()
 }
 
-fn uses_ambient_kcl(
-    parsed: &ParsedModule,
-    explicit: &BTreeMap<String, &Path>,
-    vendor_empty: bool,
-) -> bool {
-    parsed.module.body.iter().any(|stmt| {
-        let Stmt::Import(import) = &stmt.node else {
-            return false;
-        };
-        let import_path = KclImportPath::new(import.path.node.as_str());
-        let Some(root) = import_path.root_package() else {
-            return !vendor_empty;
-        };
-        // Ambient KCL builtins can produce host/time-dependent output even when a local
-        // directory or `kcl.mod` dependency shares the same name (KCL resolves builtins first);
-        // unmapped packages fall back to KCL's ambient vendor directory when non-empty.
-        matches!(
-            root,
-            "manifests"
-                | "datetime"
-                | "yaml"
-                | "json"
-                | "crypto"
-                | "file"
-                | "template"
-                | "runtime"
-                | "net"
-                | "kcl_plugin"
-        ) || (!vendor_empty && !KCL_STDLIB_PACKAGES.contains(&root) && !explicit.contains_key(root))
-    })
-}
-
 enum KclExecOutput {
     Json(String),
     Diagnostics(Vec<Diagnostic>),
@@ -619,6 +614,10 @@ const ENTITIES: Collection = Collection {
 };
 /// Ids of every `ael.Extern` in [`ENTITIES`], including instances of repo-local subclasses.
 const EXTERN_IDS: &str = "extern_ids";
+/// Authored `<file>:<line>` provenance stamped onto every entity instantiation in memory.
+const ENTITY_LOCS: &str = "entity_locs";
+/// Constructor-sealed `id` stamped onto every core entity schema (and arg-taking subclass).
+const ENTITY_CTOR_IDS: &str = "entity_ctor_ids";
 
 fn live_collector() -> String {
     let mut bundle = format!("import ael\n\n{LIVE_BUNDLE_SELECTOR} = {{\n");
@@ -628,6 +627,14 @@ fn live_collector() -> String {
     let _ = writeln!(
         bundle,
         "    {EXTERN_IDS} = [e.id for e in ael.Extern.instances(True)]"
+    );
+    let _ = writeln!(
+        bundle,
+        "    {ENTITY_LOCS} = [e.__ael_loc for e in ael.Entity.instances(True)]"
+    );
+    let _ = writeln!(
+        bundle,
+        "    {ENTITY_CTOR_IDS} = [e.__ael_ctor_id for e in ael.Entity.instances(True)]"
     );
     bundle.push_str("}\n");
     bundle
@@ -703,13 +710,24 @@ impl PreparedWorkspace {
             reason = "kcl_runner::execute requires ParseSessionRef (Arc<ParseSession>)"
         )]
         let sess = Arc::new(ParseSession::default());
-        let mut opts = args.get_load_program_options();
-        if self.portable {
-            opts.vendor_dirs.clear();
-        }
+        // `Default` and `get_load_program_options` would create `~/.kcl/kpm`, whose packages are
+        // not part of `.ael/`.
+        let opts = LoadProgramOptions {
+            work_dir: args.work_dir.clone().unwrap_or_default(),
+            vendor_dirs: Vec::new(),
+            package_maps: args.get_package_maps_from_external_pkg(),
+            k_code_list: Vec::new(),
+            mode: ParseMode::ParseComments,
+            load_packages: true,
+            load_plugins: false,
+            preserve_symlink_paths: false,
+        };
         let result =
             load_program(sess.clone(), &args.get_files(), Some(opts), None).and_then(|loaded| {
                 add_missing_blocks(&loaded.program);
+                if selector == LIVE_BUNDLE_SELECTOR {
+                    instrument_program(&loaded.program, &self.layout.ael_dir);
+                }
                 execute(sess, loaded.program, &args)
             });
         match result {
@@ -808,8 +826,35 @@ impl PreparedWorkspace {
                     .transpose()
                     .context("decoding `ael.Extern` ids from KCL output")?
                     .unwrap_or_default();
-                mark_externs(&mut arr, &extern_ids, entity_by_loc, &dir_loc, diagnostics);
+                let raw_locs: Vec<Option<String>> = obj
+                    .remove(ENTITY_LOCS)
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .context("decoding entity provenance locations from KCL output")?
+                    .unwrap_or_default();
+                let mut ctor_ids: Vec<Option<String>> = obj
+                    .remove(ENTITY_CTOR_IDS)
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .context("decoding entity constructor ids from KCL output")?
+                    .unwrap_or_default();
+                let mut locs: Vec<Option<SourceLoc>> = raw_locs
+                    .into_iter()
+                    .map(|raw| raw.as_deref().and_then(parse_runtime_loc))
+                    .collect();
+                locs.resize(arr.len(), None);
+                ctor_ids.resize(arr.len(), None);
+                mark_externs(
+                    &mut arr,
+                    &locs,
+                    &extern_ids,
+                    entity_by_loc,
+                    &dir_loc,
+                    diagnostics,
+                );
+                validate_ctor_ids(&arr, &locs, &ctor_ids, &dir_loc, diagnostics);
                 combined.entities.extend(arr);
+                combined.entity_locs.extend(locs);
             }
         }
 
@@ -873,8 +918,8 @@ impl PreparedWorkspace {
                 reference_checks.run(&mut val, &declaration, diagnostics);
                 let mut chg: Change = serde_json::from_value(val)
                     .with_context(|| format!("deserializing Change from {}", file.display()))?;
-                let waiver_lines = site.as_ref().map_or(&[][..], |site| &site.waiver_lines);
-                chg.locs = change_locs(&chg, loc, waiver_lines, references);
+                let waiver_spans = site.as_ref().map_or(&[][..], |site| &site.waiver_spans);
+                chg.locs = change_locs(&chg, loc, waiver_spans, references);
                 if !seen_ids.insert(chg.id.clone()) {
                     diagnostics.push(
                         Diagnostic::new(
@@ -892,6 +937,39 @@ impl PreparedWorkspace {
     }
 }
 
+/// Reject any entity whose evaluated `id` differs from the constructor-sealed `__ael_ctor_id`.
+/// Catches config-union overrides such as `_base | { id = "spoofed" }` that bypass static
+/// `SchemaExpr` checks.
+fn validate_ctor_ids(
+    entities: &[Value],
+    locs: &[Option<SourceLoc>],
+    ctor_ids: &[Option<String>],
+    fallback_loc: &SourceLoc,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for ((value, runtime_loc), ctor_id) in entities.iter().zip(locs).zip(ctor_ids) {
+        let Some(expected) = ctor_id.as_deref() else {
+            continue;
+        };
+        let Some(actual) = value.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if actual == expected {
+            continue;
+        }
+        let loc = runtime_loc.as_ref().unwrap_or(fallback_loc);
+        let mut diag = Diagnostic::new(
+            Rule::SpecSchema,
+            format!("`id` must equal constructor id `{expected}`, got `{actual}`"),
+        )
+        .with_loc(Some(loc.clone()));
+        if let Ok(key) = EntityKey::deserialize(value) {
+            diag = diag.with_entity(key);
+        }
+        diagnostics.push(diag);
+    }
+}
+
 impl LiveEvalBundle {
     /// Move `binds` out of every entity, so that no later pass sees them as entity fields.
     ///
@@ -899,21 +977,22 @@ impl LiveEvalBundle {
     fn split_binds(
         &mut self,
         index: &BindIndex,
-        ael_dir: &Path,
+        discovered_locs: &BTreeMap<EntityKey, SourceLoc>,
+        unknown_loc: &SourceLoc,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        let unknown_loc = SourceLoc {
-            file: ael_dir.to_path_buf(),
-            line: 1,
-        };
         let mut seen = BTreeSet::new();
-        for value in &mut self.entities {
+        for (value, runtime_loc) in self.entities.iter_mut().zip(&self.entity_locs) {
             let Ok(key) = EntityKey::deserialize(&*value) else {
                 continue;
             };
             if seen.insert(key.clone()) {
+                let fallback = runtime_loc
+                    .as_ref()
+                    .or_else(|| discovered_locs.get(&key))
+                    .unwrap_or(unknown_loc);
                 self.binds
-                    .extend(index.split(value, &key, &unknown_loc, diagnostics));
+                    .extend(index.split(value, &key, fallback, diagnostics));
             } else if let Some(fields) = value.as_object_mut() {
                 fields.remove("binds");
             }
@@ -927,26 +1006,22 @@ impl LiveEvalBundle {
     fn check_references(
         &mut self,
         checks: &ReferenceChecks<'_>,
-        discovered: &[DiscoveredEntity],
-        ael_dir: &Path,
+        discovered_locs: &BTreeMap<EntityKey, SourceLoc>,
+        unknown_loc: &SourceLoc,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        let entity_locs: BTreeMap<&EntityKey, &SourceLoc> = discovered
-            .iter()
-            .map(|item| (&item.key, &item.loc))
-            .collect();
-        let unknown_loc = SourceLoc {
-            file: ael_dir.to_path_buf(),
-            line: 1,
-        };
-        for value in &mut self.entities {
+        for (value, runtime_loc) in self.entities.iter_mut().zip(&self.entity_locs) {
             let Ok(key) = EntityKey::deserialize(&*value) else {
                 continue;
             };
+            let loc = runtime_loc
+                .as_ref()
+                .or_else(|| discovered_locs.get(&key))
+                .unwrap_or(unknown_loc);
             let declaration = Declaration {
                 label: key.to_string(),
                 entity: Some(&key),
-                loc: entity_locs.get(&key).copied().unwrap_or(&unknown_loc),
+                loc,
             };
             checks.run(value, &declaration, diagnostics);
         }
@@ -956,37 +1031,37 @@ impl LiveEvalBundle {
     fn check_phases(
         &mut self,
         phases: &PhaseIndex,
-        discovered: &[DiscoveredEntity],
-        ael_dir: &Path,
+        discovered_locs: &BTreeMap<EntityKey, SourceLoc>,
+        unknown_loc: &SourceLoc,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        let unknown_loc = SourceLoc {
-            file: ael_dir.to_path_buf(),
-            line: 1,
-        };
-        for value in &mut self.entities {
+        let known_states: BTreeSet<(&Path, u64)> = discovered_locs
+            .iter()
+            .filter(|(key, _)| key.kind == EntityKind::State)
+            .map(|(_, loc)| (loc.file.as_path(), loc.line))
+            .collect();
+        for (value, runtime_loc) in self.entities.iter_mut().zip(&self.entity_locs) {
             let Ok(key) = EntityKey::deserialize(&*value) else {
                 continue;
             };
-            let declared = discovered
-                .iter()
-                .find(|item| item.key == key)
-                .map(|item| &item.loc);
-            phases.check(value, &key, declared, &unknown_loc, diagnostics);
+            let declared = runtime_loc.as_ref().or_else(|| discovered_locs.get(&key));
+            phases.check(
+                value,
+                &key,
+                declared,
+                &known_states,
+                unknown_loc,
+                diagnostics,
+            );
         }
     }
 
     fn decode(
         self,
-        discovered: Vec<DiscoveredEntity>,
+        discovered_locs: &BTreeMap<EntityKey, SourceLoc>,
         discovered_context: Vec<DiscoveredContext>,
         ael_dir: &Path,
     ) -> Result<CompiledDeclarations> {
-        let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
-            .into_iter()
-            .map(|item| (item.key, item.loc))
-            .collect();
-
         let mut context_locs: ContextLocPool = BTreeMap::new();
         for item in discovered_context {
             let dir = item.loc.file.parent().unwrap_or(ael_dir).to_path_buf();
@@ -1035,13 +1110,13 @@ impl LiveEvalBundle {
         }
 
         let mut entities = Vec::with_capacity(self.entities.len());
-        for val in self.entities {
+        for (val, runtime_loc) in self.entities.into_iter().zip(self.entity_locs) {
             let Value::Object(raw) = val else {
                 continue;
             };
             let mut entity = Entity::from_raw_map(raw)
                 .map_err(|err| anyhow!("decoding entity from KCL output: {err}"))?;
-            entity.loc = loc_map.remove(&entity.key);
+            entity.loc = runtime_loc.or_else(|| discovered_locs.get(&entity.key).cloned());
             entities.push(entity);
         }
 
@@ -1104,7 +1179,7 @@ fn unresolved_reference_locs(
         .filter_map(|(src, rel, dst)| {
             let declaration = declared.get(src).copied().flatten()?;
             let loc = references
-                .locate(&dst, rel.as_str(), declaration, declaration.line)?
+                .locate(&dst, rel.as_str(), declaration, declaration.line, None)?
                 .clone();
             let src = src.clone();
             Some((Edge { src, rel, dst }, loc))
@@ -1132,44 +1207,55 @@ fn claim_change(
 
 /// Authored lines of `change`, declared at `declaration`.
 ///
-/// `waiver_lines` holds the line of each authored entry of `waivers`. When their number differs
-/// from the evaluated one, as with a comprehension, a waiver has the line of the declaration.
+/// `waiver_spans` holds the inclusive `(start, end)` line span of each authored entry of `waivers`.
+/// When their number differs from the evaluated one, as with a comprehension, a waiver has the line
+/// of the declaration.
 fn change_locs(
     change: &Change,
     declaration: &SourceLoc,
-    waiver_lines: &[u64],
+    waiver_spans: &[(u64, u64)],
     references: &ReferenceIndex,
 ) -> ChangeLocs {
-    let locate = |targets: &[EntityKey], field: &str, from: u64| {
+    let locate = |targets: &[EntityKey], field: &str, from: u64, until: Option<u64>| {
         targets
             .iter()
             .filter_map(|target| {
-                let loc = references.locate(target, field, declaration, from)?;
+                let loc = references.locate(target, field, declaration, from, until)?;
                 Some((target.clone(), loc.clone()))
             })
             .collect()
     };
-    let has_lines = waiver_lines.len() == change.waivers.len();
+    let has_lines = waiver_spans.len() == change.waivers.len();
     let waivers = change.waivers.iter().enumerate().map(|(index, waiver)| {
-        let line = if has_lines {
-            waiver_lines[index]
+        let (start, until) = if has_lines {
+            let (start, end) = waiver_spans[index];
+            (start, Some(end))
         } else {
-            declaration.line
+            (declaration.line, None)
         };
         WaiverLocs {
             declaration: Some(SourceLoc {
                 file: declaration.file.clone(),
-                line,
+                line: start,
             }),
-            scope: locate(&waiver.scope, "scope", line),
+            scope: locate(&waiver.scope, "scope", start, until),
         }
     });
     ChangeLocs {
         declaration: Some(declaration.clone()),
-        motivated_by: locate(&change.motivated_by, "motivated_by", declaration.line),
-        deprecates: locate(&change.deprecates, "deprecates", declaration.line),
+        motivated_by: locate(&change.motivated_by, "motivated_by", declaration.line, None),
+        deprecates: locate(&change.deprecates, "deprecates", declaration.line, None),
         waivers: waivers.collect(),
     }
+}
+
+fn parse_runtime_loc(raw: &str) -> Option<SourceLoc> {
+    let (file, line) = raw.rsplit_once(':')?;
+    let line = line.parse::<u64>().ok()?.max(1);
+    Some(SourceLoc {
+        file: PathBuf::from(file),
+        line,
+    })
 }
 
 /// Set `external` on every raw component, `true` iff its id is in `extern_ids`.
@@ -1178,12 +1264,17 @@ fn change_locs(
 /// have its value overwritten, so that is reported as [`Rule::SpecSchema`].
 fn mark_externs(
     entities: &mut [Value],
+    runtime_locs: &[Option<SourceLoc>],
     extern_ids: &BTreeSet<String>,
     entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
     fallback_loc: &SourceLoc,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for raw in entities.iter_mut().filter_map(Value::as_object_mut) {
+    for (raw, runtime_loc) in entities
+        .iter_mut()
+        .zip(runtime_locs)
+        .filter_map(|(val, loc)| Some((val.as_object_mut()?, loc)))
+    {
         if raw.get("kind").and_then(Value::as_str) != Some(EntityKind::Component.as_str()) {
             continue;
         }
@@ -1196,15 +1287,17 @@ fn mark_externs(
             let declared = entity_by_loc
                 .iter()
                 .find(|(_, key)| key.kind == EntityKind::Component && key.id.as_str() == id);
+            let loc = runtime_loc
+                .clone()
+                .or_else(|| declared.map(|(loc, _)| loc.clone()))
+                .unwrap_or_else(|| fallback_loc.clone());
             let mut diag = Diagnostic::new(
                 Rule::SpecSchema,
                 format!(
                     "`component.{id}` sets the reserved field `external`. Declare a dependency outside this repository with `ael.Extern`."
                 ),
             )
-            .with_loc(Some(
-                declared.map_or_else(|| fallback_loc.clone(), |(loc, _)| loc.clone()),
-            ));
+            .with_loc(Some(loc));
             if let Some((_, key)) = declared {
                 diag = diag.with_entity(key.clone());
             }
@@ -1486,10 +1579,6 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     let Some(repo_root) = ael_dir.parent() else {
         return;
     };
-    relativize_workspace_locs_against(ws, repo_root);
-}
-
-pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &Path) {
     if let Some(sys) = ws.context.system.as_mut()
         && let Some(loc) = sys.loc.as_mut()
     {
@@ -1529,7 +1618,7 @@ pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &
 }
 
 /// True when `err` was caused by a permission-denied or read-only-filesystem write.
-pub(crate) fn is_readonly_io(err: &anyhow::Error) -> bool {
+fn is_readonly_io(err: &anyhow::Error) -> bool {
     err.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
@@ -1603,7 +1692,7 @@ ael.Component("core") {{
             fs::write(report.ael_dir.join("system.k"), spec).unwrap();
             let compile = || {
                 let layout = WorkspaceLayout::discover(&report.ael_dir).unwrap();
-                let ws = layout.compile(None).unwrap();
+                let ws = layout.compile().unwrap();
                 assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
                 assert_eq!(ws.graph.entities.len(), 1);
                 assert_eq!(ws.graph.impl_bindings.len(), 1);

@@ -3,19 +3,16 @@
 // page, files the envelope grounds open their edit contract. Badges are stamps.
 // Unrecognised lines render verbatim.
 import { Link } from '@tanstack/react-router';
-import { Fragment, type ReactNode } from 'react';
+import { clsx } from 'clsx';
+import type { ReactNode } from 'react';
+import { Fragment } from 'react';
 import { parseKey } from '../ael/keys';
 import { carried, shellSearch } from '../ael/search';
-import { FileLink, PAIR, PAIR_LABEL, PAIRS, Path, Stamp, type StampTone, useScope } from '../atoms';
+import type { StampTone } from '../atoms';
+import { FileLink, PAIR, PAIR_LABEL, PAIRS, Path, Stamp, useScope } from '../atoms';
 import { SourceLines } from '../document/SourceSnippet';
-import {
-  locationOf,
-  type MarkdownBlock,
-  markdownSections,
-  parseMarkdown,
-  parseSpans,
-  type Span,
-} from './markdown';
+import type { MarkdownBlock, Span } from './markdown';
+import { locationOf, markdownSections, parseMarkdown, parseSpans } from './markdown';
 
 interface MarkdownViewProps {
   markdown: string;
@@ -26,15 +23,18 @@ interface MarkdownViewProps {
 export function MarkdownView({ markdown, files }: MarkdownViewProps) {
   const sections = markdownSections(parseMarkdown(markdown));
   return (
-    <div className={`${PAIRS} flex flex-col gap-6`}>
-      {sections.map((s) => (
+    <div className={clsx(PAIRS, 'flex flex-col gap-6')}>
+      {sections.map((section) => (
         // `##` titles are unique in a report; the untitled head comes first.
         <section
-          key={s.title ?? ''}
-          className={`flex flex-col gap-1.5 ${s.title === null ? '' : 'border-resting border-t pt-3'}`}
+          key={section.title ?? ''}
+          className={clsx(
+            'flex flex-col gap-1.5',
+            section.title !== null && 'border-resting border-t pt-3',
+          )}
         >
-          {s.title !== null && <h2 className="t-caps">{s.title}</h2>}
-          <Blocks blocks={s.blocks} files={files} />
+          {section.title !== null && <h2 className="t-caps">{section.title}</h2>}
+          <Blocks blocks={section.blocks} files={files} />
         </section>
       ))}
     </div>
@@ -50,39 +50,39 @@ function Blocks({
 }) {
   const out: ReactNode[] = [];
   let snippetAt: { file: string; start: number } | undefined;
-  blocks.forEach((b, i) => {
+  blocks.forEach((block, i) => {
     const key = i;
-    switch (b.kind) {
+    switch (block.kind) {
       case 'blank':
         return;
       case 'heading': {
         // `#### `anchor` (`file:12-40`)`: the location of the snippet below.
-        const loc = parseSpans(b.text)
+        const loc = parseSpans(block.text)
           .flatMap((s) => (s.kind === 'code' ? [locationOf(s.text)] : []))
           .find((l) => l !== null);
         snippetAt = loc === undefined || loc === null ? undefined : loc;
-        const cls = b.level === 1 ? 't-subtitle' : b.level === 3 ? 't-label pt-2' : 't-mono-s pt-1';
+        const cls = HEADING_CLASS[block.level];
         out.push(
-          <MarkdownHeading key={key} level={b.level} className={cls}>
-            <Spans text={b.text} files={files} />
+          <MarkdownHeading key={key} level={block.level} className={cls}>
+            <Spans text={block.text} files={files} />
           </MarkdownHeading>,
         );
         return;
       }
       case 'field':
         out.push(
-          <p key={key} className={`${PAIR} @min-[480px]:items-baseline`}>
-            <span className={`t-label ${PAIR_LABEL}`}>{b.label}</span>
+          <p key={key} className={clsx(PAIR, '@min-[480px]:items-baseline')}>
+            <span className={clsx('t-label', PAIR_LABEL)}>{block.label}</span>
             <span className="t-body min-w-0">
-              <Spans text={b.text} files={files} />
+              <Spans text={block.text} files={files} />
             </span>
           </p>,
         );
         return;
       case 'item':
         out.push(
-          <p key={key} className="t-body flex gap-2" style={{ paddingLeft: b.depth * 18 }}>
-            {b.depth === 0 ? (
+          <p key={key} className="t-body flex gap-2" style={{ paddingLeft: block.depth * 18 }}>
+            {block.depth === 0 ? (
               <span aria-hidden className="text-tertiary">
                 –
               </span>
@@ -90,19 +90,19 @@ function Blocks({
               <span aria-hidden className="mt-[9px] size-[3px] shrink-0 bg-tertiary" />
             )}
             <span className="min-w-0">
-              <Spans text={b.text} files={files} />
+              <Spans text={block.text} files={files} />
             </span>
           </p>,
         );
         return;
       case 'code': {
-        const lines = b.body.split('\n');
+        const lines = block.body.split('\n');
         out.push(
           <div key={key} className="bg-panel px-3 py-2">
-            {snippetAt !== undefined ? (
-              <SourceLines file={snippetAt.file} start={snippetAt.start} lines={lines} />
+            {snippetAt === undefined ? (
+              <pre className="t-mono-s overflow-x-auto whitespace-pre">{block.body}</pre>
             ) : (
-              <pre className="t-mono-s overflow-x-auto whitespace-pre">{b.body}</pre>
+              <SourceLines file={snippetAt.file} start={snippetAt.start} lines={lines} />
             )}
           </div>,
         );
@@ -112,27 +112,36 @@ function Blocks({
       case 'note':
         out.push(
           <p key={key} className="t-note">
-            <Spans text={b.text} files={files} />
+            <Spans text={block.text} files={files} />
           </p>,
         );
         return;
       case 'quote':
         out.push(
           <p key={key} className="t-body border-ink border-l-[3px] pl-3">
-            <Spans text={b.text} files={files} />
+            <Spans text={block.text} files={files} />
           </p>,
         );
         return;
       case 'text':
         out.push(
           <p key={key} className="t-body whitespace-pre-wrap">
-            <Spans text={b.text} files={files} />
+            <Spans text={block.text} files={files} />
           </p>,
         );
     }
   });
   return <>{out}</>;
 }
+
+const HEADING_CLASS = {
+  1: 't-subtitle',
+  2: 't-mono-s pt-1',
+  3: 't-label pt-2',
+  4: 't-mono-s pt-1',
+} as const;
+
+const HEADING_TAG_LEVEL = { 1: 2, 2: 3, 3: 4, 4: 5 } as const;
 
 /** A heading of the payload, one level under the page's own (`#` is an h2 here). */
 function MarkdownHeading({
@@ -144,10 +153,8 @@ function MarkdownHeading({
   className: string;
   children: ReactNode;
 }) {
-  if (level === 1) return <h2 className={className}>{children}</h2>;
-  if (level === 2) return <h3 className={className}>{children}</h3>;
-  if (level === 3) return <h4 className={className}>{children}</h4>;
-  return <h5 className={className}>{children}</h5>;
+  const Tag = `h${HEADING_TAG_LEVEL[level]}` as const;
+  return <Tag className={className}>{children}</Tag>;
 }
 
 const BADGE_TONE: [RegExp, StampTone][] = [
@@ -164,10 +171,10 @@ function Badge({ text }: { text: string }) {
 function Spans({ text, files }: { text: string; files: ReadonlySet<string> }) {
   return (
     <>
-      {parseSpans(text).map((s, i) => (
+      {parseSpans(text).map((span, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: spans of one line, in order
         <Fragment key={i}>
-          <SpanView span={s} files={files} />
+          <SpanView span={span} files={files} />
         </Fragment>
       ))}
     </>
@@ -197,7 +204,9 @@ function SpanView({ span, files }: { span: Span; files: ReadonlySet<string> }) {
 /** A code span: a graph key, a grounded file or location, or plain mono. */
 function CodeToken({ text, files }: { text: string; files: ReadonlySet<string> }) {
   const { graph } = useScope();
-  if (parseKey(text) !== null && graph.get(text) !== undefined) return <KeyLink entityKey={text} />;
+  if (parseKey(text) !== null && graph.get(text) !== undefined) {
+    return <KeyLink entityKey={text} />;
+  }
   const loc = locationOf(text);
   if (loc !== null && files.has(loc.file)) {
     return (
@@ -209,7 +218,9 @@ function CodeToken({ text, files }: { text: string; files: ReadonlySet<string> }
     );
   }
   const file = text.startsWith('file:') ? text.slice(5) : text;
-  if (files.has(file)) return <FileLink path={file} className="t-mono" />;
+  if (files.has(file)) {
+    return <FileLink path={file} className="t-mono" />;
+  }
   return <Path path={text} soft className="t-mono" />;
 }
 
@@ -217,7 +228,9 @@ function CodeToken({ text, files }: { text: string; files: ReadonlySet<string> }
 function KeyLink({ entityKey }: { entityKey: string }) {
   const { ws, links } = useScope();
   const cls = 't-mono underline decoration-accent decoration-1 underline-offset-[3px]';
-  if (links === 'inert') return <span className={cls}>{entityKey}</span>;
+  if (links === 'inert') {
+    return <span className={cls}>{entityKey}</span>;
+  }
   return (
     <Link
       to="/w/$ws/e/$key"

@@ -4,16 +4,12 @@
 // author, files and the name the entity went by then.
 import { Toggle } from '@base-ui/react/toggle';
 import { CaretDownIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import { useId, useState } from 'react';
 import type { HistoryGitProvenance } from '../ael/schema';
 import { Prose } from '../atoms';
-import {
-  historySummary,
-  type ProvenanceEvent,
-  type ProvenanceRow,
-  provenanceRows,
-  shortDate,
-} from './provenance';
+import type { ProvenanceEvent, ProvenanceRow } from './provenance';
+import { historySummary, provenanceRows, shortDate } from './provenance';
 
 interface ProvenanceLedgerProps {
   git: HistoryGitProvenance;
@@ -31,7 +27,9 @@ const FILES_SHOWN = 6;
 export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
   const [open, setOpen] = useState(false);
   const panel = useId();
-  if (git.status === 'disabled') return null;
+  if (git.status === 'disabled') {
+    return null;
+  }
   if (git.status === 'unavailable') {
     return (
       <section className="flex flex-col gap-1.5">
@@ -42,7 +40,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
   }
   const rows = provenanceRows(git, id);
   const thisYear = new Date().getFullYear();
-  const summary = historySummary(rows, thisYear);
+  const { latest, events } = historySummary(rows);
   return (
     <section aria-label={label ?? 'History'} className="flex flex-col">
       <button
@@ -54,24 +52,36 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
       >
         {label !== undefined && <h3 className="t-caps shrink-0 text-secondary">{label}</h3>}
         <span className="t-body flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
-          <span className="font-medium text-ink">{summary.count}</span>
-          {summary.latest !== undefined && (
-            <span className="min-w-0 truncate text-secondary">{summary.latest}</span>
+          <span className="font-medium text-ink">
+            {rows.length === 1 ? '1 change' : `${rows.length} changes`}
+          </span>
+          {latest !== undefined && (
+            <span className="min-w-0 truncate text-secondary">
+              latest
+              {latest.date !== undefined && ` ${shortDate(latest.date, thisYear)}`}
+              {latest.author !== undefined && ` by ${latest.author}`}
+            </span>
           )}
         </span>
         <CaretDownIcon
           size={12}
           aria-hidden
-          className={`shrink-0 text-secondary transition-transform duration-200 group-hover:text-ink ${open ? 'rotate-180' : ''}`}
+          className={clsx(
+            'shrink-0 text-secondary transition-transform duration-200 group-hover:text-ink',
+            open && 'rotate-180',
+          )}
         />
       </button>
       <div
         id={panel}
         inert={!open}
-        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+        className={clsx(
+          'grid transition-[grid-template-rows,opacity] duration-200 ease-out',
+          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+        )}
       >
         <div className="min-h-0 overflow-hidden">
-          {open && <Timeline rows={rows} events={summary.events} thisYear={thisYear} />}
+          {open && <Timeline rows={rows} events={events} thisYear={thisYear} />}
         </div>
       </div>
     </section>
@@ -81,7 +91,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
 /** The event's mark: introduced a filled square, renamed a diamond, amended a bar, referenced a ring. */
 function EventMark({ event }: { event: ProvenanceEvent }) {
   const size = 7;
-  const h = size / 2;
+  const half = size / 2;
   return (
     <svg
       aria-hidden
@@ -93,7 +103,7 @@ function EventMark({ event }: { event: ProvenanceEvent }) {
       {event === 'introduced' && <rect width={size} height={size} className="fill-ink" />}
       {event === 'renamed' && (
         <polygon
-          points={`${h},0.75 ${size - 0.75},${h} ${h},${size - 0.75} 0.75,${h}`}
+          points={`${half},0.75 ${size - 0.75},${half} ${half},${size - 0.75} 0.75,${half}`}
           className="fill-none stroke-ink"
           strokeWidth={1.25}
         />
@@ -139,10 +149,13 @@ function Timeline({
               key={event}
               pressed={!hidden.has(event)}
               onPressedChange={(on) =>
-                setHidden((h) => {
-                  const next = new Set(h);
-                  if (on) next.delete(event);
-                  else next.add(event);
+                setHidden((previousHidden) => {
+                  const next = new Set(previousHidden);
+                  if (on) {
+                    next.delete(event);
+                  } else {
+                    next.add(event);
+                  }
                   return next;
                 })
               }
@@ -156,13 +169,13 @@ function Timeline({
       )}
       <ol className="relative flex flex-col">
         <span aria-hidden className="absolute top-2 bottom-2 left-[3px] w-px bg-resting" />
-        {shown.map((r) => (
+        {shown.map((row) => (
           <Commit
-            key={r.commit.hash}
-            row={r}
+            key={row.commit.hash}
+            row={row}
             thisYear={thisYear}
-            open={opened === r.commit.hash}
-            onToggle={() => setOpened((o) => (o === r.commit.hash ? undefined : r.commit.hash))}
+            open={opened === row.commit.hash}
+            onToggle={() => setOpened((o) => (o === row.commit.hash ? undefined : row.commit.hash))}
           />
         ))}
       </ol>
@@ -207,7 +220,10 @@ function Commit({
           {shortDate(date, thisYear)}
         </time>
         <span
-          className={`t-body min-w-0 flex-1 ${open ? 'text-ink' : 'truncate text-ink group-hover:text-ink'}`}
+          className={clsx(
+            't-body min-w-0 flex-1',
+            open ? 'text-ink' : 'truncate text-ink group-hover:text-ink',
+          )}
         >
           {commit.subject}
         </span>
@@ -227,9 +243,9 @@ function Commit({
           </p>
           {files.length > 0 && (
             <ul className="flex flex-col">
-              {files.slice(0, FILES_SHOWN).map((f) => (
-                <li key={f} className="t-mono-s break-all text-tertiary">
-                  {f}
+              {files.slice(0, FILES_SHOWN).map((file) => (
+                <li key={file} className="t-mono-s break-all text-tertiary">
+                  {file}
                 </li>
               ))}
               {files.length > FILES_SHOWN && (

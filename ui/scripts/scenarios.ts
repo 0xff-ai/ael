@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   mkdirSync,
+  mkdtempDisposableSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -88,8 +89,8 @@ function wantStatus(report: Json, status: string): string[] {
   return report.status === status ? [] : [`check.status is ${report.status}, want ${status}`];
 }
 
-const wantRules = (o: Captures, wanted: readonly string[]): string[] =>
-  missing('check.diagnostics', rules(o.check), wanted);
+const wantRules = (captures: Captures, wanted: readonly string[]): string[] =>
+  missing('check.diagnostics', rules(captures.check), wanted);
 
 const KEY_WRITE_CMD = 'operation.key_write_cmd';
 
@@ -145,7 +146,7 @@ const SCENARIOS: Scenario[] = [
     name: 'forbidden-dep',
     intent: 'networking gains a uses edge to keyspace, which it forbids',
     steps: [networkingUsesKeyspace, check],
-    expect: (o) => wantRules(o, ['arch/forbidden-dep']),
+    expect: (captures) => wantRules(captures, ['arch/forbidden-dep']),
   },
   {
     name: 'undeclared-call',
@@ -159,7 +160,7 @@ const SCENARIOS: Scenario[] = [
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['arch/undeclared-call']),
+    expect: (captures) => wantRules(captures, ['arch/undeclared-call']),
   },
   {
     name: 'state-access',
@@ -190,7 +191,7 @@ ael.Operation("client_kill") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['arch/state-access']),
+    expect: (captures) => wantRules(captures, ['arch/state-access']),
   },
   {
     name: 'orphan-requirement',
@@ -203,9 +204,9 @@ ael.Operation("client_kill") {
       },
       check,
     ],
-    expect: (o) => [
-      ...wantRules(o, ['lint/orphan-requirement']),
-      ...wantStatus(o.check, 'evaluated'),
+    expect: (captures) => [
+      ...wantRules(captures, ['lint/orphan-requirement']),
+      ...wantStatus(captures.check, 'evaluated'),
     ],
   },
   {
@@ -245,25 +246,25 @@ change.Change("split_io") {
       check,
       history('component.rdb'),
     ],
-    expect: (o) => [
+    expect: (captures) => [
       ...missing(
         'check.waived',
-        (o.check.waived ?? []).map((w: Json) => w.diagnostic.rule),
+        (captures.check.waived ?? []).map((w: Json) => w.diagnostic.rule),
         ['arch/forbidden-dep'],
       ),
       ...missing(
         'check.unused_waivers',
-        (o.check.unused_waivers ?? []).map((w: Json) => String(w.rule)),
+        (captures.check.unused_waivers ?? []).map((w: Json) => String(w.rule)),
         ['lint/orphan-requirement'],
       ),
       ...missing(
         'check.active_changes',
-        (o.check.active_changes ?? []).map((c: Json) => c.id),
+        (captures.check.active_changes ?? []).map((c: Json) => c.id),
         ['change.split_io'],
       ),
       ...missing(
         'history.active_changes',
-        (o['history-component.rdb'].active_changes ?? []).map((c: Json) => c.id),
+        (captures['history-component.rdb'].active_changes ?? []).map((c: Json) => c.id),
         ['change.split_io'],
       ),
     ],
@@ -293,7 +294,7 @@ change.Change("deprecate_keyspace") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['arch/deprecated-caller']),
+    expect: (captures) => wantRules(captures, ['arch/deprecated-caller']),
   },
   {
     name: 'readonly-spec',
@@ -302,7 +303,7 @@ change.Change("deprecate_keyspace") {
       { op: 'replace', file: '.ael/arch.k', from: 'mechanism = "wire"', to: 'mechanism = "api"' },
       readonlyCheck,
     ],
-    expect: (o) => wantRules(o, ['spec/readonly']),
+    expect: (captures) => wantRules(captures, ['spec/readonly']),
   },
   {
     name: 'readonly-blocked',
@@ -313,9 +314,9 @@ change.Change("deprecate_keyspace") {
       // Restored so the closing graph capture can load the spec.
       { op: 'replace', file: '.ael/kcl.mod', from: '[package\n', to: '[package]\n' },
     ],
-    expect: (o) => [
-      ...wantStatus(o.check, 'readonly_spec_blocked'),
-      ...wantRules(o, ['spec/readonly']),
+    expect: (captures) => [
+      ...wantStatus(captures.check, 'readonly_spec_blocked'),
+      ...wantRules(captures, ['spec/readonly']),
     ],
   },
   {
@@ -349,16 +350,16 @@ change.Change("deprecate_keyspace") {
       { op: 'capture', name: 'diff-commits', args: ['diff', '--base', 'HEAD~1', 'HEAD', '--json'] },
       check,
     ],
-    expect: (o) =>
-      ['diff-worktree', 'diff-commits'].flatMap((d) => [
+    expect: (captures) =>
+      ['diff-worktree', 'diff-commits'].flatMap((captureName) => [
         ...missing(
-          `${d}.changes`,
-          o[d].changes.map((c: Json) => c.change),
+          `${captureName}.changes`,
+          captures[captureName].changes.map((c: Json) => c.change),
           ['added', 'removed', 'renamed_entity', 'amended'],
         ),
         ...missing(
-          `${d}.breaking_changes`,
-          (o[d].breaking_changes ?? []).map((b: Json) => b.kind),
+          `${captureName}.breaking_changes`,
+          (captures[captureName].breaking_changes ?? []).map((b: Json) => b.kind),
           ['entity_removed', 'field_changed'],
         ),
       ]),
@@ -389,7 +390,7 @@ change.Change("deprecate_keyspace") {
       ),
       check,
     ],
-    expect: (o) => wantRules(o, ['security/taint']),
+    expect: (captures) => wantRules(captures, ['security/taint']),
   },
   {
     name: 'drift',
@@ -408,10 +409,14 @@ change.Change("deprecate_keyspace") {
       check,
       context(KEY_WRITE_CMD),
     ],
-    expect: (o) => {
-      const anchors = o[`context-${KEY_WRITE_CMD}`].resolved_anchors ?? [];
+    expect: (captures) => {
+      const anchors = captures[`context-${KEY_WRITE_CMD}`].resolved_anchors ?? [];
       return [
-        ...wantRules(o, ['bind/unbound-file', 'bind/broken-anchor', 'drift/signature-changed']),
+        ...wantRules(captures, [
+          'bind/unbound-file',
+          'bind/broken-anchor',
+          'drift/signature-changed',
+        ]),
         ...(anchors.some((a: Json) => a.dirty) ? [] : ['context has no dirty resolved anchor']),
         ...(anchors.some((a: Json) => !a.dirty) ? [] : ['context has no clean resolved anchor']),
       ];
@@ -433,8 +438,8 @@ change.Change("deprecate_keyspace") {
       { op: 'commit', message: 'take command flags' },
       { op: 'capture', name: 'diff-commits', args: ['diff', '--base', 'HEAD~1', 'HEAD', '--json'] },
     ],
-    expect: (o) => {
-      const diff = o['diff-commits'];
+    expect: (captures) => {
+      const diff = captures['diff-commits'];
       return [
         ...(diff.changes.length === 0 ? [] : [`diff.changes not empty: ${diff.changes.length}`]),
         ...missing(
@@ -472,13 +477,13 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    expect: (o) => {
-      const flow = o.graph.matches.find(
+    expect: (captures) => {
+      const flow = captures.graph.matches.find(
         (d: Json) => d.entity.key.kind === 'flow' && d.entity.key.id === 'bgsave_snapshot',
       );
       const steps: Json[] = flow?.entity.body.Flow.steps ?? [];
       return [
-        ...wantStatus(o.check, 'evaluated'),
+        ...wantStatus(captures.check, 'evaluated'),
         ...(steps.some((s) => typeof s === 'object' && s !== null && 'on_error' in s && s.on_error)
           ? []
           : ['flow.bgsave_snapshot has no on_error step']),
@@ -530,9 +535,9 @@ ael.Flow("bgsave_snapshot") {
       check,
     ],
     // Only the new symbol should be missing from `.ael/ael.pins`.
-    expect: (o) => [
-      ...wantRules(o, ['pin/needs-update']),
-      ...(o.check.diagnostics ?? [])
+    expect: (captures) => [
+      ...wantRules(captures, ['pin/needs-update']),
+      ...(captures.check.diagnostics ?? [])
         .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('notify'))
         .map((d: Json) => `pinned anchor flagged: ${d.message}`),
     ],
@@ -562,7 +567,7 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['drift/verifier-modified']),
+    expect: (captures) => wantRules(captures, ['drift/verifier-modified']),
   },
   {
     name: 'duplicate-id',
@@ -575,7 +580,7 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['spec/duplicate-id']),
+    expect: (captures) => wantRules(captures, ['spec/duplicate-id']),
   },
   {
     name: 'invalid-bind',
@@ -588,7 +593,7 @@ ael.Flow("bgsave_snapshot") {
       ),
       check,
     ],
-    expect: (o) => wantRules(o, ['spec/invalid-bind']),
+    expect: (captures) => wantRules(captures, ['spec/invalid-bind']),
   },
   {
     name: 'invalid-waiver',
@@ -617,7 +622,7 @@ change.Change("rework_keyspace") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['spec/invalid-waiver']),
+    expect: (captures) => wantRules(captures, ['spec/invalid-waiver']),
   },
 ];
 
@@ -660,10 +665,11 @@ function applyEdit(root: string, edit: Edit): void {
     case 'replace': {
       const text = readFileSync(path, 'utf8');
       const count = text.split(edit.from).length - 1;
-      if (count !== 1)
+      if (count !== 1) {
         throw new Error(
           `replace in ${edit.file}: ${JSON.stringify(edit.from)} occurs ${count} times`,
         );
+      }
       writeFileSync(
         path,
         text.replace(edit.from, () => edit.to),
@@ -674,8 +680,9 @@ function applyEdit(root: string, edit: Edit): void {
       const lines = readFileSync(path, 'utf8').split('\n');
       const start = lines.indexOf(edit.header);
       const end = lines.indexOf('}', start);
-      if (start < 0 || end < 0)
+      if (start < 0 || end < 0) {
         throw new Error(`dropBlock in ${edit.file}: no block ${JSON.stringify(edit.header)}`);
+      }
       lines.splice(start, end - start + 2);
       writeFileSync(path, lines.join('\n'));
       return;
@@ -732,28 +739,31 @@ function emitted(out: Captures): string {
 }
 
 /** Never rejects: a failed edit, git call or predicate becomes a failure line for this scenario. */
-async function runScenario(s: Scenario, outRoot: string): Promise<Outcome> {
+async function runScenario(scenario: Scenario, outRoot: string): Promise<Outcome> {
   const root = scratchWorkspace();
-  const outDir = join(outRoot, s.name);
+  const outDir = join(outRoot, scenario.name);
   mkdirSync(outDir, { recursive: true });
   const out: Captures = {};
   const failures: string[] = [];
   try {
     let commits = 1;
-    for (const step of [...s.steps, graph]) {
+    for (const step of [...scenario.steps, graph]) {
       if (step.op === 'commit') {
         git(root, ['add', '-A'], commits);
         git(root, ['commit', '-qm', step.message], commits++);
       } else if (step.op === 'run') {
         const res = await runAel(root, step.args);
-        if (res.code !== 0)
+        if (res.code !== 0) {
           failures.push(`ael ${step.args.join(' ')} exited ${res.code}: ${res.stderr.trim()}`);
+        }
       } else if (step.op === 'capture') {
         const res = await runAel(root, step.args);
         let json: Json;
         try {
           json = engineJson(res.stdout, root) as Json;
-          if (step.select !== undefined) json = step.select(json);
+          if (step.select !== undefined) {
+            json = step.select(json);
+          }
         } catch {
           failures.push(
             `${step.name}: ael ${step.args.join(' ')} exited ${res.code} without JSON: ${res.stderr.trim() || res.stdout.trim()}`,
@@ -761,21 +771,24 @@ async function runScenario(s: Scenario, outRoot: string): Promise<Outcome> {
           continue;
         }
         const text = `${JSON.stringify(json, null, 2)}\n`;
-        for (const leak of leaks(text, root))
+        for (const leak of leaks(text, root)) {
           failures.push(`${step.name}.json still contains ${leak}`);
+        }
         writeFileSync(join(outDir, `${step.name}.json`), text);
         out[step.name] = json;
       } else {
         applyEdit(root, step);
       }
     }
-    if (failures.length === 0) failures.push(...s.expect(out));
+    if (failures.length === 0) {
+      failures.push(...scenario.expect(out));
+    }
   } catch (err) {
     failures.push(`threw: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     rmSync(dirname(root), { recursive: true, force: true });
   }
-  return { name: s.name, failures, emitted: emitted(out) };
+  return { name: scenario.name, failures, emitted: emitted(out) };
 }
 
 export async function runAllScenarios(outRoot: string): Promise<Outcome[]> {
@@ -788,9 +801,11 @@ export async function runAllScenarios(outRoot: string): Promise<Outcome[]> {
     const chunk = SCENARIOS.slice(i, i + CONCURRENCY);
     outcomes.push(...(await Promise.all(chunk.map((s) => runScenario(s, outRoot)))));
   }
-  const failed = outcomes.filter((o) => o.failures.length > 0);
+  const failed = outcomes.filter((outcome) => outcome.failures.length > 0);
   if (failed.length > 0) {
-    const details = failed.map((o) => `  ${o.name}: ${o.failures.join('; ')}`).join('\n');
+    const details = failed
+      .map((outcome) => `  ${outcome.name}: ${outcome.failures.join('; ')}`)
+      .join('\n');
     throw new Error(`${failed.length}/${outcomes.length} scenarios failed:\n${details}`);
   }
   return outcomes;
@@ -801,20 +816,22 @@ if (
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
   const { out } = parseArgs({ options: { out: { type: 'string' } } }).values;
-  if (out === '') throw new Error('--out requires a directory argument');
-  const explicitOut = out === undefined ? undefined : resolve(out);
-  const outRoot = explicitOut ?? mkdtempSync(join(tmpdir(), 'ael-scenarios-'));
-  try {
-    const outcomes = await runAllScenarios(outRoot);
-    for (const o of outcomes) {
-      console.log(`ok   ${o.name.padEnd(22)} ${o.emitted}`);
-    }
-    console.log(
-      `\n${outcomes.length}/${outcomes.length} scenarios produced their expected engine state`,
-    );
-  } finally {
-    if (explicitOut === undefined) {
-      rmSync(outRoot, { recursive: true, force: true });
-    }
+  if (out === '') {
+    throw new Error('--out requires a directory argument');
   }
+  const explicitOut = out === undefined ? undefined : resolve(out);
+  // A scratch directory is removed when this block ends; a directory named with --out is kept.
+  using temporary =
+    explicitOut === undefined ? mkdtempDisposableSync(join(tmpdir(), 'ael-scenarios-')) : undefined;
+  const outRoot = explicitOut ?? temporary?.path;
+  if (outRoot === undefined) {
+    throw new Error('Expected --out or a scratch directory');
+  }
+  const outcomes = await runAllScenarios(outRoot);
+  for (const outcome of outcomes) {
+    console.log(`ok   ${outcome.name.padEnd(22)} ${outcome.emitted}`);
+  }
+  console.log(
+    `\n${outcomes.length}/${outcomes.length} scenarios produced their expected engine state`,
+  );
 }

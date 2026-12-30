@@ -606,15 +606,13 @@ impl<'a> PinVerifier<'a> {
         let has_source = self.bound.index().has_source();
         let mut groups = SignatureGroups::default();
 
-        self.report_renamed_entities();
-        self.report_unknown_entities(pin);
-        let renamed: BTreeSet<EntityKey> = self.renamed.values().cloned().collect();
+        self.report_legacy_entries(pin);
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
-            if renamed.contains(entity_key) || !graph.impl_bindings.contains_key(entity_key) {
+            if !graph.impl_bindings.contains_key(entity_key) {
                 continue;
             }
-            let pinned = pin.entities.get(entity_key);
+            let pinned = pin.entry_for(entity_key, graph);
             let mut signature_bindings = BTreeMap::new();
             let mut verifier_bindings = BTreeMap::new();
 
@@ -700,32 +698,40 @@ impl<'a> PinVerifier<'a> {
         }
     }
 
-    fn report_renamed_entities(&mut self) {
-        let Some((old, new)) = self.renamed.first_key_value() else {
-            return;
-        };
-        let count = self.renamed.len();
+    fn report_pin_entries(&mut self, count: usize, detail: impl std::fmt::Display) {
         let entries = if count == 1 { "entry" } else { "entries" };
         self.diagnostics.push(Diagnostic::new(
             Rule::PinNeedsUpdate,
-            format!(
-                "`{PINS_REL_PATH}` has {count} {entries} under the old ID of an operation or state, such as `{old}` for `{new}`. AEL does not compare them with the code. Run `ael pin` to rename them, and review the hashes it lists as updated."
-            ),
+            format!("`{PINS_REL_PATH}` has {count} {entries} {detail}"),
         ));
     }
 
-    fn report_unknown_entities(&mut self, pin: &Pinfile) {
-        let Some(example) = pin.unknown_entities.first() else {
-            return;
-        };
-        let count = pin.unknown_entities.len();
-        let entries = if count == 1 { "entry" } else { "entries" };
-        self.diagnostics.push(Diagnostic::new(
-            Rule::PinNeedsUpdate,
-            format!(
-                "`{PINS_REL_PATH}` has {count} {entries} for a kind of entity that this version of AEL does not have, such as `{example}`. AEL does not compare them with the code. Run `ael pin` to remove them."
-            ),
-        ));
+    fn report_legacy_entries(&mut self, pin: &Pinfile) {
+        if let Some((old, new)) = self.renamed.first_key_value() {
+            let (old, new) = (old.clone(), new.clone());
+            self.report_pin_entries(
+                self.renamed.len(),
+                format_args!(
+                    "under the old ID of an operation or state, such as `{old}` for `{new}`. Run `ael pin` to rename them, and review any hashes it lists as updated."
+                ),
+            );
+        }
+        if let Some((example, _)) = pin.unknown_entities.first_key_value() {
+            self.report_pin_entries(
+                pin.unknown_entities.len(),
+                format_args!(
+                    "for a kind of entity that this version of AEL does not have, such as `{example}`. AEL does not compare them with the code. Run `ael pin` to remove them."
+                ),
+            );
+        }
+        if let Some(example) = pin.removed_labels.first() {
+            self.report_pin_entries(
+                pin.removed_labels.len(),
+                format_args!(
+                    "with removed `impl.Label` bindings, such as `{example}`. Run `ael pin` to remove them."
+                ),
+            );
+        }
     }
 
     fn report_unpinned_signatures(&mut self) {
@@ -749,26 +755,27 @@ impl<'a> PinVerifier<'a> {
     /// Report pin entries that no live binding matched.
     fn report_leftover_entries(&mut self, pin: &Pinfile, has_source: bool) {
         for (entity, kind, key) in pin_targets(pin) {
+            let live_entity = self.renamed.get(entity).unwrap_or(entity);
             let skip = match kind {
                 PinnedChangeKind::Signature | PinnedChangeKind::VerifierSymbol => {
-                    !has_source || self.unresolved.contains(entity)
+                    !has_source || self.unresolved.contains(live_entity)
                 }
                 PinnedChangeKind::VerifierFile => false,
             };
             if skip
-                || self.renamed.contains_key(entity)
                 || self
                     .matched
-                    .contains(&(entity.clone(), kind, key.to_owned()))
+                    .contains(&(live_entity.clone(), kind, key.to_owned()))
             {
                 continue;
             }
             let target = format!("`{key}`");
-            let loc = self.bound.graph().impl_bind_loc(entity);
+            let loc = self.bound.graph().impl_bind_loc(live_entity);
+            let live_entity = live_entity.clone();
             self.needs_pin(
-                entity,
+                &live_entity,
                 format!(
-                    "`{PINS_REL_PATH}` records the {} {target} for {entity}, but the spec no longer binds it. Run `ael pin`.",
+                    "`{PINS_REL_PATH}` records the {} {target} for {live_entity}, but the spec no longer binds it. Run `ael pin`.",
                     kind.noun()
                 ),
                 loc,

@@ -329,7 +329,7 @@ impl<'a> SignatureChange<'a> {
         bound: &BoundWorkspace<'_>,
         pin: &'p Pinfile,
     ) -> Option<&'p PinnedSignature> {
-        let entry = pin.entities.get(self.owner)?;
+        let entry = pin.entry_for(self.owner, bound.graph())?;
         bound
             .pinned_signature(self.owner, &entry.signatures, self.span)
             .map(|(_, saved)| saved)

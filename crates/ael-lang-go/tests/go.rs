@@ -94,7 +94,7 @@ mod suite {
             ),
             (
                 "pkg/cfg/cfg_test.go",
-                "package cfg\nfunc TestCfg(t *int) {}\n",
+                "package cfg\nfunc TestCfg(t *testing.T) {}\n",
             ),
         ]);
         assert_decls(
@@ -254,6 +254,55 @@ mod suite {
         let outside = format!("{}-other/deps/provider", root.display());
         index.replace_file(manifest, &absolute(&outside));
         assert_eq!(index.imports(caller), vec![Vec::<String>::new()]);
+    }
+
+    #[test]
+    fn go_test_entries_follow_the_go_test_naming_and_signature_rules() {
+        let spans = REGISTRY.extract_symbols(
+            "store_test.go".as_ref(),
+            "package store\n\n\
+             func Test(t *testing.T) {}\n\
+             func TestOpen(t *testing.T) {}\n\
+             func Test_open(t *testing.T) {}\n\
+             func Test2(t *testing.T) {}\n\
+             func TestUnnamed(*testing.T) {}\n\
+             func TestMain(m *testing.M) {}\n\
+             func TestServer(t *testing.T, opts ...Option) {}\n\
+             func TestConfig() Config { return Config{} }\n\
+             func TestGrouped(a, b *testing.T) {}\n\
+             func TestWrongType(t *int) {}\n\
+             func BenchmarkOpen(b *testing.B) {}\n\
+             func FuzzKey(f *testing.F) {}\n\
+             func Example() {}\n\
+             func ExampleOpen() {}\n\
+             func Example_open() {}\n\
+             func ExampleWithArg(x int) {}\n\
+             func ExampleWithReturn() int { return 1 }\n\
+             func Exampled() {}\n\
+             func Testify(t *testing.T) {\n\tt.Run(\"nested\", func(t *testing.T) {})\n}\n\
+             func Benchmarking() {}\n\
+             func Fuzzy() {}\n",
+        );
+        let tests: Vec<_> = spans
+            .iter()
+            .filter(|s| s.is_test())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(
+            tests,
+            [
+                "Test",
+                "TestOpen",
+                "Test_open",
+                "Test2",
+                "TestUnnamed",
+                "BenchmarkOpen",
+                "FuzzKey",
+                "Example",
+                "ExampleOpen",
+                "Example_open",
+            ]
+        );
     }
 
     #[test]

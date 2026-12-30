@@ -1,6 +1,6 @@
 //! Behavioral integration tests for Context declarations (`ael.System` and `ael.Term`):
 //! standalone greenfield workspaces, extension subclasses, malformed/duplicate diagnostics,
-//! partial compilation, persistent compile cache round-trip, and schema docs.
+//! partial compilation, and schema docs.
 
 use std::path::Path;
 
@@ -219,7 +219,7 @@ fn partial_compilation_preserves_context_from_healthy_directories() {
 }
 
 #[test]
-fn context_survives_extension_subclasses_and_cache_round_trip() {
+fn context_survives_extension_subclasses() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("ext_ctx", &[]).write_fixture(
         r#"
@@ -232,8 +232,8 @@ fn context_survives_extension_subclasses_and_cache_round_trip() {
             import ext
 
             ael.System {
-                title = "Cached Service"
-                statement = "Verifies persistent compile cache round-trip."
+                title = "Lock Service"
+                statement = "Grants leases."
             }
 
             ext.DomainTerm {
@@ -250,20 +250,14 @@ fn context_survives_extension_subclasses_and_cache_round_trip() {
         "#,
     );
 
-    // Cold compile followed by a warm compile hitting the persistent cache (v7).
-    let first = load_workspace(repo.root()).expect("cold compile");
-    let second = load_workspace(repo.root()).expect("cached compile");
-    assert!(!first.graph.has_errors(), "{:?}", first.graph.diagnostics);
-    assert_eq!(first.context, second.context);
+    let ws = load_workspace(repo.root()).unwrap();
+    assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
+    assert_eq!(ws.context.system.as_ref().unwrap().title, "Lock Service");
+    assert_eq!(ws.context.terms.len(), 1);
+    assert_eq!(ws.context.terms[0].title, "Lease");
+    assert_eq!(ws.context.terms[0].avoid, ["lock"]);
     assert_eq!(
-        second.context.system.as_ref().unwrap().title,
-        "Cached Service"
-    );
-    assert_eq!(second.context.terms.len(), 1);
-    assert_eq!(second.context.terms[0].title, "Lease");
-    assert_eq!(second.context.terms[0].avoid, ["lock"]);
-    assert_eq!(
-        second.context.terms[0]
+        ws.context.terms[0]
             .loc
             .as_ref()
             .map(|l| (l.file.as_path(), l.line)),

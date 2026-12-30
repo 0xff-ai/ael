@@ -168,7 +168,8 @@ fn context_builds_transitive_footprints_snippets() {
         env_missing.unresolved_anchors,
         vec![UnresolvedAnchor {
             entity: EntityKey::new(EntityKind::Operation, "missing_op"),
-            anchor: "no_such_symbol".to_string()
+            anchor: "no_such_symbol".to_string(),
+            kind: ael_model::AnchorBindingKind::Code,
         }]
     );
 }

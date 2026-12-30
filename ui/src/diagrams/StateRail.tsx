@@ -1,6 +1,7 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { keyOf } from '../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { Prose, useScope } from '../atoms';
 import { useCoarse } from '../theme/media';
@@ -27,7 +28,9 @@ export function StateRail({ state, header = true }: StateRailProps) {
   const measure = useMeasure();
   const coarse = useCoarse();
   const body = bodyOf(state.entity.body);
-  if (body.kind !== 'state') throw new Error(`StateRail drawn for ${keyOf(state.entity.key)}`);
+  if (body.kind !== 'state') {
+    throw new Error(`StateRail drawn for ${keyOf(state.entity.key)}`);
+  }
   const geometry = measure === null ? null : layoutStateRail({ spec: body.spec, graph }, measure);
   const described = (body.spec.phases ?? []).filter((p) => p.statement !== undefined);
   return (

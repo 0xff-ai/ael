@@ -1001,6 +1001,21 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     assert!(disabled.git.disabled, "git window 0 must disable Git");
     assert_md(&render::scan(&disabled), &["**Git:** disabled"], &[]);
 
+    // The CODEOWNERS line lists six rules and counts the rest.
+    for (count, present, absent) in [
+        (6, "`/dir5/` (@team)\n", " more"),
+        (8, "`/dir5/` (@team); +2 more\n", "/dir6/"),
+    ] {
+        let rules: String = (0..count).map(|n| format!("/dir{n}/ @team\n")).collect();
+        repo.write("CODEOWNERS", &rules);
+        let md = render::scan(&engine.scan().unwrap());
+        let line = md
+            .split_inclusive('\n')
+            .find(|line| line.starts_with("**CODEOWNERS**"))
+            .expect("CODEOWNERS line");
+        assert_md(line, &[present], &[absent]);
+    }
+
     // A broken `.ael/` must NOT fail `scan` — owners fall back cleanly to empty.
     repo.spec("system.k", "not valid kcl {{{");
     let broken = engine
@@ -1478,5 +1493,65 @@ fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_se
         &a_history,
         &["- **Rationale:** First reason.\n\n### `decision.dec_two`"],
         &["\n\n\n"],
+    );
+}
+
+#[test]
+fn scan_and_vet_render_path_missing_and_past_end_notices_cleanly() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+                ael.Component("core") {
+                    title = "Core"
+                    statement = "Owns core."
+                    binds = [impl.Bind { code = [impl.Glob("src/**")] }]
+                }
+            "#),
+        )
+        .write("src/lib.rs", "pub fn run() {}\n")
+        .write("docs/notes.md", "# Notes\n");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+
+    let missing_scan = engine
+        .scan_report(&ScanOptions {
+            path: Some("does/not/exist".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    let missing_md = render::scan(&missing_scan);
+    assert_md(
+        &missing_md,
+        &["Path `does/not/exist` does not exist in this repository."],
+        &["No indexed production file is under this path."],
+    );
+
+    let docs_scan = engine
+        .scan_report(&ScanOptions {
+            path: Some("docs".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    let docs_md = render::scan(&docs_scan);
+    assert_md(
+        &docs_md,
+        &["No indexed production file is under this path."],
+        &["does not exist in this repository"],
+    );
+
+    let past_end_vet = engine
+        .vet(&ael_engine::VetOptions {
+            section: Some("cohesion".to_owned()),
+            offset: 99,
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    let vet_md = render::vet(&past_end_vet, false);
+    assert_md(
+        &vet_md,
+        &["The offset is past the end of this section (1 item total)."],
+        &["## Component cohesion", "| Component |"],
     );
 }

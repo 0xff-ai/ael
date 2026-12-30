@@ -1,14 +1,15 @@
 import { Toggle } from '@base-ui/react/toggle';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { renderedContextQuery, staticDemo } from '../../ael/api';
 import type { ContextEnvelope, ContextScope } from '../../ael/schema';
-import { type ShellSearch, shellSearch } from '../../ael/search';
-import { CapsLabel } from '../../atoms';
+import type { ShellSearch } from '../../ael/search';
+import { shellSearch } from '../../ael/search';
+import { CapsLabel, ErrorMessage } from '../../atoms';
 import { SWITCH } from '../../chrome/controls';
 import { MarkdownView } from '../../review/MarkdownView';
-import { ErrorMessage } from '../states';
 
 export function ScopeSelect({
   value,
@@ -60,6 +61,34 @@ export function ContextPanel({
       resetScroll: false,
     });
 
+  const renderContent = (): ReactNode => {
+    if (error !== null && data === undefined) {
+      return <ErrorMessage error={error} />;
+    }
+    if (data === undefined) {
+      return <p className="t-note">Building the context…</p>;
+    }
+    return (
+      <section
+        aria-label="Agent context"
+        aria-busy={isFetching}
+        className={clsx(
+          'flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink',
+          isPlaceholderData && 'opacity-60',
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <CapsLabel>Agent context</CapsLabel>
+        </div>
+        {raw ? (
+          <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">{data.markdown}</pre>
+        ) : (
+          <MarkdownView markdown={data.markdown} files={groundedFiles(data.envelope)} />
+        )}
+      </section>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-6">
       {!staticDemo && (
@@ -83,26 +112,7 @@ export function ContextPanel({
           </div>
         </HumanOnly>
       )}
-      {error !== null && data === undefined ? (
-        <ErrorMessage error={error} />
-      ) : data === undefined ? (
-        <p className="t-note">Building the context…</p>
-      ) : (
-        <section
-          aria-label="Agent context"
-          aria-busy={isFetching}
-          className={`flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink ${isPlaceholderData ? 'opacity-60' : ''}`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <CapsLabel>Agent context</CapsLabel>
-          </div>
-          {raw ? (
-            <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">{data.markdown}</pre>
-          ) : (
-            <MarkdownView markdown={data.markdown} files={groundedFiles(data.envelope)} />
-          )}
-        </section>
-      )}
+      {renderContent()}
     </div>
   );
 }
@@ -110,8 +120,8 @@ export function ContextPanel({
 /** Files the context may link: they resolve to anchors or snippets. */
 function groundedFiles(envelope: ContextEnvelope): Set<string> {
   return new Set([
-    ...envelope.resolved_anchors.map((a) => a.file),
-    ...(envelope.snippets ?? []).map((s) => s.file),
+    ...envelope.resolved_anchors.map((anchor) => anchor.file),
+    ...(envelope.snippets ?? []).map((snippet) => snippet.file),
   ]);
 }
 

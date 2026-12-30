@@ -5,11 +5,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { historyQuery, useGraph } from '../../ael/api';
+import { workspaceLabel } from '../../ael/github';
 import { keyOf } from '../../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../../ael/schema';
-import { carried, type ShellSearch, shellSearch } from '../../ael/search';
+import type { ShowEntityDetail } from '../../ael/schema';
+import { bodyOf } from '../../ael/schema';
+import type { ShellSearch } from '../../ael/search';
+import { carried, shellSearch } from '../../ael/search';
 import { titleOf } from '../../ael/title';
-import { CapsLabel, HazardSwatch, Stamp } from '../../atoms';
+import { CapsLabel, ErrorMessage, HazardSwatch, Stamp } from '../../atoms';
 import { StubRow } from '../../chrome/StubRow';
 import { TradeoffBeam } from '../../diagrams';
 import { EntitySheet, GroundingStrip } from '../../document';
@@ -38,7 +41,7 @@ export function EntitySubject({
     return (
       <DocumentMessage>
         <p className="t-body">
-          No entity <span className="t-mono">{entityKey}</span> in {ws}.
+          No entity <span className="t-mono">{entityKey}</span> in {workspaceLabel(ws)}.
         </p>
       </DocumentMessage>
     );
@@ -96,7 +99,9 @@ function EntityMarks({ ws, entityKey }: { ws: string; entityKey: string }) {
   const findings = marks.health?.get(entityKey);
   const change = marks.diff?.get(entityKey);
   const pins = marks.pinned?.get(entityKey);
-  if (findings === undefined && change === undefined && pins === undefined) return null;
+  if (findings === undefined && change === undefined && pins === undefined) {
+    return null;
+  }
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
   return (
     <div data-marks className="mt-3 flex flex-wrap items-center gap-2">
@@ -135,13 +140,15 @@ function ContinueReading({
   const sequence = entitiesOf(orderDocument(graph, order));
   const at = sequence.findIndex((d) => keyOf(d.entity.key) === entityKey);
   const next = sequence.slice(at + 1, at + 1 + NEXT_SHOWN);
-  if (at === -1 || next.length === 0) return null;
+  if (at === -1 || next.length === 0) {
+    return null;
+  }
   return (
     <section className="flex flex-col gap-1.5" aria-label="Continue reading">
       <CapsLabel>Continue reading</CapsLabel>
       <div className="flex flex-col">
-        {next.map((d) => (
-          <StubRow key={keyOf(d.entity.key)} detail={d} showKind />
+        {next.map((detail) => (
+          <StubRow key={keyOf(detail.entity.key)} detail={detail} showKind />
         ))}
       </div>
     </section>
@@ -156,8 +163,18 @@ function ContinueReading({
  */
 function HistoryGroup({ ws, detail }: { ws: string; detail: ShowEntityDetail }) {
   const key = keyOf(detail.entity.key);
-  const history = useQuery(historyQuery(ws, key)).data;
-  if (history === undefined) return null;
+  const { data: history, error } = useQuery(historyQuery(ws, key));
+  if (history === undefined) {
+    if (error === null) {
+      return null;
+    }
+    return (
+      <section aria-label="Why" className="flex flex-col gap-1.5 pt-10">
+        <p className="t-body">Could not read the history.</p>
+        <ErrorMessage error={error} />
+      </section>
+    );
+  }
   const { spec } = bodyOf(detail.entity.body);
   const assumes = 'assumes' in spec ? (spec.assumes ?? []).map(keyOf) : [];
   const shown = [key, ...assumes];

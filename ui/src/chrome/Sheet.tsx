@@ -3,6 +3,7 @@
 // Escape or browser back, never by a swipe). Each is modal, traps focus and closes on Escape.
 import { Dialog } from '@base-ui/react/dialog';
 import { Drawer } from '@base-ui/react/drawer';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 
 type SheetKind = 'bottom' | 'left' | 'page';
@@ -22,13 +23,21 @@ const FADE =
   'transition-[opacity] duration-150 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 data-swiping:duration-0 motion-reduce:transition-none';
 
 const POPUP: Record<Exclude<SheetKind, 'page'>, string> = {
-  bottom: `h-[85dvh] w-full pb-[env(safe-area-inset-bottom,0px)] [transform:translateY(var(--drawer-swipe-movement-y))] ${FADE}`,
-  left: `h-full w-[min(320px,85vw)] [transform:translateX(var(--drawer-swipe-movement-x))] ${FADE}`,
+  bottom: clsx(
+    'h-[85dvh] w-full pb-[env(safe-area-inset-bottom,0px)] [transform:translateY(var(--drawer-swipe-movement-y))]',
+    FADE,
+  ),
+  left: clsx(
+    'h-full w-[min(320px,85vw)] [transform:translateX(var(--drawer-swipe-movement-x))]',
+    FADE,
+  ),
 };
 
 export function Sheet({ kind, open, onClose, label, children }: SheetProps) {
   const onOpenChange = (next: boolean) => {
-    if (!next) onClose();
+    if (!next) {
+      onClose();
+    }
   };
   if (kind === 'page') {
     return (
@@ -36,7 +45,7 @@ export function Sheet({ kind, open, onClose, label, children }: SheetProps) {
         <Dialog.Portal>
           <Dialog.Popup
             aria-label={label}
-            className={`fixed inset-0 z-40 flex flex-col bg-panel outline-none ${FADE}`}
+            className={clsx('fixed inset-0 z-40 flex flex-col bg-panel outline-none', FADE)}
           >
             {children}
           </Dialog.Popup>
@@ -52,14 +61,20 @@ export function Sheet({ kind, open, onClose, label, children }: SheetProps) {
     >
       <Drawer.Portal>
         <Drawer.Backdrop
-          className={`fixed inset-0 z-40 min-h-dvh bg-bar opacity-[calc(0.3*(1-var(--drawer-swipe-progress,0)))] supports-[-webkit-touch-callout:none]:absolute ${FADE}`}
+          className={clsx(
+            'fixed inset-0 z-40 min-h-dvh bg-bar opacity-[calc(0.3*(1-var(--drawer-swipe-progress,0)))] supports-[-webkit-touch-callout:none]:absolute',
+            FADE,
+          )}
         />
         <Drawer.Viewport
-          className={`fixed inset-0 z-40 flex ${kind === 'bottom' ? 'items-end' : 'items-stretch'}`}
+          className={clsx(
+            'fixed inset-0 z-40 flex',
+            kind === 'bottom' ? 'items-end' : 'items-stretch',
+          )}
         >
           <Drawer.Popup
             aria-label={label}
-            className={`flex flex-col bg-panel outline-none ${POPUP[kind]}`}
+            className={clsx('flex flex-col bg-panel outline-none', POPUP[kind])}
           >
             {kind === 'bottom' && (
               <span aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 bg-tertiary" />

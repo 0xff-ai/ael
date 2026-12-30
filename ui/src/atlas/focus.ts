@@ -12,23 +12,33 @@ import type { Overlay } from '../ael/search';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';
 
 /** The drawn node (or rail entry) each of `keys` stands as, deduplicated, in input order. */
-function rollUp(p: Projection, keys: Iterable<string>): string[] {
+function rollUp(projection: Projection, keys: Iterable<string>): string[] {
   const out = new Set<string>();
   for (const key of keys) {
-    const at = p.standsFor.get(key);
-    if (at !== undefined) out.add(at);
+    const at = projection.standsFor.get(key);
+    if (at !== undefined) {
+      out.add(at);
+    }
   }
   return [...out];
 }
 
 /** What a flow's steps run, in order. Steps with only an action are skipped. */
 export function flowSteps(graph: Graph, flow: string): string[] {
-  const d = graph.get(flow);
-  if (d === undefined) return [];
-  const body = bodyOf(d.entity.body);
-  if (body.kind !== 'flow') return [];
+  const detail = graph.get(flow);
+  if (detail === undefined) {
+    return [];
+  }
+  const body = bodyOf(detail.entity.body);
+  if (body.kind !== 'flow') {
+    return [];
+  }
   const steps: string[] = [];
-  for (const { run } of body.spec.steps ?? []) if (run !== undefined) steps.push(keyOf(run));
+  for (const { run } of body.spec.steps ?? []) {
+    if (run !== undefined) {
+      steps.push(keyOf(run));
+    }
+  }
   return steps;
 }
 
@@ -43,6 +53,43 @@ export interface Highlight {
 
 export const NO_HIGHLIGHT: Highlight = { keys: new Set(), edges: new Set(), steps: new Map() };
 
+/** How a card reads when a lit `forbids` edge ends at it. */
+export type ForbidRole = 'forbidden' | 'partial';
+
+/** What a highlight does to the drawn nodes. */
+export interface NodeFocus {
+  litKeys: ReadonlySet<string>;
+  forbids: ReadonlyMap<string, ForbidRole>;
+}
+
+/**
+ * The nodes `highlight` keeps lit and the ones it marks forbidden. With an `anchor` (the hovered or
+ * selected node), only the ends of the anchor's own `forbids` edges are lit and marked. If the
+ * anchor uses a container and forbids a collapsed child inside it, the container is `partial`: it
+ * stays a normal used card instead of contradicting its arrow.
+ */
+export function nodeFocus(
+  edges: readonly AtlasEdge[],
+  { keys, edges: litEdges }: Highlight,
+  anchor: string | undefined,
+): NodeFocus {
+  if (keys.size === 0) {
+    return { litKeys: keys, forbids: new Map() };
+  }
+  const lit = edges.filter((edge) => litEdges.has(edge.id));
+  const forbidden = lit.filter((edge) => edge.rel === 'forbids');
+  if (anchor === undefined) {
+    return { litKeys: keys, forbids: new Map(forbidden.map((edge) => [edge.dst, 'forbidden'])) };
+  }
+  const allowed = lit.filter((edge) => edge.rel !== 'forbids');
+  const used = new Set(allowed.filter((edge) => edge.src === anchor).map((edge) => edge.dst));
+  const ownForbids = forbidden.filter((edge) => edge.src === anchor).map((edge) => edge.dst);
+  return {
+    litKeys: new Set([anchor, ...allowed.flatMap((edge) => [edge.src, edge.dst]), ...ownForbids]),
+    forbids: new Map(ownForbids.map((key) => [key, used.has(key) ? 'partial' : 'forbidden'])),
+  };
+}
+
 /** Graph neighbours of `key` over every relation, both directions. */
 const neighbours = (graph: Graph, key: string): string[] => [
   ...graph.outgoing(key).map((e) => keyOf(e.dst)),
@@ -56,14 +103,16 @@ const neighbours = (graph: Graph, key: string): string[] => [
  * invariant, a decision, an operation rolled into its component): itself and everything it is
  * related to (what it scopes, affects, preserves, or is preserved by), rolled up.
  */
-export function highlightOf(graph: Graph, p: Projection, key: string): Highlight {
-  const at = p.standsFor.get(key);
-  if (at === undefined) return NO_HIGHLIGHT;
-  const drawnHere = at === key && !isRail(p, key);
+export function highlightOf(graph: Graph, projection: Projection, key: string): Highlight {
+  const at = projection.standsFor.get(key);
+  if (at === undefined) {
+    return NO_HIGHLIGHT;
+  }
+  const drawnHere = at === key && !isRail(projection, key);
   if (drawnHere) {
-    const edges = p.edges.filter((e) => e.src === key || e.dst === key);
+    const edges = projection.edges.filter((e) => e.src === key || e.dst === key);
     // The rail entries bearing on it: what scopes, affects or is preserved by it.
-    const rail = rollUp(p, neighbours(graph, key)).filter((k) => isRail(p, k));
+    const rail = rollUp(projection, neighbours(graph, key)).filter((k) => isRail(projection, k));
     return {
       keys: new Set([key, ...edges.flatMap((e) => [e.src, e.dst]), ...rail]),
       edges: new Set(edges.map((e) => e.id)),
@@ -73,19 +122,23 @@ export function highlightOf(graph: Graph, p: Projection, key: string): Highlight
   const steps = graph.get(key)?.entity.key.kind === 'flow' ? flowSteps(graph, key) : [];
   if (steps.length > 0) {
     const numbered = new Map<string, number[]>();
-    steps.forEach((s, i) => {
-      const node = p.standsFor.get(s);
-      if (node === undefined) return;
+    steps.forEach((stepKey, i) => {
+      const node = projection.standsFor.get(stepKey);
+      if (node === undefined) {
+        return;
+      }
       numbered.set(node, [...(numbered.get(node) ?? []), i + 1]);
     });
-    const order = rollUp(p, steps);
+    const order = rollUp(projection, steps);
     const pairs = new Set<string>();
     for (let i = 1; i < steps.length; i++) {
-      const a = p.standsFor.get(steps[i - 1] ?? '');
-      const b = p.standsFor.get(steps[i] ?? '');
-      if (a !== undefined && b !== undefined && a !== b) pairs.add(`${a}\n${b}`);
+      const fromNode = projection.standsFor.get(steps[i - 1] ?? '');
+      const toNode = projection.standsFor.get(steps[i] ?? '');
+      if (fromNode !== undefined && toNode !== undefined && fromNode !== toNode) {
+        pairs.add(`${fromNode}\n${toNode}`);
+      }
     }
-    const edges = p.edges.filter(
+    const edges = projection.edges.filter(
       (e) => pairs.has(`${e.src}\n${e.dst}`) || pairs.has(`${e.dst}\n${e.src}`),
     );
     return {
@@ -95,13 +148,14 @@ export function highlightOf(graph: Graph, p: Projection, key: string): Highlight
     };
   }
   return {
-    keys: new Set([at, ...rollUp(p, neighbours(graph, key))]),
+    keys: new Set([at, ...rollUp(projection, neighbours(graph, key))]),
     edges: new Set(),
     steps: new Map(),
   };
 }
 
-const isRail = (p: Projection, key: string): boolean => p.rail.some((g) => g.keys.includes(key));
+const isRail = (projection: Projection, key: string): boolean =>
+  projection.rail.some((g) => g.keys.includes(key));
 
 // ---------------------------------------------------------------- spotlight
 
@@ -120,20 +174,26 @@ export interface Spotlight {
   essential: ReadonlySet<string>;
 }
 
-export function spotlightOf(p: Projection, root: string, sets: SpotEnvelopes): Spotlight {
+export function spotlightOf(projection: Projection, root: string, sets: SpotEnvelopes): Spotlight {
   const classes = new Map<string, SpotClass>();
-  const essential = new Set(rollUp(p, sets.essential));
+  const essential = new Set(rollUp(projection, sets.essential));
   // Write weaker highlights first so the strongest wins when entities share a node.
-  for (const key of rollUp(p, sets.full))
+  for (const key of rollUp(projection, sets.full)) {
     classes.set(key, sets.scope === 'full' ? 'kept' : 'related');
-  for (const key of essential) classes.set(key, 'kept');
-  const at = p.standsFor.get(root);
-  if (at !== undefined) classes.set(at, 'root');
+  }
+  for (const key of essential) {
+    classes.set(key, 'kept');
+  }
+  const at = projection.standsFor.get(root);
+  if (at !== undefined) {
+    classes.set(at, 'root');
+  }
   return { root, classes, essential };
 }
 
 /** A drawn node's or rail entry's class: anything the envelope never reached is `out`. */
-export const spotClass = (s: Spotlight, key: string): SpotClass => s.classes.get(key) ?? 'out';
+export const spotClass = (spotlight: Spotlight, key: string): SpotClass =>
+  spotlight.classes.get(key) ?? 'out';
 
 // ---------------------------------------------------------------- marks
 
@@ -148,46 +208,67 @@ export interface NodeMarks {
  * findings and pins, and shows a change when anything in it changed (its own change, else
  * `amended`).
  */
-export function rollMarks(p: Projection, data: MarkData): ReadonlyMap<string, NodeMarks> {
+export function rollMarks(projection: Projection, data: MarkData): ReadonlyMap<string, NodeMarks> {
   const out = new Map<string, NodeMarks>();
   const at = (key: string): NodeMarks | undefined => {
-    const node = p.standsFor.get(key);
-    if (node === undefined) return undefined;
-    let m = out.get(node);
-    if (m === undefined) {
-      m = { findings: 0, pinned: false };
-      out.set(node, m);
+    const node = projection.standsFor.get(key);
+    if (node === undefined) {
+      return undefined;
     }
-    return m;
+    let nodeMarks = out.get(node);
+    if (nodeMarks === undefined) {
+      nodeMarks = { findings: 0, pinned: false };
+      out.set(node, nodeMarks);
+    }
+    return nodeMarks;
   };
-  for (const [key, n] of data.health ?? []) {
-    const m = at(key);
-    if (m !== undefined) m.findings += n;
+  for (const [key, findingCount] of data.health ?? []) {
+    const nodeMarks = at(key);
+    if (nodeMarks !== undefined) {
+      nodeMarks.findings += findingCount;
+    }
   }
   for (const [key, change] of data.diff ?? []) {
-    const m = at(key);
-    if (m === undefined) continue;
-    const own = p.standsFor.get(key) === key;
-    if (own) m.diff = change;
-    else m.diff ??= 'amended';
+    const nodeMarks = at(key);
+    if (nodeMarks === undefined) {
+      continue;
+    }
+    const own = projection.standsFor.get(key) === key;
+    if (own) {
+      nodeMarks.diff = change;
+    } else {
+      nodeMarks.diff ??= 'amended';
+    }
   }
   for (const key of data.pinned?.keys() ?? []) {
-    const m = at(key);
-    if (m !== undefined) m.pinned = true;
+    const nodeMarks = at(key);
+    if (nodeMarks !== undefined) {
+      nodeMarks.pinned = true;
+    }
   }
-  for (const [key, m] of out) {
-    if (m.findings === 0 && m.diff === undefined && !m.pinned) out.delete(key);
+  for (const [key, nodeMarks] of out) {
+    if (nodeMarks.findings === 0 && nodeMarks.diff === undefined && !nodeMarks.pinned) {
+      out.delete(key);
+    }
   }
   return out;
 }
 
 /** A node's or rail entry's marks, as words for its accessible name. */
-export function markWords(m: NodeMarks | undefined): string[] {
-  if (m === undefined) return [];
+export function markWords(nodeMarks: NodeMarks | undefined): string[] {
+  if (nodeMarks === undefined) {
+    return [];
+  }
   const out: string[] = [];
-  if (m.findings > 0) out.push(m.findings === 1 ? '1 finding' : `${m.findings} findings`);
-  if (m.diff !== undefined) out.push(m.diff);
-  if (m.pinned) out.push('pinned');
+  if (nodeMarks.findings > 0) {
+    out.push(nodeMarks.findings === 1 ? '1 finding' : `${nodeMarks.findings} findings`);
+  }
+  if (nodeMarks.diff !== undefined) {
+    out.push(nodeMarks.diff);
+  }
+  if (nodeMarks.pinned) {
+    out.push('pinned');
+  }
   return out;
 }
 
@@ -206,8 +287,8 @@ export function visibleEdges(
   edges: readonly AtlasEdge[],
   overlays: ReadonlySet<Overlay>,
 ): AtlasEdge[] {
-  return edges.filter((e) => {
-    const overlay = OVERLAY_OF[e.rel];
+  return edges.filter((edge) => {
+    const overlay = OVERLAY_OF[edge.rel];
     return overlay === undefined || overlays.has(overlay);
   });
 }
@@ -218,12 +299,20 @@ export type TrustMark = 'privileged' | 'untrusted' | 'secret';
 
 /** What an entity's security binding says, as glyphs: privileged, untrusted (or tainted), secret. */
 export function trustOf(graph: Graph, key: string): TrustMark[] {
-  const b = graph.get(key)?.security_binding;
-  if (b === undefined) return [];
+  const binding = graph.get(key)?.security_binding;
+  if (binding === undefined) {
+    return [];
+  }
   const out: TrustMark[] = [];
-  if (b.privilege === 'privileged') out.push('privileged');
-  if (b.privilege === 'untrusted' || b.integrity === 'untrusted') out.push('untrusted');
-  if (b.confidentiality === 'secret') out.push('secret');
+  if (binding.privilege === 'privileged') {
+    out.push('privileged');
+  }
+  if (binding.privilege === 'untrusted' || binding.integrity === 'untrusted') {
+    out.push('untrusted');
+  }
+  if (binding.confidentiality === 'secret') {
+    out.push('secret');
+  }
   return out;
 }
 
@@ -236,11 +325,13 @@ export function trustCrossings(graph: Graph, edges: readonly AtlasEdge[]): Set<s
   const privilege = (key: string) => graph.get(key)?.security_binding?.privilege;
   return new Set(
     edges
-      .filter((e) => {
-        const a = privilege(e.src);
-        const b = privilege(e.dst);
-        return a !== undefined && b !== undefined && a !== b;
+      .filter((edge) => {
+        const srcPrivilege = privilege(edge.src);
+        const dstPrivilege = privilege(edge.dst);
+        return (
+          srcPrivilege !== undefined && dstPrivilege !== undefined && srcPrivilege !== dstPrivilege
+        );
       })
-      .map((e) => e.id),
+      .map((edge) => edge.id),
   );
 }

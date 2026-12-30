@@ -485,10 +485,11 @@ impl SnapshotProjection<'_> {
 fn render_context_markdown(seed: &Entity, envelope: &ContextEnvelope) -> String {
     let mut out = String::new();
     if !envelope.compile_errors.is_empty() {
+        let count = envelope.compile_errors.len();
+        let noun = if count == 1 { "error" } else { "errors" };
         let _ = writeln!(
             out,
-            "> Warning: {} compile error(s) in `.ael/`; context is partial.\n",
-            envelope.compile_errors.len()
+            "> Warning: {count} compile {noun} in `.ael/`; context is partial.\n",
         );
     }
     let _ = writeln!(out, "# Context: `{}`\n", seed.key);

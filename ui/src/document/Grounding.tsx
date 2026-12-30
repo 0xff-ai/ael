@@ -4,8 +4,10 @@
 // reference here moves the reader's place to that entity. It fetches the context envelope to
 // resolve the anchors.
 import { PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail, VerifierRef } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { ForbidIcon, isForbidRel, KindIcon, kindLabel, layerText } from '../atoms';
@@ -28,13 +30,16 @@ import { useSections } from './sections';
 const SNIPPETS = 3;
 
 /** "Verified by" from "verified by": a label in sentence case. */
-const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 function Part({ label, tone, children }: { label: string; tone?: 'forbid'; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5">
       <h3
-        className={`t-label flex items-center gap-1 ${tone === 'forbid' ? 'text-forbid' : 'text-secondary'}`}
+        className={clsx(
+          't-label flex items-center gap-1',
+          tone === 'forbid' ? 'text-forbid' : 'text-secondary',
+        )}
       >
         {tone === 'forbid' && <ForbidIcon size={12} />}
         {label}
@@ -54,17 +59,65 @@ function Verifiers({
   const files = useVerifierFiles(entity, verifiers);
   return (
     <div className="flex flex-col gap-1.5">
-      {verifiers.map((c, i) => {
-        const purpose = purposeOf(c);
+      {verifiers.map((verifier, i) => {
+        const purpose = purposeOf(verifier);
         return (
-          <div key={`${c.kind}:${refText(c)}`} className="flex flex-col gap-0.5">
+          <div key={`${verifier.kind}:${refText(verifier)}`} className="flex flex-col gap-0.5">
             {purpose !== undefined && <p className="t-body text-pretty">{purpose}</p>}
-            <VerifierTarget verifier={c} file={files[i]} />
+            <VerifierTarget verifier={verifier} file={files[i]} />
           </div>
         );
       })}
     </div>
   );
+}
+
+/**
+ * The control at the end of the card's header: a close button when `onClose` is given (a sheet),
+ * else a pin toggle when `onPin` is given, else nothing. Only one of the two is rendered.
+ */
+function headerAction(
+  pinned: boolean,
+  onPin: ((pin: boolean) => void) | undefined,
+  onClose: (() => void) | undefined,
+): ReactNode {
+  if (onClose !== undefined) {
+    return (
+      <button
+        type="button"
+        aria-label="Close"
+        title="Close"
+        onClick={onClose}
+        className="touch-hit flex size-7 shrink-0 items-center justify-center border border-resting text-secondary hover:text-ink"
+      >
+        <XIcon size={14} aria-hidden />
+      </button>
+    );
+  }
+  if (onPin !== undefined) {
+    return (
+      <button
+        type="button"
+        aria-pressed={pinned}
+        aria-label={pinned ? 'Unpin' : 'Pin'}
+        title={pinned ? 'Unpin' : 'Pin'}
+        onClick={() => onPin(!pinned)}
+        className={clsx(
+          'touch-hit flex size-7 shrink-0 items-center justify-center border',
+          pinned
+            ? 'border-ink bg-invert text-on-invert'
+            : 'border-resting text-secondary hover:text-ink',
+        )}
+      >
+        {pinned ? (
+          <PushPinSlashIcon size={14} aria-hidden />
+        ) : (
+          <PushPinIcon size={14} aria-hidden />
+        )}
+      </button>
+    );
+  }
+  return null;
 }
 
 export function GroundingCard({
@@ -84,7 +137,7 @@ export function GroundingCard({
   const section = useSections()[entity.key.kind];
   const title = titleOf(entity);
   const key = keyOf(entity.key);
-  const forbids = (detail.outgoing ?? []).filter((e) => isForbidRel(e.rel));
+  const forbids = (detail.outgoing ?? []).filter((edge) => isForbidRel(edge.rel));
   const extra = classifyFields(entity, section?.owns).extra;
   const incoming = detail.incoming ?? [];
   const hasIncoming = referencedBy(incoming).length > 0;
@@ -100,40 +153,15 @@ export function GroundingCard({
       <header className="flex items-start gap-2">
         <KindIcon kind={entity.key.kind} size={18} className="mt-[14px] shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+          <span className={clsx('t-note leading-none', layerText(entity.key.kind))}>
             {kindLabel(entity.key.kind)}
           </span>
-          <h2 className={`${title.mono ? 't-mono font-medium' : 't-strong'} break-words`}>
+          <h2 className={clsx(title.mono ? 't-mono font-medium' : 't-strong', 'break-words')}>
             {title.text}
           </h2>
           <span className="t-mono-s break-all text-tertiary">{key}</span>
         </div>
-        {onClose !== undefined ? (
-          <button
-            type="button"
-            aria-label="Close"
-            title="Close"
-            onClick={onClose}
-            className="touch-hit flex size-7 shrink-0 items-center justify-center border border-resting text-secondary hover:text-ink"
-          >
-            <XIcon size={14} aria-hidden />
-          </button>
-        ) : onPin !== undefined ? (
-          <button
-            type="button"
-            aria-pressed={pinned}
-            aria-label={pinned ? 'Unpin' : 'Pin'}
-            title={pinned ? 'Unpin' : 'Pin'}
-            onClick={() => onPin(!pinned)}
-            className={`touch-hit flex size-7 shrink-0 items-center justify-center border ${pinned ? 'border-ink bg-invert text-on-invert' : 'border-resting text-secondary hover:text-ink'}`}
-          >
-            {pinned ? (
-              <PushPinSlashIcon size={14} aria-hidden />
-            ) : (
-              <PushPinIcon size={14} aria-hidden />
-            )}
-          </button>
-        ) : null}
+        {headerAction(pinned, onPin, onClose)}
       </header>
       {hasCode && binding !== undefined && (
         <Part label="Code">
@@ -158,17 +186,17 @@ export function GroundingCard({
       )}
       {forbids.length > 0 && (
         <Part label="Forbidden dependencies" tone="forbid">
-          <RefList keys={forbids.map((e) => e.dst)} tone="forbid" />
+          <RefList keys={forbids.map((edge) => edge.dst)} tone="forbid" />
         </Part>
       )}
       {extra.length > 0 && (
         <Part label={sentence(fieldLabel(entity.subtype ?? 'extension fields'))}>
           <dl className="flex flex-col gap-2">
-            {extra.map((r) => (
-              <div key={r.field} className="flex min-w-0 flex-col">
-                <dt className="t-label text-secondary">{fieldLabel(r.field)}</dt>
+            {extra.map((row) => (
+              <div key={row.field} className="flex min-w-0 flex-col">
+                <dt className="t-label text-secondary">{fieldLabel(row.field)}</dt>
                 <dd className="min-w-0 break-words">
-                  <FieldValue field={r.field} value={r.value} />
+                  <FieldValue field={row.field} value={row.value} />
                 </dd>
               </div>
             ))}

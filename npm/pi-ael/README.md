@@ -4,7 +4,8 @@ The [AEL](https://ael.sh) extension for the [pi](https://pi.dev) coding agent. I
 agent's edits against the repository's committed `.ael/` spec and answers the agent with what its
 edits added or resolved.
 
-[Install AEL](https://github.com/0xff-ai/ael#install) from source or use v0.3.0-rc.2 or later once published. Choose one scope.
+[Install AEL](https://github.com/0xff-ai/ael#install) first, in the same version as this package or later.
+Choose one scope.
 
 ```sh
 ael hook install pi           # .pi/extensions/ael.ts in this project

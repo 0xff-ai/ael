@@ -42,35 +42,40 @@ export function useShellKeys({
   const navigate = useNavigate();
   useEffect(() => {
     let chordAt = Number.NEGATIVE_INFINITY;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || fromField(e.target)) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || fromField(event.target)) {
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
         openJump();
         return;
       }
       if (
         toggleExplorer !== undefined &&
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === 'b'
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'b'
       ) {
-        e.preventDefault();
+        event.preventDefault();
         toggleExplorer();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === '\\' && toggleSpec !== undefined) {
-        e.preventDefault();
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (event.key === '\\' && toggleSpec !== undefined) {
+        event.preventDefault();
         toggleSpec();
         return;
       }
-      if ((e.key === '[' || e.key === ']') && along !== undefined) {
+      if ((event.key === '[' || event.key === ']') && along !== undefined) {
         const at = current === undefined ? -1 : sequence.indexOf(current);
-        const next =
-          e.key === ']' ? sequence[at + 1] : at === -1 ? sequence.at(-1) : sequence[at - 1];
-        if (next === undefined) return;
+        const next = adjacentKey(sequence, at, event.key);
+        if (next === undefined) {
+          return;
+        }
         if (along === 'place') {
           onPlace(next);
           return;
@@ -80,10 +85,10 @@ export function useShellKeys({
           params: { ws, key: next },
           search: (prev) => carried(shellSearch.parse(prev)),
         });
-      } else if (e.key === 'g') {
-        chordAt = e.timeStamp;
+      } else if (event.key === 'g') {
+        chordAt = event.timeStamp;
         return;
-      } else if (e.key === 'o' && e.timeStamp - chordAt < CHORD_MS) {
+      } else if (event.key === 'o' && event.timeStamp - chordAt < CHORD_MS) {
         void navigate({
           to: '/w/$ws',
           params: { ws },
@@ -97,8 +102,24 @@ export function useShellKeys({
   }, [ws, sequence, current, along, onPlace, openJump, toggleExplorer, toggleSpec, navigate]);
 }
 
+/**
+ * The key one step from index `at` of `sequence`: `]` steps forward, anything else steps back.
+ * `at` is -1 when the reader is at no entry, so a step back takes the last one.
+ */
+function adjacentKey(sequence: readonly string[], at: number, bracket: string): string | undefined {
+  if (bracket === ']') {
+    return sequence[at + 1];
+  }
+  if (at === -1) {
+    return sequence.at(-1);
+  }
+  return sequence[at - 1];
+}
+
 function fromField(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
   return (
     target.isContentEditable ||
     target instanceof HTMLInputElement ||

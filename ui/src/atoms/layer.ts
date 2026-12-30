@@ -1,4 +1,5 @@
-import { type EntityKind, type Layer, layerOf } from '../ael/keys';
+import type { EntityKind, Layer } from '../ael/keys';
+import { layerOf } from '../ael/keys';
 import { TONE } from './tone';
 
 const KIND_TITLE: Record<EntityKind, [singular: string, plural: string]> = {

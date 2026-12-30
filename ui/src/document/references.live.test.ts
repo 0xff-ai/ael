@@ -1,25 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
-import { type CodeRef, ContextEnvelope, type Edge } from '../ael/schema';
+import type { CodeRef, Edge } from '../ael/schema';
+import { ContextEnvelope } from '../ael/schema';
 import { fixture, fixtureGraph } from '../testing/live';
 import { affectedBy, codeAnchors, referencedBy, refText } from './references';
 
 it('groups distinct sources per relation and separates decisions', () => {
   const dst = { kind: 'operation', id: 'save' } as const;
-  const a = { kind: 'operation', id: 'a' } as const;
-  const b = { kind: 'operation', id: 'b' } as const;
+  const firstSource = { kind: 'operation', id: 'a' } as const;
+  const secondSource = { kind: 'operation', id: 'b' } as const;
   const decision = { kind: 'decision', id: 'storage' } as const;
   const incoming: Edge[] = [
-    { src: a, rel: 'retries', dst },
-    { src: b, rel: 'calls', dst },
+    { src: firstSource, rel: 'retries', dst },
+    { src: secondSource, rel: 'calls', dst },
     { src: decision, rel: 'affects', dst },
-    { src: a, rel: 'calls', dst },
-    { src: b, rel: 'calls', dst },
+    { src: firstSource, rel: 'calls', dst },
+    { src: secondSource, rel: 'calls', dst },
   ];
   expect(affectedBy(incoming)).toEqual([decision]);
   expect(referencedBy(incoming).map(({ rel, refs }) => [rel, refs])).toEqual([
-    ['calls', [a, b]],
-    ['retries', [a]],
+    ['calls', [firstSource, secondSource]],
+    ['retries', [firstSource]],
   ]);
 });
 

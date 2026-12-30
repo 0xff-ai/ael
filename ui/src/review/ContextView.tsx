@@ -6,7 +6,9 @@ import { CapsLabel, Stamp } from '../atoms';
 export function hasMapContext(
   context: WorkspaceContext | null | undefined,
 ): context is WorkspaceContext {
-  if (context == null) return false;
+  if (context == null) {
+    return false;
+  }
   return context.system != null || (context.terms?.length ?? 0) > 0;
 }
 
@@ -15,7 +17,9 @@ function paragraphs(text: string): { key: number; text: string }[] {
   let offset = 0;
   for (const part of text.split(/\n\s*\n/)) {
     const trimmed = part.trim();
-    if (trimmed.length > 0) out.push({ key: offset, text: trimmed });
+    if (trimmed.length > 0) {
+      out.push({ key: offset, text: trimmed });
+    }
     offset += part.length + 2;
   }
   return out;
@@ -29,7 +33,9 @@ export function ContextView({
   /** Hide the system title when an enclosing `SubjectHeader` already displays it. */
   showSystemTitle?: boolean;
 }) {
-  if (!hasMapContext(context)) return null;
+  if (!hasMapContext(context)) {
+    return null;
+  }
   const system = context.system ?? undefined;
   const terms = context.terms ?? [];
 

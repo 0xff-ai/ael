@@ -28,14 +28,41 @@ describe('tokenizeAel', () => {
     }
   });
 
-  it('gives the `Bind` of every pack the color of a binding', () => {
+  it('gives the `Bind` of every pack one color, apart from the `binds` field', () => {
     const binds = tokenizeAel(SPEC)
       .flat()
       .filter((token) => token.content === 'Bind');
     expect(binds).toHaveLength(2);
-    expect(new Set(binds.map((token) => token.color))).toEqual(new Set(['var(--ael-binding)']));
+    const [color, ...others] = new Set(binds.map((token) => token.color));
+    expect(color).toBeDefined();
+    expect(others).toEqual([]);
     const field = tokenizeAel('    binds = [')[0]?.find((token) => token.content === 'binds');
-    expect(field?.color).toBe('var(--ael-field)');
+    expect(field?.color).toBeDefined();
+    expect(field?.color).not.toBe(color);
+  });
+});
+
+describe('keyword and field colours', () => {
+  it('highlights KCL keywords, Undefined, and all assignment operators without touching == or prefixes', () => {
+    const kw = tokenizeAel('import ael')[0]?.[0];
+    const tokens = tokenizeAel('if for lambda assert Undefined order notes').flat();
+    for (const word of ['if', 'for', 'lambda', 'assert']) {
+      expect(tokens.find((t) => t.content === word)).toMatchObject({
+        color: kw?.color,
+        fontStyle: kw?.fontStyle,
+      });
+    }
+    expect(tokens.find((t) => t.content === 'Undefined')?.color).toBe(
+      'var(--ael-layer-architecture)',
+    );
+    expect(tokens.find((t) => t.content === 'order')?.fontStyle).toBeUndefined();
+
+    const color = (line: string) => tokenizeAel(line)[0]?.[0]?.color;
+    for (const op of ['=', '+=', ':=', '|=']) {
+      expect(color(`forbids ${op} []`)).toBe('var(--ael-forbid)');
+      expect(color(`uses ${op} []`)).toBe('var(--ael-field)');
+    }
+    expect(color('uses == []')).not.toBe(color('uses = []'));
   });
 });
 
@@ -159,6 +186,58 @@ describe('analyzeAelLines', () => {
       { kind: 'entity', key: 'component.etcd' },
     ]);
     expect(meta[3]?.links.size).toBe(0);
+  });
+
+  it('distinguishes impl.File with brackets from impl.Glob patterns', () => {
+    const [meta] = analyzeAelLines([
+      '    code = [impl.File("app/[id]/page.tsx"), impl.Glob("app/[ab]/page.tsx"), impl.Glob("app/layout.tsx"), impl.File(\'weird?.txt\')]',
+    ]);
+    expect([...(meta?.links.values() ?? [])]).toEqual([
+      { kind: 'file', path: 'app/[id]/page.tsx' },
+      { kind: 'file', path: 'app/layout.tsx' },
+      { kind: 'file', path: 'weird?.txt' },
+    ]);
+  });
+
+  it('links multi-arg and single-quoted refs including whitespace after paren', () => {
+    const line = `    uses = [ref.Component( "api", reason = "ok"), ref.State( 'wal' )]`;
+    const [meta] = analyzeAelLines([line]);
+    expect([...(meta?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.api' },
+      { kind: 'entity', key: 'state.wal' },
+    ]);
+    const tokens = tokenizeAel(line)[0] ?? [];
+    expect(tokens.find((t) => t.content === "'wal'")?.color).toBe('var(--ael-layer-architecture)');
+  });
+
+  it('ignores refs and forbids inside mid-line multiline docstrings and resumes after closing', () => {
+    const lines = [
+      'ael.Component("api") {',
+      '    description = """',
+      '    forbids = [ref.Component("fake")]',
+      '    """',
+      '    uses = [ref.Component("real")]',
+      "    notes = '''",
+      '    ref.Component("also_fake")',
+      "    ''' # trailing",
+      '    forbids = [ref.Component("wal")]',
+      '}',
+    ];
+    const meta = analyzeAelLines(lines);
+    expect(meta[2]?.forbid).toBe(false);
+    expect(meta[2]?.links.size).toBe(0);
+    expect([...(meta[4]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.real' },
+    ]);
+    expect(meta[6]?.links.size).toBe(0);
+    expect(meta[8]?.forbid).toBe(true);
+    expect([...(meta[8]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.wal' },
+    ]);
+    // Tokenizer preserves verbatim text with multiline ''' and """ too.
+    const text = lines.join('\n');
+    const tokens = tokenizeAel(text);
+    expect(tokens.map((l) => l.map((t) => t.content).join('')).join('\n')).toBe(text);
   });
 
   it('detects anonymous Context blocks (ael.System and ael.Term)', () => {

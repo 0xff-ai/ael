@@ -25,10 +25,15 @@ export const KIND_ORDER = [
 
 const KIND_RANK = new Map<EntityKind, number>(KIND_ORDER.map((k, i) => [k, i]));
 
+/** Orders two strings by UTF-16 code unit, the order `<` compares them in. */
+export const compareCodeUnits = (left: string, right: string): number =>
+  Number(left > right) - Number(left < right);
+
 /** Kind order, then id: the order the graph lists entities in. */
-export const byKey = (a: EntityKey, b: EntityKey): number =>
-  (KIND_RANK.get(a.kind) ?? 0) - (KIND_RANK.get(b.kind) ?? 0) ||
-  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export const byKey = (a: EntityKey, b: EntityKey): number => {
+  const kindOrder = (KIND_RANK.get(a.kind) ?? 0) - (KIND_RANK.get(b.kind) ?? 0);
+  return kindOrder === 0 ? compareCodeUnits(a.id, b.id) : kindOrder;
+};
 
 export const LAYER_ORDER = [
   'intent',
@@ -51,16 +56,18 @@ const LAYER: Record<EntityKind, Layer> = {
 };
 
 /** Canonical string form `<kind>.<id>`, the form maps keyed by entity use. */
-export const keyOf = (k: EntityKey): string => `${k.kind}.${k.id}`;
+export const keyOf = (entityKey: EntityKey): string => `${entityKey.kind}.${entityKey.id}`;
 
-const isEntityKind = (s: string): s is EntityKind => Object.hasOwn(LAYER, s);
+const isEntityKind = (kindName: string): kindName is EntityKind => Object.hasOwn(LAYER, kindName);
 
 /** Parses `<kind>.<id>`; the id may itself contain dots. Null for anything else. */
-export const parseKey = (s: string): EntityKey | null => {
-  const dot = s.indexOf('.');
-  if (dot <= 0 || dot === s.length - 1) return null;
-  const kind = s.slice(0, dot);
-  return isEntityKind(kind) ? { kind, id: s.slice(dot + 1) } : null;
+export const parseKey = (keyText: string): EntityKey | null => {
+  const dot = keyText.indexOf('.');
+  if (dot <= 0 || dot === keyText.length - 1) {
+    return null;
+  }
+  const kind = keyText.slice(0, dot);
+  return isEntityKind(kind) ? { kind, id: keyText.slice(dot + 1) } : null;
 };
 
 export const layerOf = (kind: EntityKind): Layer => LAYER[kind];

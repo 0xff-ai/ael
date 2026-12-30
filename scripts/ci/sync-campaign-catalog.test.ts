@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { END_MARKER, renderCatalog, spliceCatalog, START_MARKER } from './sync-campaign-catalog.ts';
+import { END_MARKER, renderCatalog, START_MARKER, spliceCatalog } from './sync-campaign-catalog.ts';
 
 describe('sync-campaign-catalog', () => {
   it('renders sorted open table, escapes pipes, and lists recently closed items', () => {
@@ -25,7 +25,9 @@ describe('sync-campaign-catalog', () => {
     });
 
     expect(rendered).toContain('**Open:** 2 · **Closed (last 30d):** 1');
-    expect(rendered).toContain('| #41 | Too verbose \\| Redis | `area/skill` `lang/c` | 2026-12-12 |');
+    expect(rendered).toContain(
+      '| #41 | Too verbose \\| Redis | `area/skill` `lang/c` | 2026-12-12 |',
+    );
     expect(rendered).toContain('| #40 | Missed glob | — | 2026-12-11 |');
     expect(rendered).toContain('- #35 Fixed header _(closed 2026-12-10)_');
     expect(rendered.indexOf('#41')).toBeLessThan(rendered.indexOf('#40'));

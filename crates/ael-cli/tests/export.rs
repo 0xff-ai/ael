@@ -176,6 +176,53 @@ fn refused_export_writes_nothing() {
 }
 
 #[test]
+fn export_onto_a_file_is_a_usage_error_and_keeps_the_file() {
+    let repo = fixture();
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("notes");
+    std::fs::write(&file, "keep").unwrap();
+    let refused = export(repo.root(), &[file.to_str().unwrap()]).exits(2);
+    assert!(refused.stderr().contains("is a file"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+
+    let dir = out.path().join("existing-dir");
+    std::fs::create_dir(&dir).unwrap();
+    let refused = export(repo.root(), &[dir.to_str().unwrap(), "--data-only"]).exits(2);
+    assert!(refused.stderr().contains("is a directory"), "{refused}");
+}
+
+#[test]
+fn export_without_a_workbench_or_bad_ui_dir_is_a_usage_error() {
+    let repo = fixture();
+    let out = tempfile::tempdir().unwrap();
+    let ui = tempfile::tempdir().unwrap();
+    let site = out.path().join("site");
+    let missing = out.path().join("no-such-ui");
+    let file = out.path().join("ui-file");
+    std::fs::write(&file, "x").unwrap();
+
+    for (dir, expected) in [
+        (ui.path(), "no index.html"),
+        (missing.as_path(), "--ui-dir"),
+        (file.as_path(), "is not a directory"),
+    ] {
+        let refused = export(
+            repo.root(),
+            &[site.to_str().unwrap(), "--ui-dir", dir.to_str().unwrap()],
+        )
+        .exits(2);
+        assert!(refused.stderr().contains(expected), "{refused}");
+        assert!(!site.exists());
+    }
+
+    if cfg!(not(feature = "embed-ui")) {
+        let refused = export(repo.root(), &[site.to_str().unwrap()]).exits(2);
+        assert!(refused.stderr().contains("--ui-dir"), "{refused}");
+        assert!(!site.exists());
+    }
+}
+
+#[test]
 fn export_into_the_workspace_says_how_to_keep_check_clean() {
     let repo = fixture();
     let ui = tempfile::tempdir().unwrap();

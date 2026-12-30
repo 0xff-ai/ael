@@ -7,16 +7,11 @@
 // selected fill covers it. Touch input never lights anything: a tap is not a hover. Its timing is
 // `motion-glide` in the tokens; a new hover session fades in where it lands instead of travelling
 // from the last one.
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import { type Box, nearestItem } from './nearestItem';
+import { clsx } from 'clsx';
+import type { MouseEvent, PointerEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Box } from './nearestItem';
+import { nearestItem } from './nearestItem';
 
 interface Lit extends Box {
   on: boolean;
@@ -38,8 +33,13 @@ interface GlideProps {
 }
 
 const boxIn = (el: Element, frame: DOMRect): Box => {
-  const r = el.getBoundingClientRect();
-  return { top: r.top - frame.top, left: r.left - frame.left, width: r.width, height: r.height };
+  const rect = el.getBoundingClientRect();
+  return {
+    top: rect.top - frame.top,
+    left: rect.left - frame.left,
+    width: rect.width,
+    height: rect.height,
+  };
 };
 
 /** What a gap click activates: the item itself when it is the control, else its first one. */
@@ -59,40 +59,42 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
       setLit((l) => (l === null || !l.on ? l : { ...l, on: false }));
       return;
     }
-    const b = boxIn(item, frame);
-    setLit((l) =>
-      l?.on &&
+    const box = boxIn(item, frame);
+    setLit((previousLit) =>
+      previousLit?.on &&
       !fresh &&
-      l.top === b.top &&
-      l.left === b.left &&
-      l.width === b.width &&
-      l.height === b.height
-        ? l
-        : { ...b, on: true, fresh: fresh || l === null || !l.on },
+      previousLit.top === box.top &&
+      previousLit.left === box.left &&
+      previousLit.width === box.width &&
+      previousLit.height === box.height
+        ? previousLit
+        : { ...box, on: true, fresh: fresh || previousLit === null || !previousLit.on },
     );
   }, []);
 
   const measure = useCallback(
     (fresh: boolean) => {
       const root = container.current;
-      if (root === null) return;
+      if (root === null) {
+        return;
+      }
       if (source === 'highlighted') {
         show(root.querySelector('[data-highlighted]'), fresh);
         return;
       }
-      const p = pointer.current;
-      if (p === null) {
+      const pointerAt = pointer.current;
+      if (pointerAt === null) {
         show(null, false);
         return;
       }
       const items = [...root.querySelectorAll('[data-glide-item]')];
       const frame = root.getBoundingClientRect();
-      const i = nearestItem(
+      const nearestIndex = nearestItem(
         items.map((el) => boxIn(el, frame)),
-        { x: p.x - frame.left, y: p.y - frame.top },
+        { x: pointerAt.x - frame.left, y: pointerAt.y - frame.top },
         'y',
       );
-      show(items[i] ?? null, fresh);
+      show(items[nearestIndex] ?? null, fresh);
     },
     [source, show],
   );
@@ -113,12 +115,16 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
     pending.current = next;
   };
   const cancelMeasure = () => {
-    if (pending.current !== null) cancelAnimationFrame(pending.current.frame);
+    if (pending.current !== null) {
+      cancelAnimationFrame(pending.current.frame);
+    }
     pending.current = null;
   };
   useEffect(
     () => () => {
-      if (pending.current !== null) cancelAnimationFrame(pending.current.frame);
+      if (pending.current !== null) {
+        cancelAnimationFrame(pending.current.frame);
+      }
     },
     [],
   );
@@ -126,7 +132,9 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
   // Base UI moves `data-highlighted` itself; follow it.
   useEffect(() => {
     const root = container.current;
-    if (source !== 'highlighted' || root === null) return;
+    if (source !== 'highlighted' || root === null) {
+      return;
+    }
     const observer = new MutationObserver(() => measure(false));
     observer.observe(root, { subtree: true, attributeFilter: ['data-highlighted'] });
     measure(true);
@@ -136,33 +144,45 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
   // Content scrolling under a still pointer changes what is under it.
   const on = lit?.on ?? false;
   useEffect(() => {
-    if (!on) return;
+    if (!on) {
+      return;
+    }
     const onScroll = () => measure(false);
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
   }, [on, measure]);
 
-  const mouse = (e: PointerEvent) => source === 'pointer' && e.pointerType === 'mouse';
-  const onPointerEnter = (e: PointerEvent) => {
-    if (!mouse(e)) return;
-    pointer.current = { x: e.clientX, y: e.clientY };
+  const mouse = (event: PointerEvent) => source === 'pointer' && event.pointerType === 'mouse';
+  const onPointerEnter = (event: PointerEvent) => {
+    if (!mouse(event)) {
+      return;
+    }
+    pointer.current = { x: event.clientX, y: event.clientY };
     measureNextFrame(true);
   };
-  const onPointerMove = (e: PointerEvent) => {
-    if (!mouse(e)) return;
-    pointer.current = { x: e.clientX, y: e.clientY };
+  const onPointerMove = (event: PointerEvent) => {
+    if (!mouse(event)) {
+      return;
+    }
+    pointer.current = { x: event.clientX, y: event.clientY };
     measureNextFrame(false);
   };
-  const onPointerLeave = (e: PointerEvent) => {
-    if (!mouse(e)) return;
+  const onPointerLeave = (event: PointerEvent) => {
+    if (!mouse(event)) {
+      return;
+    }
     pointer.current = null;
     cancelMeasure();
     show(null, false);
   };
   // What is lit is what a click hits: a click between items goes to the lit one.
-  const onClick = (e: MouseEvent) => {
-    if (source !== 'pointer' || !(e.target instanceof Element)) return;
-    if (e.target.closest('[data-glide-item]') !== null || litItem.current === null) return;
+  const onClick = (event: MouseEvent) => {
+    if (source !== 'pointer' || !(event.target instanceof Element)) {
+      return;
+    }
+    if (event.target.closest('[data-glide-item]') !== null || litItem.current === null) {
+      return;
+    }
     activator(litItem.current)?.click();
   };
 
@@ -171,7 +191,7 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
     // biome-ignore lint/a11y/useKeyWithClickEvents: as above.
     <div
       ref={container}
-      className={`relative isolate ${className}`}
+      className={clsx('relative isolate', className)}
       onPointerEnter={onPointerEnter}
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
@@ -183,7 +203,7 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
           data-glide=""
           data-lit={lit.on ? '' : undefined}
           data-fresh={lit.fresh ? '' : undefined}
-          className={`motion-glide pointer-events-none absolute top-0 left-0 -z-10 ${fill}`}
+          className={clsx('motion-glide pointer-events-none absolute top-0 left-0 -z-10', fill)}
           style={{
             width: lit.width,
             height: lit.height,

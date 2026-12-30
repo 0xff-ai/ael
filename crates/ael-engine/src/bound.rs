@@ -93,11 +93,7 @@ impl<'a> AnchorResolution<'a> {
         index: &'a SymbolIndex,
         sym: &SymbolRef,
     ) -> (Self, Vec<&'a SymbolSpan>) {
-        let matches: Vec<&'a SymbolSpan> = index
-            .resolve_verification_target_in(None, &sym.name)
-            .into_iter()
-            .filter(|span| span.is_verifier_eligible())
-            .collect();
+        let matches = index.resolve_verification_targets(&sym.name);
         let resolution = Self::classify(&matches);
         (resolution, matches)
     }
@@ -122,21 +118,7 @@ impl ImportPrecedence {
 }
 
 /// Static empty file scope used when a component declares no ownership files.
-static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
-
-/// Resolve a `Component`'s `impl.Symbol(...)` ownership claim against every production declaration.
-pub(crate) fn resolve_component_symbol<'a>(
-    index: &'a SymbolIndex,
-    sym: &SymbolRef,
-) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
-    let matches: Vec<&SymbolSpan> = index
-        .resolve_scoped_in(&EMPTY_FILES, &sym.name)
-        .into_iter()
-        .filter(|span| span.is_production())
-        .collect();
-    let resolution = AnchorResolution::classify(&matches);
-    (resolution, matches)
-}
+pub(crate) static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 
 fn insert_scope(map: &mut BTreeMap<EntityKey, usize>, key: EntityKey, spec: usize) {
     map.entry(key)
@@ -456,7 +438,7 @@ impl<'a> BoundWorkspace<'a> {
         self
     }
 
-    /// Use the pins of a revision, which has no `.ael/` directory to read them from.
+    /// Use pins that the caller already captured instead of reading them from the worktree.
     pub(crate) fn with_pins(mut self, pins: Option<Pinfile>) -> Self {
         self.pins = OnceLock::from(pins);
         self
@@ -468,8 +450,7 @@ impl<'a> BoundWorkspace<'a> {
         self.pins
             .get_or_init(|| self.spec_dir()?.read_pins().ok().flatten())
             .as_ref()?
-            .entities
-            .get(key)
+            .entry_for(key, self.graph)
     }
 
     /// File where the `code` anchor `sym` of `key` was last pinned.
@@ -566,7 +547,8 @@ impl<'a> BoundWorkspace<'a> {
                 continue;
             };
             for sym in binding.symbol_refs() {
-                let (resolution, _) = resolve_component_symbol(index, sym);
+                let (resolution, _) =
+                    AnchorResolution::resolve_scoped_ref(index, &EMPTY_FILES, sym);
                 let AnchorResolution::Unique(span) = resolution else {
                     symbol_anchors_resolve = false;
                     continue;
@@ -873,11 +855,12 @@ impl<'a> BoundWorkspace<'a> {
             for code in &bind.code {
                 let resolved = match code {
                     CodeRef::Symbol(sym) => {
-                        let (resolution, matches) = if entity_key.kind == EntityKind::Component {
-                            self.resolve_component_symbol(sym)
+                        let scope = if entity_key.kind == EntityKind::Component {
+                            &EMPTY_FILES
                         } else {
-                            self.resolve_scoped_symbol_ref(owned, sym)
+                            owned
                         };
+                        let (resolution, matches) = self.resolve_scoped_symbol_ref(scope, sym);
                         if let AnchorResolution::Unique(span) = resolution {
                             out.code_by_span
                                 .entry((span.file.as_str().to_owned(), span.bytes))
@@ -1107,15 +1090,6 @@ impl<'a> BoundWorkspace<'a> {
             .cloned()
             .unwrap_or_default();
         (whole_file_claims, pinned_symbols)
-    }
-
-    /// Resolve a `Component`'s `impl.Symbol(...)` ownership claim against production declarations.
-    #[must_use]
-    pub(crate) fn resolve_component_symbol(
-        &self,
-        sym: &SymbolRef,
-    ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
-        resolve_component_symbol(self.index, sym)
     }
 
     pub(crate) fn anchors_resolve(&self) -> bool {

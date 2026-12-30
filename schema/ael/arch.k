@@ -47,7 +47,7 @@ schema Component[_id: str](Entity):
     ```
     """
     id = _id
-    kind = "component"
+    kind: "component" = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
     uses?: [ComponentRef | ExternRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.Component("x", purpose = "...")` or `ref.Interface("x", purpose = "...")`.
     forbids?: [ComponentRef | ExternRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.Component("x", per = ref.Decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
@@ -72,13 +72,13 @@ schema Extern[_id: str](Entity):
     ```
     """
     id = _id
-    kind = "component"
+    kind: "component" = "component"
     implements?: [InterfaceRef] # `Interface`s this dependency provides or serves.
 
 schema Interface[_id: str](Entity):
     """Named boundary contract: API surface, wire protocol, durable format, plugin ABI, or stream."""
     id = _id
-    kind = "interface"
+    kind: "interface" = "interface"
     mechanism: Mechanism # Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`.
     compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
@@ -100,6 +100,7 @@ schema Phase[_name: str]:
     statement?: str # What is allowed or guaranteed while the state is in this phase. Set it when the name does not say so. Must be non-empty when set.
 
     check:
+        name == _name if not isnullish(_name), "Phase name must equal `${_name}`, got `${name}`"
         len(statement.strip()) > 0 if not isnullish(statement), "Phase `${name}` has an empty statement: say what being in the phase means, or remove `statement`"
 
 schema PhaseRef:
@@ -155,7 +156,7 @@ schema State[_id: str](Entity):
     ```
     """
     id = _id
-    kind = "state"
+    kind: "state" = "state"
     owner: ComponentRef # `Component` that holds the data. `access` does not restrict its own operations.
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
     derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.

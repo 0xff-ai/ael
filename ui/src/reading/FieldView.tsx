@@ -1,9 +1,14 @@
 // Fields use run-in labels and references read as prose. Parse open values at the boundary.
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, type ReactNode } from 'react';
+import { clsx } from 'clsx';
+import type { ReactNode } from 'react';
+import { Fragment } from 'react';
+import { match, P } from 'ts-pattern';
 import { z } from 'zod';
 import { historyQuery } from '../ael/api';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import type { HistoryReport, ShowEntityDetail } from '../ael/schema';
 import {
   bodyOf,
   ComponentForbid,
@@ -12,12 +17,12 @@ import {
   guaranteeAnswers,
   isExplained,
   Regime,
-  type ShowEntityDetail,
   StateGuarantees,
-  useTarget,
+  usedTarget,
 } from '../ael/schema';
 import {
   Anchor,
+  ErrorMessage,
   ForbidIcon,
   HoldsIn,
   isForbidRel,
@@ -31,10 +36,12 @@ import { BlastRadius, FlowLine, StateRail, TradeoffBeam } from '../diagrams';
 import { FieldValue, RefValue, Scalar } from '../document/FieldValue';
 import { classifyFields, fieldLabel } from '../document/fields';
 import { useCodeAnchors } from '../document/Margin';
+import type { CodeAnchor } from '../document/references';
 import { refText } from '../document/references';
 import { PhaseStatements } from '../document/SectionViews';
 import { ProvenanceLedger } from '../review/ProvenanceLedger';
-import { bodyLabel, type FieldId, fieldOfGroup } from './passage';
+import type { FieldId } from './passage';
+import { bodyLabel, fieldOfGroup } from './passage';
 import { activeVerb, relationGroups } from './relations';
 
 const Refs = z.array(RefValue);
@@ -42,29 +49,33 @@ const Strings = z.array(z.string());
 const Named = z.record(z.string(), z.string());
 
 /** Fields that are one short value: they read as facts, several to a line. */
-export function isFact(d: ShowEntityDetail, field: FieldId): boolean {
-  if (!field.startsWith('body.') || field === 'body.holds_in') return false;
-  const value = bodyValue(d, field.slice(5));
-  if (!Scalar.safeParse(value).success) return false;
-  return !classifyFields(d.entity).prose.some((p) => p.field === field.slice(5));
+export function isFact(detail: ShowEntityDetail, field: FieldId): boolean {
+  if (!field.startsWith('body.') || field === 'body.holds_in') {
+    return false;
+  }
+  const value = bodyValue(detail, field.slice(5));
+  if (!Scalar.safeParse(value).success) {
+    return false;
+  }
+  return !classifyFields(detail.entity).prose.some((p) => p.field === field.slice(5));
 }
 
-function bodyValue(d: ShowEntityDetail, name: string): unknown {
-  const { spec } = bodyOf(d.entity.body);
+function bodyValue(detail: ShowEntityDetail, name: string): unknown {
+  const { spec } = bodyOf(detail.entity.body);
   const body: Readonly<Record<string, unknown>> = spec;
   return body[name];
 }
 
-const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const cap = (label: string): string => label.charAt(0).toUpperCase() + label.slice(1);
 
 /** "A, B and C" as references. */
 function RefRun({ keys, tone }: { keys: readonly EntityKey[]; tone?: 'forbid' }) {
   return (
     <>
-      {keys.map((k, i) => (
-        <Fragment key={keyOf(k)}>
+      {keys.map((entityKey, i) => (
+        <Fragment key={keyOf(entityKey)}>
           {i > 0 && (i === keys.length - 1 ? ' and ' : ', ')}
-          <Ref entityKey={k} tone={tone} />
+          <Ref entityKey={entityKey} tone={tone} />
         </Fragment>
       ))}
     </>
@@ -130,10 +141,10 @@ function Bullets({ items }: { items: readonly ReactNode[] }) {
   );
 }
 
-function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
-  const value = bodyValue(d, name);
+function BodyField({ detail, name }: { detail: ShowEntityDetail; name: string }) {
+  const value = bodyValue(detail, name);
   const label = bodyLabel(name);
-  if (typeof value === 'string' && !isFact(d, `body.${name}`)) {
+  if (typeof value === 'string' && !isFact(detail, `body.${name}`)) {
     return (
       <Labelled label={label}>
         <Prose text={value} />
@@ -144,7 +155,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
     const uses = z.array(ComponentUse).safeParse(value);
     if (uses.success) {
       if (uses.data.every((u) => u.purpose === undefined)) {
-        return <RefsField name={name} keys={uses.data.map(useTarget)} />;
+        return <RefsField name={name} keys={uses.data.map(usedTarget)} />;
       }
       return (
         <Labelled label={label} inline={false}>
@@ -179,9 +190,11 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   }
   const refs = Refs.safeParse(value);
   const one = RefValue.safeParse(value);
-  if (refs.success || one.success) {
-    const keys = refs.success ? refs.data : one.success ? [one.data] : [];
-    return <RefsField name={name} keys={keys} />;
+  if (refs.success) {
+    return <RefsField name={name} keys={refs.data} />;
+  }
+  if (one.success) {
+    return <RefsField name={name} keys={[one.data]} />;
   }
   const strings = Strings.safeParse(value);
   if (strings.success) {
@@ -196,12 +209,15 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
     return (
       <Labelled label={label} inline={false}>
         <Bullets
-          items={Object.entries(named.data).map(([k, text]) => (
-            <span key={k}>
+          items={Object.entries(named.data).map(([entryName, text]) => (
+            <span key={entryName}>
               <code
-                className={`font-mono text-[12px] ${name === 'rejected_alternatives' ? 'text-secondary line-through' : ''}`}
+                className={clsx(
+                  'font-mono text-[12px]',
+                  name === 'rejected_alternatives' && 'text-secondary line-through',
+                )}
               >
-                {k}
+                {entryName}
               </code>{' '}
               <span className="text-secondary">—</span> <Prose text={text} />
             </span>
@@ -212,7 +228,9 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   }
   if (name === 'holds_in') {
     const regimes = z.array(Regime).safeParse(value);
-    if (regimes.success) return <HoldsIn regimes={regimes.data} />;
+    if (regimes.success) {
+      return <HoldsIn regimes={regimes.data} />;
+    }
   }
   return (
     <Labelled label={label} inline={false}>
@@ -228,52 +246,58 @@ const FIELD_VERB: Readonly<Record<string, string>> = { scope: 'scoped to' };
 const activeLabel = (name: string): string => FIELD_VERB[name] ?? activeVerb(name);
 
 /** Facts: several one-value fields on one line, label then value. */
-export function Facts({ d, fields }: { d: ShowEntityDetail; fields: readonly FieldId[] }) {
+export function Facts({
+  detail,
+  fields,
+}: {
+  detail: ShowEntityDetail;
+  fields: readonly FieldId[];
+}) {
   return (
     <p className="t-body flex flex-wrap gap-x-4">
-      {fields.map((f) => (
-        <span key={f} data-target={f} className="inline-flex items-baseline gap-1.5">
-          <span className="t-label">{fieldLabel(f.slice(5))}</span>
-          <Mono>{String(bodyValue(d, f.slice(5)))}</Mono>
+      {fields.map((fieldId) => (
+        <span key={fieldId} data-target={fieldId} className="inline-flex items-baseline gap-1.5">
+          <span className="t-label">{fieldLabel(fieldId.slice(5))}</span>
+          <Mono>{String(bodyValue(detail, fieldId.slice(5)))}</Mono>
         </span>
       ))}
     </p>
   );
 }
 
-function Diagram({ d }: { d: ShowEntityDetail }) {
-  switch (d.entity.key.kind) {
+function Diagram({ detail }: { detail: ShowEntityDetail }) {
+  switch (detail.entity.key.kind) {
     case 'state':
       return (
         <>
-          <StateRail state={d} header={false} />
-          <PhaseStatements detail={d} />
+          <StateRail state={detail} header={false} />
+          <PhaseStatements detail={detail} />
         </>
       );
     case 'flow':
-      return <FlowLine flow={d} header={false} />;
+      return <FlowLine flow={detail} header={false} />;
     case 'operation':
-      return <BlastRadius operation={d} header={false} />;
+      return <BlastRadius operation={detail} header={false} />;
     case 'tradeoff': {
-      const t = d.tradeoffs?.find((x) => keyOf(x.key) === keyOf(d.entity.key));
-      return t === undefined ? null : <TradeoffBeam tradeoff={t} header={false} />;
+      const tradeoff = detail.tradeoffs?.find((x) => keyOf(x.key) === keyOf(detail.entity.key));
+      return tradeoff === undefined ? null : <TradeoffBeam tradeoff={tradeoff} header={false} />;
     }
     default:
       return null;
   }
 }
 
-function Relations({ d, field }: { d: ShowEntityDetail; field: FieldId }) {
-  const groups = relationGroups(d).filter((g) => fieldOfGroup(d, g) === field);
+function Relations({ detail, field }: { detail: ShowEntityDetail; field: FieldId }) {
+  const groups = relationGroups(detail).filter((g) => fieldOfGroup(detail, g) === field);
   return (
     <p className="t-body">
-      {groups.map((g, i) => (
-        <Fragment key={g.id}>
+      {groups.map((group, i) => (
+        <Fragment key={group.id}>
           {i > 0 && '; '}
-          <span className={isForbidRel(g.rel) ? 'text-forbid' : 'text-secondary'}>
-            {i === 0 ? cap(g.verb) : g.verb}
+          <span className={isForbidRel(group.rel) ? 'text-forbid' : 'text-secondary'}>
+            {i === 0 ? cap(group.verb) : group.verb}
           </span>{' '}
-          <RefRun keys={g.refs} tone={isForbidRel(g.rel) ? 'forbid' : undefined} />
+          <RefRun keys={group.refs} tone={isForbidRel(group.rel) ? 'forbid' : undefined} />
         </Fragment>
       ))}
       .
@@ -281,16 +305,16 @@ function Relations({ d, field }: { d: ShowEntityDetail; field: FieldId }) {
   );
 }
 
-function Affected({ d }: { d: ShowEntityDetail }) {
+function Affected({ detail }: { detail: ShowEntityDetail }) {
   const { graph } = useScope();
-  const decisions = (d.incoming ?? []).filter((e) => e.rel === 'affects').map((e) => e.src);
+  const decisions = (detail.incoming ?? []).filter((e) => e.rel === 'affects').map((e) => e.src);
   return (
     <div className="flex flex-col gap-1">
-      {decisions.map((k) => {
-        const statement = graph.get(k)?.entity.statement;
+      {decisions.map((decisionKey) => {
+        const statement = graph.get(decisionKey)?.entity.statement;
         return (
-          <p key={keyOf(k)} className="t-body">
-            <span className="text-secondary">Decision</span> <Ref entityKey={k} />
+          <p key={keyOf(decisionKey)} className="t-body">
+            <span className="text-secondary">Decision</span> <Ref entityKey={decisionKey} />
             {statement !== undefined && (
               <>
                 <span className="text-secondary">: </span>
@@ -304,38 +328,36 @@ function Affected({ d }: { d: ShowEntityDetail }) {
   );
 }
 
-function Code({ d }: { d: ShowEntityDetail }) {
-  const binding = d.impl_binding ?? {};
+/** One implementation anchor: a declared symbol, an unresolved symbol, or a resolved file span. */
+function codeAnchorLine(anchor: CodeAnchor) {
+  return match(anchor)
+    .with({ state: 'declared' }, ({ symbol }) => <Mono key={symbol}>{symbol}</Mono>)
+    .with({ state: 'unresolved' }, ({ symbol }) => (
+      <Anchor key={symbol} state="unresolved" symbol={symbol} />
+    ))
+    .with({ state: P.union('clean', 'dirty') }, ({ state, symbol, file, start, end }) => (
+      <Anchor key={symbol} state={state} symbol={symbol} file={file} start={start} end={end} />
+    ))
+    .exhaustive();
+}
+
+function Code({ detail }: { detail: ShowEntityDetail }) {
+  const binding = detail.impl_binding ?? {};
   const code = binding.code ?? [];
   const targets = code.filter((ref) => ref.kind !== 'symbol');
-  const anchors = useCodeAnchors(d.entity.key, code);
+  const anchors = useCodeAnchors(detail.entity.key, code);
   return (
     <Labelled label="code" inline={false}>
       <div className="flex flex-col gap-1.5 pt-0.5">
-        {anchors.map((a) =>
-          a.state === 'declared' ? (
-            <Mono key={a.symbol}>{a.symbol}</Mono>
-          ) : a.state === 'unresolved' ? (
-            <Anchor key={a.symbol} state="unresolved" symbol={a.symbol} />
-          ) : (
-            <Anchor
-              key={a.symbol}
-              state={a.state}
-              symbol={a.symbol}
-              file={a.file}
-              start={a.start}
-              end={a.end}
-            />
-          ),
-        )}
-        {targets.map((t) => (
-          <span key={`${t.kind}:${refText(t)}`} className="t-mono-s break-all">
-            {t.kind} {refText(t)}
+        {anchors.map((anchor) => codeAnchorLine(anchor))}
+        {targets.map((target) => (
+          <span key={`${target.kind}:${refText(target)}`} className="t-mono-s break-all">
+            {target.kind} {refText(target)}
           </span>
         ))}
-        {(binding.verifiers ?? []).map((c) => (
-          <span key={`${c.kind}:${refText(c)}`} className="t-mono-s break-all">
-            verified by {refText(c)}
+        {(binding.verifiers ?? []).map((verifier) => (
+          <span key={`${verifier.kind}:${refText(verifier)}`} className="t-mono-s break-all">
+            verified by {refText(verifier)}
           </span>
         ))}
       </div>
@@ -343,23 +365,47 @@ function Code({ d }: { d: ShowEntityDetail }) {
   );
 }
 
-function Provenance({ d }: { d: ShowEntityDetail }) {
+/** The history block's content: the ledger once read, the read error, or else the source location. */
+function ProvenanceBody({
+  detail,
+  data,
+  error,
+}: {
+  detail: ShowEntityDetail;
+  data: HistoryReport | undefined;
+  error: Error | null;
+}) {
+  if (data !== undefined) {
+    return <ProvenanceLedger git={data.git} id={detail.entity.key.id} />;
+  }
+  if (error !== null) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="t-note">Could not read the history.</p>
+        <ErrorMessage error={error} />
+      </div>
+    );
+  }
+  return (
+    <Note>
+      {detail.entity.loc === undefined ? '' : `${detail.entity.loc.file}:${detail.entity.loc.line}`}
+    </Note>
+  );
+}
+
+function Provenance({ detail }: { detail: ShowEntityDetail }) {
   const { ws } = useScope();
-  const key = keyOf(d.entity.key);
-  const { data } = useQuery(historyQuery(ws, key));
+  const key = keyOf(detail.entity.key);
+  const { data, error } = useQuery(historyQuery(ws, key));
   return (
     <Labelled label="history" inline={false}>
-      {data === undefined ? (
-        <Note>{d.entity.loc === undefined ? '' : `${d.entity.loc.file}:${d.entity.loc.line}`}</Note>
-      ) : (
-        <ProvenanceLedger git={data.git} id={d.entity.key.id} />
-      )}
+      <ProvenanceBody detail={detail} data={data} error={error} />
     </Labelled>
   );
 }
 
-export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId }) {
-  const { entity } = d;
+export function FieldView({ detail, field }: { detail: ShowEntityDetail; field: FieldId }) {
+  const { entity } = detail;
   switch (field) {
     case 'statement':
       return (
@@ -380,9 +426,12 @@ export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId })
       return (
         <div className="@container">
           <figure
-            className={`max-w-full overflow-x-auto py-1 ${d.entity.key.kind === 'operation' ? '@max-[639px]:hidden' : ''}`}
+            className={clsx(
+              'max-w-full overflow-x-auto py-1',
+              detail.entity.key.kind === 'operation' && '@max-[639px]:hidden',
+            )}
           >
-            <Diagram d={d} />
+            <Diagram detail={detail} />
           </figure>
         </div>
       );
@@ -391,10 +440,10 @@ export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId })
       return (
         <Labelled label={entity.subtype?.replaceAll('_', ' ') ?? 'extension'} inline={false}>
           <div className="flex flex-col gap-0.5">
-            {rows.map((r) => (
-              <div key={r.field} className="flex items-baseline gap-2">
-                <span className="t-label">{fieldLabel(r.field)}</span>
-                <FieldValue field={r.field} value={r.value} />
+            {rows.map((row) => (
+              <div key={row.field} className="flex items-baseline gap-2">
+                <span className="t-label">{fieldLabel(row.field)}</span>
+                <FieldValue field={row.field} value={row.value} />
               </div>
             ))}
           </div>
@@ -403,33 +452,38 @@ export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId })
     }
     case 'relations.out':
     case 'relations.in':
-      return <Relations d={d} field={field} />;
+      return <Relations detail={detail} field={field} />;
     case 'affected':
-      return <Affected d={d} />;
+      return <Affected detail={detail} />;
     case 'code':
-      return <Code d={d} />;
+      return <Code detail={detail} />;
     case 'security': {
-      const s = d.security_binding;
+      const securityBinding = detail.security_binding;
       return (
         <Labelled label="trust">
           <span className="inline-flex flex-wrap gap-x-2">
-            {[s?.privilege, s?.integrity, s?.confidentiality]
+            {[
+              securityBinding?.privilege,
+              securityBinding?.integrity,
+              securityBinding?.confidentiality,
+            ]
               .filter((v) => v !== undefined)
-              .map((v) => (
-                <span key={v}>{v}</span>
+              .map((trustLevel) => (
+                <span key={trustLevel}>{trustLevel}</span>
               ))}
           </span>
-          {(s?.sanitizes ?? []).length > 0 && (
+          {(securityBinding?.sanitizes ?? []).length > 0 && (
             <>
               {' '}
-              <span className="text-secondary">sanitizes</span> <RefRun keys={s?.sanitizes ?? []} />
+              <span className="text-secondary">sanitizes</span>{' '}
+              <RefRun keys={securityBinding?.sanitizes ?? []} />
             </>
           )}
         </Labelled>
       );
     }
     case 'provenance':
-      return <Provenance d={d} />;
+      return <Provenance detail={detail} />;
     case 'id':
       return (
         <p className="flex flex-wrap gap-x-2">
@@ -438,6 +492,6 @@ export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId })
         </p>
       );
     default:
-      return <BodyField d={d} name={field.slice(5)} />;
+      return <BodyField detail={detail} name={field.slice(5)} />;
   }
 }

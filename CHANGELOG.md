@@ -56,9 +56,30 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.ael/ael.pins` as an optional `signature_text`, so plain `ael check` gives
   the same explanation. Pins written earlier still verify and stay unexplained
   until the next `ael pin` ([#184](https://github.com/0xff-ai/ael/issues/184)).
+- Nightly builds of `main` for every supported platform are on the
+  [`nightly` prerelease](https://github.com/0xff-ai/ael/releases/tag/nightly). The
+  README shows how to install one ([#320](https://github.com/0xff-ai/ael/pull/320)).
 
 ### Changed
 
+- Everything AEL keeps outside repositories is now in one directory:
+  `~/.local/state/ael`, or `%LOCALAPPDATA%\ael` on Windows. `XDG_STATE_HOME` changes
+  it, and `ael doctor` shows it. AEL deletes compiled specs and daemon directories
+  unused for a week, and hook sessions idle for a month. It no longer reads
+  `~/.cache/ael`, `$XDG_RUNTIME_DIR/ael` or `ael-<uid>` in the temporary directory; you can
+  delete them once no older AEL is running. AEL also no longer creates `~/.kcl`
+  ([#318](https://github.com/0xff-ai/ael/pull/318)).
+- A daemon starts again after a crash even if another process has reused its
+  process ID, and commands no longer wait five seconds for a daemon that fails to start
+  ([#318](https://github.com/0xff-ai/ael/pull/318)).
+- Compiled specs are cached on Windows too. `AEL_NO_CACHE` no longer has an effect
+  ([#316](https://github.com/0xff-ai/ael/pull/316)).
+- **Breaking:** `.ael/` files can no longer import KCL's `net` package, whose results depend
+  on the network. `ael check` also reports an import of a directory or dependency
+  that has the name of a KCL built-in, such as `datetime`, and never reads packages
+  from your KCL vendor directory ([#316](https://github.com/0xff-ai/ael/pull/316)).
+- Source builds now produce a CLI without the Workbench by default. Run
+  `mise run build` to embed the current Workbench. Release binaries still include it.
 - **Breaking:** the bindings of an entity move into the entity, as one list `binds`
   with one `Bind` per pack: `binds = [impl.Bind {code = [impl.Symbol("auth::verify")]}]`.
   Standalone `impl.Bind(ref.Component("gateway")) {...}` blocks no longer compile,

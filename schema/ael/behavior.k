@@ -13,7 +13,7 @@ schema Operation[_id: str](Entity):
     Do not model a dense algorithm or numeric kernel step by step. Declare its interface, invariants, assumptions and failure modes instead.
     """
     id = _id
-    kind = "operation"
+    kind: "operation" = "operation"
     owner: ComponentRef # `Component` that performs this operation.
     exposed_on?: InterfaceRef # `Interface` through which callers reach this operation.
     calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, taint).
@@ -49,7 +49,7 @@ schema Step:
 schema Flow[_id: str](Entity):
     """Multi-component pipeline, reconciliation loop, periodic loop, or crash-recovery path."""
     id = _id
-    kind = "flow"
+    kind: "flow" = "flow"
     triggered_by?: [OperationRef | StateRef | ExternRef] # What starts this flow: an `Operation` that runs, a `State` that changes or an `Extern` that acts. Any one is enough. Set `condition` when it starts the flow only sometimes. Describe a timer or a person in `statement`.
     recovers?: [Ref] # Entities that this flow restores to a safe state.
     steps: [Step] # Non-empty ordered steps.

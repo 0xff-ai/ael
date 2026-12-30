@@ -2,18 +2,16 @@
 // every measurer: labels do not overlap, no stroke crosses a label, nothing leaves the drawing.
 // The Hegel suite (`properties.test.ts`) fuzzes the same layouts' invariants on generated input.
 import { describe, expect, it } from 'vitest';
-import { type EntityKey, keyOf } from '../ael/keys';
-import {
-  bodyOf,
-  type ComponentSpec,
-  ContextEnvelope,
-  type FlowSpec,
-  forbidTarget,
-  type OperationFootprint,
-  type ParsedTradeoff,
-  type StateSpec,
-  useTarget,
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import type {
+  ComponentSpec,
+  FlowSpec,
+  OperationFootprint,
+  ParsedTradeoff,
+  StateSpec,
 } from '../ael/schema';
+import { bodyOf, ContextEnvelope, forbidTarget, triggerSource, usedTarget } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
 import { layoutBlastRadius } from './BlastRadius.layout';
 import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
@@ -32,20 +30,23 @@ import {
 } from './testing';
 
 /** Every fixture instance of a drawing, under every measurer, held to the shared properties. */
-function layouts<C extends { name: string }, G extends Drawing>(
-  cases: readonly C[],
-  layout: (c: C, measure: Measure) => G,
-  check: (c: C, g: G, measurer: string) => void,
+function layouts<Case extends { name: string }, Geometry extends Drawing>(
+  cases: readonly Case[],
+  layout: (testCase: Case, measure: Measure) => Geometry,
+  check: (testCase: Case, drawing: Geometry, measurer: string) => void,
 ): void {
   for (const { name, measure } of MEASURERS) {
     describe(`${name} measurer`, () => {
-      it.each(cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-        const g = layout(c, measure);
-        expect(labelOverlaps(g), 'label boxes overlap').toEqual([]);
-        expect(strokeCrossings(g), 'a stroke crosses a label').toEqual([]);
-        expect(outOfBounds(g), 'drawn outside the drawing').toEqual([]);
-        check(c, g, name);
-      });
+      it.each(cases.map((testCase) => [testCase.name, testCase] as const))(
+        '%s',
+        (_name, testCase) => {
+          const drawing = layout(testCase, measure);
+          expect(labelOverlaps(drawing), 'label boxes overlap').toEqual([]);
+          expect(strokeCrossings(drawing), 'a stroke crosses a label').toEqual([]);
+          expect(outOfBounds(drawing), 'drawn outside the drawing').toEqual([]);
+          check(testCase, drawing, name);
+        },
+      );
     });
   }
 }
@@ -57,9 +58,15 @@ it('draws the fixtures’ hard instances, under every measurer', () => {
   expect(flowCases.some((c) => stepsOf(c.spec).some((s) => s.on_error !== undefined))).toBe(true);
   expect(beamCases.length).toBeGreaterThan(0);
   expect(blastCases.filter((c) => c.footprint !== undefined).length).toBeGreaterThan(1);
-  expect(GRAPH_WORKSPACES).toEqual(
-    expect.arrayContaining(['self', 'redis', 'stripe', 'scenarios/forbidden-dep']),
-  );
+  expect(GRAPH_WORKSPACES).toEqual(expect.arrayContaining([...WORKSPACES]));
+  // A component that uses what it forbids: two marks on one cell of the matrix.
+  const crossed = GRAPH_WORKSPACES.filter((ws) => {
+    const marks = new Set(expectedMarks(componentSpecs(ws)));
+    return marks
+      .values()
+      .some((m) => m.includes(' uses ') && marks.has(m.replace(' uses ', ' forbids ')));
+  });
+  expect(crossed).not.toEqual([]);
 });
 
 const refs = (labels: readonly Label[]) =>
@@ -69,10 +76,12 @@ const refs = (labels: readonly Label[]) =>
 
 const stateCases = WORKSPACES.flatMap((ws) => {
   const graph = fixtureGraph(ws);
-  return graph.byKind('state').flatMap((d) => {
-    const body = bodyOf(d.entity.body);
-    if (body.kind !== 'state' || body.spec.phases === undefined) return [];
-    return [{ name: `${ws} ${keyOf(d.entity.key)}`, spec: body.spec, graph }];
+  return graph.byKind('state').flatMap((detail) => {
+    const body = bodyOf(detail.entity.body);
+    if (body.kind !== 'state' || body.spec.phases === undefined) {
+      return [];
+    }
+    return [{ name: `${ws} ${keyOf(detail.entity.key)}`, spec: body.spec, graph }];
   });
 });
 
@@ -82,23 +91,24 @@ const conditions = (spec: StateSpec) =>
 describe('layoutStateRail', () => {
   layouts(
     stateCases,
-    (c, measure) => layoutStateRail({ spec: c.spec, graph: c.graph }, measure),
-    (c, g) => {
-      expect(g.transitions.map((t) => t.index).sort((a, b) => a - b)).toEqual(
-        (c.spec.transitions ?? []).map((_, i) => i),
+    (stateCase, measure) =>
+      layoutStateRail({ spec: stateCase.spec, graph: stateCase.graph }, measure),
+    (stateCase, drawing) => {
+      expect(drawing.transitions.map((t) => t.index).sort((a, b) => a - b)).toEqual(
+        (stateCase.spec.transitions ?? []).map((_, i) => i),
       );
-      expect(refs(g.labels)).toEqual(
-        tally((c.spec.transitions ?? []).flatMap((t) => t.via.map((v) => keyOf(v)))),
+      expect(refs(drawing.labels)).toEqual(
+        tally((stateCase.spec.transitions ?? []).flatMap((t) => t.via.map((v) => keyOf(v)))),
       );
-      const notes = g.labels.flatMap((l) =>
-        l.content.kind === 'text' && l.content.role === 'note' ? l.content.lines : [],
+      const notes = drawing.labels.flatMap((label) =>
+        label.content.kind === 'text' && label.content.role === 'note' ? label.content.lines : [],
       );
-      expect(tally(notes)).toEqual(tally(conditions(c.spec)));
+      expect(tally(notes)).toEqual(tally(conditions(stateCase.spec)));
       // Every declared state once, on the line or off it.
-      expect(tally([...g.stations, ...g.offLine].map((s) => s.state))).toEqual(
-        tally((c.spec.phases ?? []).map((p) => p.name)),
+      expect(tally([...drawing.stations, ...drawing.offLine].map((s) => s.state))).toEqual(
+        tally((stateCase.spec.phases ?? []).map((p) => p.name)),
       );
-      expect(g.width).toBeGreaterThanOrEqual(RAIL_WIDTH);
+      expect(drawing.width).toBeGreaterThanOrEqual(RAIL_WIDTH);
     },
   );
 });
@@ -111,12 +121,12 @@ const flowCases = [...WORKSPACES, 'scenarios/flow-on-error'].flatMap((ws) => {
   const flows = graph.byKind('flow');
   return (
     ws === 'scenarios/flow-on-error'
-      ? flows.filter((d) => d.entity.key.id === 'bgsave_snapshot')
+      ? flows.filter((detail) => detail.entity.key.id === 'bgsave_snapshot')
       : flows
-  ).flatMap((d) => {
-    const body = bodyOf(d.entity.body);
+  ).flatMap((detail) => {
+    const body = bodyOf(detail.entity.body);
     return body.kind === 'flow'
-      ? [{ name: `${ws} ${keyOf(d.entity.key)}`, spec: body.spec, graph }]
+      ? [{ name: `${ws} ${keyOf(detail.entity.key)}`, spec: body.spec, graph }]
       : [];
   });
 });
@@ -125,11 +135,11 @@ const stepsOf = (spec: FlowSpec) => spec.steps ?? [];
 describe('layoutFlowLine', () => {
   layouts(
     flowCases,
-    (c, measure) => layoutFlowLine({ spec: c.spec, graph: c.graph }, measure),
-    (c, g) => {
-      const steps = stepsOf(c.spec);
-      expect(g.rows.map((r) => r.step)).toEqual(steps.map((_, i) => i));
-      for (const row of g.rows) {
+    (flowCase, measure) => layoutFlowLine({ spec: flowCase.spec, graph: flowCase.graph }, measure),
+    (flowCase, drawing) => {
+      const steps = stepsOf(flowCase.spec);
+      expect(drawing.rows.map((r) => r.step)).toEqual(steps.map((_, i) => i));
+      for (const row of drawing.rows) {
         const step = steps[row.step];
         const shown = row.content.content;
         if (step?.run === undefined) {
@@ -137,22 +147,39 @@ describe('layoutFlowLine', () => {
         } else {
           expect(shown.kind === 'ref' && keyOf(shown.key)).toBe(keyOf(step.run));
         }
-        expect(g.labels).toContain(row.content);
+        expect(drawing.labels).toContain(row.content);
       }
-      // Each on_error branch once, naming its handler.
-      const handlers = steps.flatMap((s) => (s.on_error === undefined ? [] : [s.on_error]));
-      const branches = g.labels.filter(
-        (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
+      // Every entity the flow names, as often as it names it.
+      expect(refs(drawing.labels)).toEqual(
+        tally(
+          [
+            ...(flowCase.spec.triggered_by ?? []).map(triggerSource),
+            ...(flowCase.spec.recovers ?? []),
+            ...steps.flatMap((s) => [s.run, s.on_error].filter((k) => k !== undefined)),
+            ...(flowCase.spec.preserves ?? []),
+          ].map(keyOf),
+        ),
       );
-      expect(branches).toHaveLength(handlers.length);
-      const handlerRefs = g.labels.flatMap((l) =>
-        l.content.kind === 'ref' ? [keyOf(l.content.key)] : [],
-      );
-      for (const h of handlers) expect(handlerRefs).toContain(keyOf(h));
+      // A handler branches off below its own step, before the next one.
+      for (const [i, row] of drawing.rows.entries()) {
+        const handler = steps[row.step]?.on_error;
+        if (handler === undefined) {
+          continue;
+        }
+        const next = drawing.rows[i + 1]?.y ?? drawing.height;
+        const branch = drawing.labels.filter(
+          (label) =>
+            label.content.kind === 'ref' &&
+            keyOf(label.content.key) === keyOf(handler) &&
+            label.box.y > row.y &&
+            label.box.y < next,
+        );
+        expect(branch).toHaveLength(1);
+      }
       // Within the declared width, the steps stacked top to bottom.
-      expect(g.width).toBe(FLOW_WIDTH);
-      const ys = g.rows.map((r) => r.y);
-      expect(ys).toEqual([...ys].sort((a, b) => a - b));
+      expect(drawing.width).toBe(FLOW_WIDTH);
+      const ys = drawing.rows.map((r) => r.y);
+      expect(ys).toEqual(ys.toSorted((a, b) => a - b));
       expect(new Set(ys).size).toBe(ys.length);
     },
   );
@@ -162,8 +189,8 @@ describe('layoutFlowLine', () => {
 
 const beamCases = GRAPH_WORKSPACES.flatMap((ws) => {
   const graph = fixtureGraph(ws);
-  return graph.byKind('tradeoff').flatMap((d) =>
-    (d.tradeoffs ?? []).map((tradeoff: ParsedTradeoff) => ({
+  return graph.byKind('tradeoff').flatMap((detail) =>
+    (detail.tradeoffs ?? []).map((tradeoff: ParsedTradeoff) => ({
       name: `${ws} ${keyOf(tradeoff.key)}`,
       tradeoff,
       graph,
@@ -174,23 +201,25 @@ const beamCases = GRAPH_WORKSPACES.flatMap((ws) => {
 describe('layoutTradeoffBeam', () => {
   layouts(
     beamCases,
-    (c, measure) => layoutTradeoffBeam(c, measure),
-    (c, g, measurer) => {
-      const sides = c.tradeoff.sides ?? [];
-      expect(g.sides.map((s) => s.index).sort()).toEqual(sides.map((_, i) => i));
-      for (const s of g.sides) {
-        const side = sides[s.index];
-        expect(s.item.content.kind === 'ref' && keyOf(s.item.content.key)).toBe(
+    (beamCase, measure) => layoutTradeoffBeam(beamCase, measure),
+    (beamCase, drawing, measurer) => {
+      const sides = beamCase.tradeoff.sides ?? [];
+      expect(drawing.sides.map((s) => s.index).sort()).toEqual(sides.map((_, i) => i));
+      for (const beamSide of drawing.sides) {
+        const side = sides[beamSide.index];
+        expect(beamSide.item.content.kind === 'ref' && keyOf(beamSide.item.content.key)).toBe(
           side && keyOf(side.item),
         );
         if (side?.direction === 'improves') {
-          expect(s.box.x + s.box.w).toBeLessThanOrEqual(g.fulcrum.x);
+          expect(beamSide.box.x + beamSide.box.w).toBeLessThanOrEqual(drawing.fulcrum.x);
         } else {
-          expect(s.box.x).toBeGreaterThanOrEqual(g.fulcrum.x + g.fulcrum.w);
+          expect(beamSide.box.x).toBeGreaterThanOrEqual(drawing.fulcrum.x + drawing.fulcrum.w);
         }
       }
-      expect(g.width).toBeGreaterThanOrEqual(BEAM_WIDTH);
-      if (measurer !== 'wide') expect(g.width).toBe(BEAM_WIDTH);
+      expect(drawing.width).toBeGreaterThanOrEqual(BEAM_WIDTH);
+      if (measurer !== 'wide') {
+        expect(drawing.width).toBe(BEAM_WIDTH);
+      }
     },
   );
 });
@@ -212,11 +241,13 @@ const footprints = new Map<string, OperationFootprint>(
 
 const blastCases = WORKSPACES.flatMap((ws) => {
   const graph = fixtureGraph(ws);
-  return graph.byKind('operation').flatMap((d) => {
-    const body = bodyOf(d.entity.body);
-    if (body.kind !== 'operation') return [];
-    const name = `${ws} ${keyOf(d.entity.key)}`;
-    const base = { key: d.entity.key, spec: body.spec, graph };
+  return graph.byKind('operation').flatMap((detail) => {
+    const body = bodyOf(detail.entity.body);
+    if (body.kind !== 'operation') {
+      return [];
+    }
+    const name = `${ws} ${keyOf(detail.entity.key)}`;
+    const base = { key: detail.entity.key, spec: body.spec, graph };
     const footprint = footprints.get(name);
     return [
       { name, ...base, footprint: undefined },
@@ -225,48 +256,56 @@ const blastCases = WORKSPACES.flatMap((ws) => {
   });
 });
 
-/** `a` without the entities `b` already names, by key. */
-const minus = (a: readonly EntityKey[] = [], b: readonly EntityKey[] = []) =>
-  a.filter((x) => !b.some((y) => keyOf(y) === keyOf(x)));
-const union = (a: readonly EntityKey[] = [], b: readonly EntityKey[] = []) => [
-  ...a,
-  ...minus(b, a),
+/** `keys` without the entities `exclude` names, by key. */
+const minus = (keys: readonly EntityKey[] = [], exclude: readonly EntityKey[] = []) =>
+  keys.filter((key) => !exclude.some((excluded) => keyOf(excluded) === keyOf(key)));
+const union = (keys: readonly EntityKey[] = [], extra: readonly EntityKey[] = []) => [
+  ...keys,
+  ...minus(extra, keys),
 ];
 
 describe('layoutBlastRadius', () => {
   layouts(
     blastCases,
-    (c, measure) => layoutBlastRadius(c, measure),
-    (c, g) => {
-      const s = g.sections;
-      const f = c.footprint;
+    (blastCase, measure) => layoutBlastRadius(blastCase, measure),
+    (blastCase, drawing) => {
+      const sections = drawing.sections;
+      const footprint = blastCase.footprint;
       // Every read, write, call and transitive extra shown exactly once.
       expect({
-        reads: refs(s.reads),
-        writes: refs(s.writes),
-        calls: refs(s.calls),
-        viaReads: refs(s.viaReads),
-        viaWrites: refs(s.viaWrites),
+        reads: refs(sections.reads),
+        writes: refs(sections.writes),
+        calls: refs(sections.calls),
+        viaReads: refs(sections.viaReads),
+        viaWrites: refs(sections.viaWrites),
       }).toEqual({
-        reads: tally((c.spec.reads ?? []).map(keyOf)),
-        writes: tally((c.spec.writes ?? []).map(keyOf)),
-        calls: tally(union(c.spec.calls, f?.transitive_calls).map(keyOf)),
-        viaReads: tally(minus(f?.transitive_reads, c.spec.reads).map(keyOf)),
-        viaWrites: tally(minus(f?.transitive_writes, c.spec.writes).map(keyOf)),
+        reads: tally((blastCase.spec.reads ?? []).map(keyOf)),
+        writes: tally((blastCase.spec.writes ?? []).map(keyOf)),
+        calls: tally(union(blastCase.spec.calls, footprint?.transitive_calls).map(keyOf)),
+        viaReads: tally(minus(footprint?.transitive_reads, blastCase.spec.reads).map(keyOf)),
+        viaWrites: tally(minus(footprint?.transitive_writes, blastCase.spec.writes).map(keyOf)),
       });
-      for (const l of Object.values(s).flat()) {
-        expect(g.labels.filter((x) => x === l)).toHaveLength(1);
+      for (const label of Object.values(sections).flat()) {
+        expect(drawing.labels.filter((x) => x === label)).toHaveLength(1);
       }
-      // A side is captioned only when it has refs, reads left of the plate and writes right of it.
-      const captions = g.labels.flatMap((l) =>
-        l.content.kind === 'text' && l.content.role === 'caps' ? l.content.lines : [],
+      // A side holds a caption over its refs, and nothing at all when it has none.
+      const beside = drawing.labels.filter(
+        (label) =>
+          label.content.kind !== 'plate' && label.box.y < drawing.plate.y + drawing.plate.h,
       );
-      expect([captions.includes('Reads'), captions.includes('Writes')]).toEqual([
-        (c.spec.reads ?? []).length > 0,
-        (c.spec.writes ?? []).length > 0,
-      ]);
-      for (const l of s.reads) expect(l.box.x + l.box.w).toBeLessThan(g.plate.x);
-      for (const l of s.writes) expect(l.box.x).toBeGreaterThan(g.plate.x + g.plate.w);
+      const count = (refCount: number) => (refCount === 0 ? 0 : refCount + 1);
+      expect(beside.filter((label) => label.box.x < drawing.plate.x)).toHaveLength(
+        count(sections.reads.length),
+      );
+      expect(beside.filter((label) => label.box.x > drawing.plate.x)).toHaveLength(
+        count(sections.writes.length),
+      );
+      for (const label of sections.reads) {
+        expect(label.box.x + label.box.w).toBeLessThan(drawing.plate.x);
+      }
+      for (const label of sections.writes) {
+        expect(label.box.x).toBeGreaterThan(drawing.plate.x + drawing.plate.w);
+      }
     },
   );
 });
@@ -277,9 +316,9 @@ const componentSpecs = (ws: string) =>
   new Map(
     fixtureGraph(ws)
       .byKind('component')
-      .flatMap((d) => {
-        const body = bodyOf(d.entity.body);
-        return body.kind === 'component' ? [[keyOf(d.entity.key), body.spec] as const] : [];
+      .flatMap((detail) => {
+        const body = bodyOf(detail.entity.body);
+        return body.kind === 'component' ? [[keyOf(detail.entity.key), body.spec] as const] : [];
       }),
   );
 
@@ -287,7 +326,7 @@ const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
   [...specs].flatMap(([src, spec]) => [
     ...(spec.uses ?? [])
       .filter((d) => d.kind === 'component')
-      .map((d) => `${src} uses ${keyOf(useTarget(d))}`),
+      .map((d) => `${src} uses ${keyOf(usedTarget(d))}`),
     ...(spec.forbids ?? []).map((d) => `${src} forbids ${keyOf(forbidTarget(d))}`),
     ...(spec.parent === undefined ? [] : [`${keyOf(spec.parent)} contains ${src}`]),
   ]);
@@ -295,13 +334,13 @@ const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
 describe('layoutBoundaryMatrix', () => {
   layouts(
     GRAPH_WORKSPACES.map((ws) => ({ name: ws, ws })),
-    (c, measure) => layoutBoundaryMatrix(fixtureGraph(c.ws), measure),
-    (c, g) => {
-      const specs = componentSpecs(c.ws);
-      const order = g.rows.map((r) => keyOf(r.key));
-      expect([...order].sort()).toEqual([...specs.keys()].sort());
+    (boundaryCase, measure) => layoutBoundaryMatrix(fixtureGraph(boundaryCase.ws), measure),
+    (boundaryCase, drawing) => {
+      const specs = componentSpecs(boundaryCase.ws);
+      const order = drawing.rows.map((r) => keyOf(r.key));
+      expect(order.toSorted()).toEqual(Array.from(specs.keys()).sort());
       // Every uses/forbids/contains relation between components exactly once, and nothing else.
-      expect(g.marks.map((m) => `${order[m.row]} ${m.kind} ${order[m.col]}`).sort()).toEqual(
+      expect(drawing.marks.map((m) => `${order[m.row]} ${m.kind} ${order[m.col]}`).sort()).toEqual(
         expectedMarks(specs).sort(),
       );
       // Parents before children, externals last.
@@ -311,7 +350,7 @@ describe('layoutBoundaryMatrix', () => {
         }
       }
       const external = order.map((k) => specs.get(k)?.external === true);
-      expect(external).toEqual([...external].sort((a, b) => Number(a) - Number(b)));
+      expect(external).toEqual(external.toSorted((a, b) => Number(a) - Number(b)));
     },
   );
 });

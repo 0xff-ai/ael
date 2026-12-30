@@ -11,15 +11,17 @@ interface CoverageMeterProps {
 
 /** Modelled public symbols over all public symbols, with a bar; a spec-only workspace has no bar. */
 export function CoverageMeter({ coverage, label = 'public symbols modelled' }: CoverageMeterProps) {
-  const m = coverageMeter(coverage);
-  if (m.fraction === undefined) return <p className="t-note">No source code to measure.</p>;
+  const meter = coverageMeter(coverage);
+  if (meter.fraction === undefined) {
+    return <p className="t-note">No source code to measure.</p>;
+  }
   return (
     <div className="flex flex-col gap-1.5">
       <p className="flex items-baseline gap-2">
-        <span className="t-strong shrink-0 whitespace-nowrap tabular-nums">{m.text}</span>
+        <span className="t-strong shrink-0 whitespace-nowrap tabular-nums">{meter.text}</span>
         <Prose text={label} className="t-label" />
       </p>
-      <MeterBar fraction={m.fraction} />
+      <MeterBar fraction={meter.fraction} />
     </div>
   );
 }

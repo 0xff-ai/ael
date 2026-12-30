@@ -5,7 +5,8 @@
 // a line of the document, its length the entity's edges against the graph's busiest entity (from
 // a floor, so a leaf is still a line), so hubs read at a glance whatever the graph's scale. Hit
 // testing reads the same layout the drawing uses.
-import { type EntityKind, keyOf } from '../ael/keys';
+import type { EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 
 export const SIDEMAP = {
@@ -50,8 +51,8 @@ export interface SidemapLayout {
   height: number;
 }
 
-const edgesOf = (d: ShowEntityDetail): number =>
-  (d.incoming?.length ?? 0) + (d.outgoing?.length ?? 0);
+const edgesOf = (detail: ShowEntityDetail): number =>
+  (detail.incoming?.length ?? 0) + (detail.outgoing?.length ?? 0);
 
 /** The room a bar has after the lead mark. */
 export const barRoom = (width: number): number =>
@@ -68,13 +69,17 @@ function place(
   const rows: SidemapRow[] = [];
   let y = SIDEMAP.top;
   for (const group of groups) {
-    if (group.length === 0) continue;
-    if (rows.length > 0) y += rung.groupGap - rung.gap;
-    for (const d of group) {
-      const share = SIDEMAP.floor + (1 - SIDEMAP.floor) * (edgesOf(d) / busiest);
+    if (group.length === 0) {
+      continue;
+    }
+    if (rows.length > 0) {
+      y += rung.groupGap - rung.gap;
+    }
+    for (const detail of group) {
+      const share = SIDEMAP.floor + (1 - SIDEMAP.floor) * (edgesOf(detail) / busiest);
       rows.push({
-        key: keyOf(d.entity.key),
-        kind: d.entity.key.kind,
+        key: keyOf(detail.entity.key),
+        kind: detail.entity.key.kind,
         y,
         bar: Math.round(share * room),
       });
@@ -93,10 +98,12 @@ export function sidemapLayout(
   groups: readonly (readonly ShowEntityDetail[])[],
   { width, height }: { width: number; height: number },
 ): SidemapLayout {
-  let fit = place(groups, LADDER[LADDER.length - 1] ?? LADDER[0], width);
+  let fit = place(groups, LADDER.at(-1) ?? LADDER[0], width);
   for (const rung of LADDER) {
     const layout = place(groups, rung, width);
-    if (layout.height <= height) return layout;
+    if (layout.height <= height) {
+      return layout;
+    }
     fit = layout;
   }
   return fit;
@@ -113,15 +120,25 @@ export function rowAt(layout: SidemapLayout, y: number): SidemapRow | undefined 
   let hi = rows.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const r = rows[mid];
-    if (r !== undefined && r.y + rung.row / 2 < y) lo = mid + 1;
-    else hi = mid;
+    const row = rows[mid];
+    if (row !== undefined && row.y + rung.row / 2 < y) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
   }
   let best: SidemapRow | undefined;
-  for (const r of [rows[lo - 1], rows[lo]]) {
-    if (r === undefined) continue;
-    const d = Math.abs(r.y + rung.row / 2 - y);
-    if (d <= reach && (best === undefined || d < Math.abs(best.y + rung.row / 2 - y))) best = r;
+  for (const candidate of [rows[lo - 1], rows[lo]]) {
+    if (candidate === undefined) {
+      continue;
+    }
+    const distance = Math.abs(candidate.y + rung.row / 2 - y);
+    if (
+      distance <= reach &&
+      (best === undefined || distance < Math.abs(best.y + rung.row / 2 - y))
+    ) {
+      best = candidate;
+    }
   }
   return best;
 }
@@ -133,10 +150,12 @@ export function viewportBand(
 ): { top: number; bottom: number } | undefined {
   let top = Number.POSITIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
-  for (const r of layout.rows) {
-    if (!here.has(r.key)) continue;
-    top = Math.min(top, r.y);
-    bottom = Math.max(bottom, r.y + layout.rung.row);
+  for (const row of layout.rows) {
+    if (!here.has(row.key)) {
+      continue;
+    }
+    top = Math.min(top, row.y);
+    bottom = Math.max(bottom, row.y + layout.rung.row);
   }
   return top > bottom ? undefined : { top, bottom };
 }

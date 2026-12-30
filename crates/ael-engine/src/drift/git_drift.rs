@@ -715,7 +715,7 @@ impl CodeDriftComparer<'_> {
                 display_key: head_key.cloned().unwrap_or_else(|| base_key.clone()),
                 base_entry,
                 head_pinned_entry: head_key
-                    .and_then(|hk| head_pin.and_then(|l| l.entities.get(hk))),
+                    .and_then(|hk| head_pin.and_then(|l| l.entry_for(hk, after_graph))),
                 base_scheme: base_pin.scheme,
                 head_pin,
                 head_check_refs: head_key.map_or(&[], |hk| after_graph.verifier_refs(hk)),

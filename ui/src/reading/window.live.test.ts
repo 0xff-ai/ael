@@ -1,29 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { titleOf } from '../ael/title';
-import { spreadOf } from '../app/subjects/Monograph';
+import { GAP, MARGIN_AT, spreadOf } from '../app/subjects/spread';
 import { fixtureGraph } from '../testing/live';
 import { relationGroups } from './relations';
 import { estimateHeight, searchText } from './window';
 
 const redis = fixtureGraph('redis');
-const bgsave = (() => {
-  const d = redis.get('operation.bgsave_cmd');
-  if (d === undefined) throw new Error('operation.bgsave_cmd');
-  return d;
-})();
+const bgsave = redis.get('operation.bgsave_cmd');
+expect.assert(bgsave !== undefined, 'redis has operation.bgsave_cmd');
 
 describe('searchText', () => {
   it('holds the title, the statement and every relation line a placeholder stands for', () => {
     const text = searchText(bgsave, redis, true, 'full');
     expect(text).toContain(titleOf(bgsave.entity).text);
-    if (bgsave.entity.statement !== '') expect(text).toContain(bgsave.entity.statement);
+    if (bgsave.entity.statement !== '') {
+      expect(text).toContain(bgsave.entity.statement);
+    }
     const incoming = relationGroups(bgsave).filter((g) => g.dir === 'in');
     expect(incoming.length).toBeGreaterThan(0);
-    for (const g of [...relationGroups(bgsave), ...incoming]) expect(text).toContain(g.verb);
+    const verbs = relationGroups(bgsave).map((group) => group.verb);
+    expect(verbs.filter((verb) => !text.includes(verb))).toEqual([]);
 
     // The margin shows incoming relations instead: the placeholder leaves them out.
     const withoutIncoming = searchText(bgsave, redis, false, 'full');
-    for (const g of incoming) expect(withoutIncoming).not.toContain(`${g.verb} `);
+    const incomingVerbs = incoming.map((group) => group.verb);
+    expect(incomingVerbs.filter((verb) => withoutIncoming.includes(`${verb} `))).toEqual([]);
   });
 });
 
@@ -37,20 +38,37 @@ describe('estimateHeight', () => {
 });
 
 describe('spreadOf', () => {
-  it('centres the spread, giving up the air, then the margin, then the measure', () => {
-    const wide = spreadOf(1584, true);
-    expect(wide).toMatchObject({ text: 640, margin: 360 });
-    // Even air either side of text, gutter and margin.
-    const right = 1584 - wide.left - (wide.text + 32 + wide.margin);
-    expect(Math.abs(wide.left - right)).toBeLessThanOrEqual(1);
+  const at = (width: number) => ({ width, ...spreadOf(width, true) });
+  // Narrow to wide, from the narrowest page that still shows the margin.
+  const pages = Array.from({ length: 160 }, (_, i) => at(MARGIN_AT + i * 8));
+  const [narrowest] = pages;
+  const widest = pages.at(-1);
+  expect.assert(narrowest !== undefined && widest !== undefined, 'there are pages to compare');
 
-    const narrow = spreadOf(944, true);
-    expect(narrow.text).toBeLessThan(wide.text);
-    expect(narrow.margin).toBeLessThan(wide.margin);
-    expect(spreadOf(864, true).text).toBeLessThan(narrow.text);
+  it('keeps text, gutter and margin on the page, and centres them where there is air', () => {
+    for (const { width, left, text, margin } of pages) {
+      const right = width - left - (text + GAP + margin);
+      expect(left).toBeGreaterThan(0);
+      expect(right, `${width}`).toBeGreaterThanOrEqual(0);
+      if (left > narrowest.left) {
+        expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+      }
+    }
+    const alone = spreadOf(MARGIN_AT, false);
+    expect(alone.margin).toBe(0);
+    expect(Math.abs(MARGIN_AT - alone.text - 2 * alone.left)).toBeLessThanOrEqual(1);
+  });
 
-    const noMargin = spreadOf(764, false);
-    expect(noMargin.margin).toBe(0);
-    expect(noMargin.left).toBe(Math.floor((764 - noMargin.text) / 2));
+  it('gives up the air, then the margin, then the measure as the page narrows', () => {
+    expect(narrowest.text).toBeLessThan(widest.text);
+    expect(narrowest.margin).toBeLessThan(widest.margin);
+    for (const page of pages) {
+      if (page.margin < widest.margin) {
+        expect(page.left).toBe(narrowest.left);
+      }
+      if (page.text < widest.text) {
+        expect(page.margin).toBe(narrowest.margin);
+      }
+    }
   });
 });

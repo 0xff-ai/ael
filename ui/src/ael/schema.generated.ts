@@ -5,9 +5,13 @@ import { z } from 'zod';
 export function safeRecord<Output>(value: z.ZodType<Output>) {
   return z.preprocess(
     (input) => {
-      if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+      if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+        return undefined;
+      }
       const prototype = Object.getPrototypeOf(input);
-      if (prototype !== Object.prototype && prototype !== null) return undefined;
+      if (prototype !== Object.prototype && prototype !== null) {
+        return undefined;
+      }
       return Object.entries(input);
     },
     z
@@ -1017,6 +1021,7 @@ export const ResolvedAnchor = z.strictObject({
   entity: EntityKey,
   file: z.string(),
   foreign_owners: z.array(EntityKey).optional(),
+  kind: AnchorBindingKind,
   pinned: z.enum(['signature', 'verifier']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),
@@ -1051,7 +1056,11 @@ export const ParsedTradeoff = z.strictObject({
 });
 export type ParsedTradeoff = z.infer<typeof ParsedTradeoff>;
 
-export const UnresolvedAnchor = z.strictObject({ anchor: z.string(), entity: EntityKey });
+export const UnresolvedAnchor = z.strictObject({
+  anchor: z.string(),
+  entity: EntityKey,
+  kind: AnchorBindingKind,
+});
 export type UnresolvedAnchor = z.infer<typeof UnresolvedAnchor>;
 
 export const ContextEnvelope = z.strictObject({
@@ -2744,6 +2753,7 @@ export const RepoScan = z.strictObject({
   languages: z.array(z.string()),
   manifests: ManifestFacts,
   one_way_edges: Findings_NeutralOneWayEdge,
+  path_missing: z.boolean().optional(),
   path_prefix: z.string().nullable().optional(),
   public_fn_count: z
     .number()

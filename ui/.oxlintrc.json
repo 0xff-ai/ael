@@ -1,0 +1,73 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Biome is the main linter. Oxlint runs only outtrue: its accessibility rules, scroll containment
+  // in popups, and three rules that report Tailwind classes with no effect. In `e2e` it also runs
+  // the Playwright rules against races and missing assertions.
+  "categories": { "correctness": "off" },
+  "plugins": [],
+  "jsPlugins": ["outtrue"],
+  "ignorePatterns": ["dist", "dist-pages", "e2e/artifacts"],
+  "rules": {
+    "outtrue/aria-label-needs-role": "error",
+    "outtrue/contain-overlay-scroll": "error",
+    "outtrue/descriptive-link-text": "error",
+    "outtrue/dialog-needs-name": "error",
+    "outtrue/icon-button-label": [
+      "error",
+      {
+        "components": [
+          "button",
+          "Toggle",
+          "Dialog.Close",
+          "Dialog.Trigger",
+          "Popover.Close",
+          "Popover.Trigger",
+          "Menu.Trigger",
+          "Select.Trigger",
+          "Collapsible.Trigger",
+          "Toolbar.Button"
+        ]
+      }
+    ],
+    "outtrue/image-needs-name": "error",
+    "outtrue/input-autocomplete": "error",
+    "outtrue/known-tokens": "error",
+    "outtrue/label-in-name": "error",
+    "outtrue/link-for-navigation": "error",
+    "outtrue/min-hit-area": "error",
+    "outtrue/no-dangling-label": "error",
+    "outtrue/no-dead-variants": "error",
+    "outtrue/no-double-disabled": "error",
+    "outtrue/no-hidden-focusable": "error",
+    "outtrue/no-hidden-live-region": "error",
+    "outtrue/no-link-in-button-part": "error",
+    "outtrue/no-number-input-for-codes": "error",
+    "outtrue/no-paste-block": "error",
+    "outtrue/no-redundant-aria-label": "error",
+    "outtrue/reduced-motion-scroll": "error",
+    "outtrue/reveal-on-focus": "error",
+    "outtrue/stable-live-region": "error",
+    "outtrue/valid-transition-list": "error",
+    "outtrue/visible-focus": "error"
+  },
+  "overrides": [
+    {
+      "files": ["e2e/**/*.ts"],
+      "jsPlugins": ["eslint-plugin-playwright"],
+      "rules": {
+        "playwright/expect-expect": "error",
+        "playwright/missing-playwright-await": "error",
+        "playwright/no-element-handle": "error",
+        "playwright/no-eval": "error",
+        "playwright/no-force-option": "error",
+        "playwright/no-networkidle": "error",
+        "playwright/no-page-pause": "error",
+        "playwright/no-useless-await": "error",
+        "playwright/no-wait-for-timeout": "error",
+        "playwright/prefer-native-locators": "error",
+        "playwright/prefer-to-have-count": "error",
+        "playwright/prefer-web-first-assertions": "error"
+      }
+    }
+  ]
+}

@@ -3,7 +3,8 @@
 // a leading `/` switches to files.
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { ownerOf, Rule, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { ownerOf, Rule } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
 export type JumpItem =
@@ -16,53 +17,70 @@ export type JumpItem =
 export const JUMP_LIMIT = 50;
 
 /** Case, `_`, `-` and runs of spaces are not significant: "run check" names `run_check`. */
-const normalise = (s: string): string =>
-  s
+const normalise = (text: string): string =>
+  text
     .toLowerCase()
     .replace(/[_\s-]+/g, ' ')
     .trim();
 
 /** Lower is better; undefined is no match. */
-function rank(d: ShowEntityDetail, q: string): number | undefined {
-  const { key } = d.entity;
-  const title = normalise(titleOf(d.entity).text);
+function rank(detail: ShowEntityDetail, normalisedQuery: string): number | undefined {
+  const { key } = detail.entity;
+  const title = normalise(titleOf(detail.entity).text);
   const id = normalise(key.id);
-  if (title === q || id === q || normalise(keyOf(key)) === q) return 0;
-  if (title.startsWith(q) || id.startsWith(q)) return 1;
-  if (`${title} ${id}`.split(' ').some((w) => w.startsWith(q))) return 2;
-  if (title.includes(q) || id.includes(q)) return 3;
-  if (normalise(ownerOf(d.entity.body)?.id ?? '').startsWith(q)) return 4;
-  if (key.kind.startsWith(q)) return 5;
-  return undefined;
+  const owner = normalise(ownerOf(detail.entity.body)?.id ?? '');
+  const tiers = [
+    [title, id, normalise(keyOf(key))].includes(normalisedQuery),
+    title.startsWith(normalisedQuery) || id.startsWith(normalisedQuery),
+    `${title} ${id}`.split(' ').some((word) => word.startsWith(normalisedQuery)),
+    title.includes(normalisedQuery) || id.includes(normalisedQuery),
+    owner.startsWith(normalisedQuery),
+    key.kind.startsWith(normalisedQuery),
+  ];
+  const best = tiers.indexOf(true);
+  return best === -1 ? undefined : best;
 }
 
-export function jumpResults(graph: Graph, query: string): JumpItem[] {
+export function jumpResults(
+  graph: Graph,
+  query: string,
+  extraFiles: readonly string[] = [],
+): JumpItem[] {
   const raw = query.trim();
-  if (raw.startsWith('/')) return files(graph, raw.slice(1).trim());
-  const q = normalise(raw);
-  if (q === '') {
+  if (raw.startsWith('/')) {
+    return files(graph, raw.slice(1).trim(), extraFiles);
+  }
+  const normalisedQuery = normalise(raw);
+  if (normalisedQuery === '') {
     return graph.all
       .slice(0, JUMP_LIMIT)
       .map((detail) => ({ type: 'entity', key: keyOf(detail.entity.key), detail }));
   }
   const entities = graph.all
     .flatMap((detail, order) => {
-      const r = rank(detail, q);
-      return r === undefined ? [] : [{ r, order, detail }];
+      const score = rank(detail, normalisedQuery);
+      return score === undefined ? [] : [{ r: score, order, detail }];
     })
     .sort((a, b) => a.r - b.r || a.order - b.order)
     .map(({ detail }): JumpItem => ({ type: 'entity', key: keyOf(detail.entity.key), detail }));
   const rules = Rule.options
-    .filter((rule) => normalise(rule).includes(q))
+    .filter((rule) => normalise(rule).includes(normalisedQuery))
     .map((rule): JumpItem => ({ type: 'rule', rule }));
   return [...entities, ...rules].slice(0, JUMP_LIMIT);
 }
 
-/** The typed path (the file lens asks the engine about it), then spec files that contain it. */
-function files(graph: Graph, path: string): JumpItem[] {
-  if (path === '') return [];
+/** The typed path (the file lens asks the engine about it), then known spec and source files that contain it. */
+function files(graph: Graph, path: string, extraFiles: readonly string[]): JumpItem[] {
+  if (path === '') {
+    return [];
+  }
   const needle = path.toLowerCase();
-  const known = [...new Set(graph.all.flatMap((d) => (d.entity.loc ? [d.entity.loc.file] : [])))]
+  const known = [
+    ...new Set([
+      ...graph.all.flatMap((d) => (d.entity.loc ? [d.entity.loc.file] : [])),
+      ...extraFiles,
+    ]),
+  ]
     .filter((f) => f !== path && f.toLowerCase().includes(needle))
     .sort();
   return [path, ...known].slice(0, JUMP_LIMIT).map((p) => ({ type: 'file', path: p }));

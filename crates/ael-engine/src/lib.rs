@@ -39,6 +39,7 @@ where
 pub(crate) mod anchor_recipe;
 pub(crate) mod bound;
 pub(crate) mod change;
+pub(crate) mod compile_cache;
 pub(crate) mod context;
 pub(crate) mod contract;
 pub(crate) mod diff;
@@ -67,6 +68,8 @@ pub mod schema;
 pub(crate) mod session;
 pub(crate) mod shell;
 pub mod spec_fs;
+pub(crate) mod spec_tree;
+pub mod state_dir;
 mod target;
 pub(crate) mod vet;
 

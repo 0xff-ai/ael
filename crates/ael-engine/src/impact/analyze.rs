@@ -602,7 +602,7 @@ impl<'a> ImpactSnapshot<'a> {
             && all_owners.len() > 1
             && !self.side.bound.file_all_symbol_owners(file).is_empty();
         let mut mixed_cache = crate::drift::MixedFileCache::default();
-        for imp in self.side.index.file_imports(file) {
+        for imp in self.side.index.file_runtime_imports(file) {
             let sample = SourceLoc {
                 file: file.into(),
                 line: imp.start_line() as u64,

@@ -3,18 +3,13 @@ import * as gs from '@hegeldev/hegel/generators';
 import type { UseNavigateResult } from '@tanstack/react-router';
 import { defaultParseSearch, defaultStringifySearch } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
-import { entitiesOf, orderDocument, type Section, sectionPath } from '../reading/order';
+import type { Section } from '../reading/order';
+import { entitiesOf, orderDocument, sectionPath } from '../reading/order';
 import { buildGraph } from './graph';
-import {
-  byKey,
-  type EntityKey,
-  type EntityKind,
-  KIND_ORDER,
-  keyOf,
-  kindPlural,
-  parseKey,
-} from './keys';
+import type { EntityKey, EntityKind } from './keys';
+import { byKey, KIND_ORDER, keyOf, parseKey } from './keys';
 import type { Edge, EntityBody, ShowEntityDetail } from './schema';
+import type { ShellSearch } from './search';
 import {
   atDocument,
   atMap,
@@ -29,7 +24,6 @@ import {
   OVERLAYS,
   overlaysOf,
   placeForView,
-  type ShellSearch,
   shellSearch,
   THEMES,
   withMark,
@@ -75,28 +69,66 @@ const openListGen = gs.oneOf(
 
 const validShellSearchGen: gs.PrintableGenerator<ShellSearch> = gs.composite((tc) => {
   const out: ShellSearch = {};
-  if (tc.draw(gs.booleans())) out.theme = tc.draw(gs.sampledFrom([...THEMES]));
-  if (tc.draw(gs.booleans())) out.marks = tc.draw(marksStrGen);
-  if (tc.draw(gs.booleans())) out.at = tc.draw(entityKeyStrGen);
+  if (tc.draw(gs.booleans())) {
+    out.theme = tc.draw(gs.sampledFrom([...THEMES]));
+  }
+  if (tc.draw(gs.booleans())) {
+    out.marks = tc.draw(marksStrGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.at = tc.draw(entityKeyStrGen);
+  }
   if (tc.draw(gs.booleans())) {
     out.view = tc.draw(gs.sampledFrom(['graph', 'overview', 'read', 'context', 'spec'] as const));
   }
-  if (tc.draw(gs.booleans())) out.order = tc.draw(gs.sampledFrom([...ORDERS]));
-  if (tc.draw(gs.booleans())) out.scope = tc.draw(entityKeyStrGen);
-  if (tc.draw(gs.booleans())) out.overlays = tc.draw(overlaysStrGen);
-  if (tc.draw(gs.booleans())) out.open = tc.draw(openListGen);
-  if (tc.draw(gs.booleans())) out.ports = tc.draw(gs.booleans());
-  if (tc.draw(gs.booleans())) out.spot = tc.draw(entityKeyStrGen);
-  if (tc.draw(gs.booleans())) out.density = tc.draw(gs.sampledFrom([...DENSITIES]));
-  if (tc.draw(gs.booleans())) out.base = tc.draw(revisionGen);
-  if (tc.draw(gs.booleans())) out.head = tc.draw(revisionGen);
-  if (tc.draw(gs.booleans())) out.strict = tc.draw(gs.booleans());
-  if (tc.draw(gs.booleans())) out.rule = tc.draw(ruleGen);
-  if (tc.draw(gs.booleans())) out.contextScope = tc.draw(gs.booleans()) ? 'essential' : 'full';
-  if (tc.draw(gs.booleans())) out.snippets = tc.draw(gs.booleans());
-  if (tc.draw(gs.booleans())) out.raw = tc.draw(gs.booleans());
-  if (tc.draw(gs.booleans())) out.spec = tc.draw(gs.booleans());
-  if (tc.draw(gs.booleans())) out.tab = tc.draw(gs.sampledFrom(['contract', 'source'] as const));
+  if (tc.draw(gs.booleans())) {
+    out.order = tc.draw(gs.sampledFrom([...ORDERS]));
+  }
+  if (tc.draw(gs.booleans())) {
+    out.scope = tc.draw(entityKeyStrGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.overlays = tc.draw(overlaysStrGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.open = tc.draw(openListGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.ports = tc.draw(gs.booleans());
+  }
+  if (tc.draw(gs.booleans())) {
+    out.spot = tc.draw(entityKeyStrGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.density = tc.draw(gs.sampledFrom([...DENSITIES]));
+  }
+  if (tc.draw(gs.booleans())) {
+    out.base = tc.draw(revisionGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.head = tc.draw(revisionGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.strict = tc.draw(gs.booleans());
+  }
+  if (tc.draw(gs.booleans())) {
+    out.rule = tc.draw(ruleGen);
+  }
+  if (tc.draw(gs.booleans())) {
+    out.contextScope = tc.draw(gs.booleans()) ? 'essential' : 'full';
+  }
+  if (tc.draw(gs.booleans())) {
+    out.snippets = tc.draw(gs.booleans());
+  }
+  if (tc.draw(gs.booleans())) {
+    out.raw = tc.draw(gs.booleans());
+  }
+  if (tc.draw(gs.booleans())) {
+    out.spec = tc.draw(gs.booleans());
+  }
+  if (tc.draw(gs.booleans())) {
+    out.tab = tc.draw(gs.sampledFrom(['contract', 'source'] as const));
+  }
   return out;
 });
 
@@ -143,8 +175,8 @@ const arbitraryInputGen = gs.composite<Record<string, unknown>>((tc) => {
   const obj: Record<string, unknown> = {};
   const count = tc.draw(gs.integers({ minValue: 0, maxValue: 10 }));
   for (let i = 0; i < count; i++) {
-    const k = tc.draw(gs.sampledFrom([...SHELL_KEYS]));
-    obj[k] = tc.draw(arbitraryValueGen);
+    const shellKey = tc.draw(gs.sampledFrom([...SHELL_KEYS]));
+    obj[shellKey] = tc.draw(arbitraryValueGen);
   }
   return obj;
 });
@@ -187,26 +219,30 @@ function collectSectionIds(sections: readonly Section[]): string[] {
 
 function hasNonEmptySections(sections: readonly Section[]): boolean {
   return sections.every(
-    (s) =>
-      (s.lead !== undefined || s.items.length > 0 || s.sections.length > 0) &&
-      hasNonEmptySections(s.sections),
+    (section) =>
+      (section.lead !== undefined || section.items.length > 0 || section.sections.length > 0) &&
+      hasNonEmptySections(section.sections),
   );
 }
 
 function syntheticGraphGen(allowCycles: boolean) {
   return gs.composite((tc) => {
-    const n = tc.draw(gs.integers({ minValue: 0, maxValue: 14 }));
+    const entityCount = tc.draw(gs.integers({ minValue: 0, maxValue: 14 }));
     const details: ShowEntityDetail[] = [];
     const components: EntityKey[] = [];
     const interfaces: EntityKey[] = [];
     const filePool = ['a.ael', 'b.ael', 'sub/c.ael'];
 
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < entityCount; i++) {
       const kind = tc.draw(entityKindGen);
       const id = `e${i}`;
       const key: EntityKey = { kind, id };
-      if (kind === 'component') components.push(key);
-      if (kind === 'interface') interfaces.push(key);
+      if (kind === 'component') {
+        components.push(key);
+      }
+      if (kind === 'interface') {
+        interfaces.push(key);
+      }
       const hasLoc = tc.draw(gs.booleans());
       const loc = hasLoc
         ? {
@@ -220,7 +256,7 @@ function syntheticGraphGen(allowCycles: boolean) {
           title: `Entity ${i}`,
           statement: `Statement ${i}`,
           body: stubBody(kind),
-          ...(loc === undefined ? {} : { loc }),
+          loc,
         },
         outgoing: [],
         incoming: [],
@@ -239,7 +275,9 @@ function syntheticGraphGen(allowCycles: boolean) {
     // Component parent edges: acyclic (only link to strictly earlier component) or cyclic (any).
     for (let i = 0; i < components.length; i++) {
       const comp = components[i];
-      if (comp === undefined) continue;
+      if (comp === undefined) {
+        continue;
+      }
       const mode = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
       if (mode === 1) {
         addEdge({ src: comp, dst: danglingComp, rel: 'parent' });
@@ -247,7 +285,9 @@ function syntheticGraphGen(allowCycles: boolean) {
         const maxIdx = allowCycles ? components.length - 1 : i - 1;
         const parentIdx = tc.draw(gs.integers({ minValue: 0, maxValue: maxIdx }));
         const parent = components[parentIdx];
-        if (parent !== undefined) addEdge({ src: comp, dst: parent, rel: 'parent' });
+        if (parent !== undefined) {
+          addEdge({ src: comp, dst: parent, rel: 'parent' });
+        }
       }
       // Component implements edges (known or dangling), half of them onto the first interface so
       // that several components implement one and the first in graph order must win.
@@ -261,16 +301,18 @@ function syntheticGraphGen(allowCycles: boolean) {
     }
 
     // `owner` edges (state, operation) to known or dangling component.
-    for (const d of details) {
-      const { kind } = d.entity.key;
+    for (const detail of details) {
+      const { kind } = detail.entity.key;
       if (kind === 'state' || kind === 'operation') {
         const mode = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
         if (mode === 1) {
-          addEdge({ src: d.entity.key, dst: danglingComp, rel: 'owner' });
+          addEdge({ src: detail.entity.key, dst: danglingComp, rel: 'owner' });
         } else if (mode === 2 && components.length > 0) {
           const target =
             components[tc.draw(gs.integers({ minValue: 0, maxValue: components.length - 1 }))];
-          if (target !== undefined) addEdge({ src: d.entity.key, dst: target, rel: 'owner' });
+          if (target !== undefined) {
+            addEdge({ src: detail.entity.key, dst: target, rel: 'owner' });
+          }
         }
       }
     }
@@ -315,11 +357,11 @@ describe('Hegel properties: shellSearch', () => {
       const base = tc.draw(validShellSearchGen, 'base');
       const mark = tc.draw(gs.sampledFrom([...MARKS]), 'mark');
       const enabled = withMark(base, mark, true);
-      expect(marksOf(enabled).has(mark)).toBe(true);
+      expect(marksOf(enabled)).toContain(mark);
       expect(withMark(enabled, mark, true)).toEqual(enabled);
       expect([...marksOf(enabled)]).toEqual(MARKS.filter((m) => marksOf(enabled).has(m)));
       const disabled = withMark(enabled, mark, false);
-      expect(marksOf(disabled).has(mark)).toBe(false);
+      expect(marksOf(disabled)).not.toContain(mark);
       expect(withMark(disabled, mark, false)).toEqual(disabled);
     }, HEGEL_SETTINGS));
 
@@ -328,11 +370,13 @@ describe('Hegel properties: shellSearch', () => {
       const base = tc.draw(validShellSearchGen, 'base');
       const overlay = tc.draw(gs.sampledFrom([...OVERLAYS]), 'overlay');
       const enabled = withOverlay(base, overlay, true);
-      expect(overlaysOf(enabled).has(overlay)).toBe(true);
+      expect(overlaysOf(enabled)).toContain(overlay);
       const disabled = withOverlay(enabled, overlay, false);
-      expect(overlaysOf(disabled).has(overlay)).toBe(false);
+      expect(overlaysOf(disabled)).not.toContain(overlay);
       let empty = disabled;
-      for (const o of OVERLAYS) empty = withOverlay(empty, o, false);
+      for (const knownOverlay of OVERLAYS) {
+        empty = withOverlay(empty, knownOverlay, false);
+      }
       expect(empty.overlays).toBe('none');
       expect(overlaysOf(empty).size).toBe(0);
       const restored = withOverlay(empty, 'flows', true);
@@ -374,32 +418,25 @@ describe('Hegel properties: parseKey / keyOf / byKey', () => {
 
   it('byKey is a strict total order respecting KIND_ORDER then lexicographic id', () =>
     hegel.test((tc) => {
-      const a = tc.draw(entityKeyGen, 'a');
-      const b = tc.draw(entityKeyGen, 'b');
-      const c = tc.draw(entityKeyGen, 'c');
-      expect(byKey(a, a)).toBe(0);
-      expect(Math.sign(byKey(a, b)) + Math.sign(byKey(b, a))).toBe(0);
-      if (byKey(a, b) <= 0 && byKey(b, c) <= 0) {
-        expect(byKey(a, c)).toBeLessThanOrEqual(0);
+      const firstKey = tc.draw(entityKeyGen, 'a');
+      const secondKey = tc.draw(entityKeyGen, 'b');
+      const thirdKey = tc.draw(entityKeyGen, 'c');
+      expect(byKey(firstKey, firstKey)).toBe(0);
+      expect(Math.sign(byKey(firstKey, secondKey)) + Math.sign(byKey(secondKey, firstKey))).toBe(0);
+      if (byKey(firstKey, secondKey) <= 0 && byKey(secondKey, thirdKey) <= 0) {
+        expect(byKey(firstKey, thirdKey)).toBeLessThanOrEqual(0);
       }
-      if (a.kind !== b.kind) {
-        expect(Math.sign(byKey(a, b))).toBe(
-          Math.sign(KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)),
+      if (firstKey.kind !== secondKey.kind) {
+        expect(Math.sign(byKey(firstKey, secondKey))).toBe(
+          Math.sign(KIND_ORDER.indexOf(firstKey.kind) - KIND_ORDER.indexOf(secondKey.kind)),
         );
-      } else if (a.id !== b.id) {
-        expect(Math.sign(byKey(a, b))).toBe(a.id < b.id ? -1 : 1);
+      } else if (firstKey.id !== secondKey.id) {
+        expect(Math.sign(byKey(firstKey, secondKey))).toBe(firstKey.id < secondKey.id ? -1 : 1);
       }
       // Explicitly exercise same-kind tie-breaking regardless of random kind collisions.
-      const sameKindB: EntityKey = { kind: a.kind, id: `${a.id}_z` };
-      expect(byKey(a, sameKindB)).toBeLessThan(0);
-      expect(byKey(sameKindB, a)).toBeGreaterThan(0);
-    }, HEGEL_SETTINGS));
-
-  it('kindPlural capitalizes and pluralizes every EntityKind', () =>
-    hegel.test((tc) => {
-      const kind = tc.draw(entityKindGen, 'kind');
-      const plural = kindPlural(kind);
-      expect(plural).toBe(`${kind[0]?.toUpperCase()}${kind.slice(1)}s`);
+      const sameKindB: EntityKey = { kind: firstKey.kind, id: `${firstKey.id}_z` };
+      expect(byKey(firstKey, sameKindB)).toBeLessThan(0);
+      expect(byKey(sameKindB, firstKey)).toBeGreaterThan(0);
     }, HEGEL_SETTINGS));
 });
 
@@ -414,12 +451,14 @@ describe('Hegel properties: orderDocument', () => {
           const path = sectionPath(sections, key);
           expect(path.length, `${order} ${key}`).toBeGreaterThan(0);
           expect(sections).toContain(path[0]);
-          for (let i = 1; i < path.length; i++) expect(path[i - 1]?.sections).toContain(path[i]);
-          for (const s of path) {
-            expect(s.id, 'an element id stem').toMatch(/^\S+$/);
-            expect(s.title).not.toBe('');
+          for (let i = 1; i < path.length; i++) {
+            expect(path[i - 1]?.sections).toContain(path[i]);
           }
-          const last = path[path.length - 1];
+          for (const section of path) {
+            expect(section.id, 'an element id stem').toMatch(/^\S+$/);
+            expect(section.title).not.toBe('');
+          }
+          const last = path.at(-1);
           const lead = last?.lead;
           const held = last?.items.some((d) => keyOf(d.entity.key) === key) ?? false;
           expect(
@@ -442,18 +481,22 @@ describe('Hegel properties: orderDocument', () => {
           case 'operation':
             return graph.outgoing(key, 'owner')[0]?.dst;
           case 'interface':
-            return components.find((c) =>
-              graph.outgoing(c.entity.key, 'implements').some((e) => keyOf(e.dst) === keyOf(key)),
+            return components.find((component) =>
+              graph
+                .outgoing(component.entity.key, 'implements')
+                .some((e) => keyOf(e.dst) === keyOf(key)),
             )?.entity.key;
           default:
             return undefined;
         }
       };
       for (const { entity } of graph.all) {
-        if (entity.key.kind === 'component') continue;
+        if (entity.key.kind === 'component') {
+          continue;
+        }
         const owner = home(entity.key);
         const path = sectionPath(sections, keyOf(entity.key));
-        const last = path[path.length - 1];
+        const last = path.at(-1);
         if (owner !== undefined && graph.get(owner) !== undefined) {
           expect(last?.lead?.entity.key, `${keyOf(entity.key)} nests under its owner`).toEqual(
             owner,
@@ -461,7 +504,7 @@ describe('Hegel properties: orderDocument', () => {
           expect(last?.items.map((d) => keyOf(d.entity.key))).toContain(keyOf(entity.key));
         } else {
           // No known home: the loose facet, whose sections have no lead.
-          expect(path.every((s) => s.lead === undefined)).toBe(true);
+          expect(path.filter((s) => s.lead !== undefined)).toEqual([]);
         }
       }
     }, HEGEL_SETTINGS));
@@ -475,7 +518,7 @@ describe('Hegel properties: orderDocument', () => {
         const sections = orderDocument(graph, order);
         const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
         expect(new Set(placed).size).toBe(placed.length);
-        expect([...placed].sort()).toEqual(expectedKeys);
+        expect(placed.toSorted()).toEqual(expectedKeys);
         expect(hasNonEmptySections(sections)).toBe(true);
         const ids = collectSectionIds(sections);
         expect(new Set(ids).size).toBe(ids.length);
@@ -483,9 +526,9 @@ describe('Hegel properties: orderDocument', () => {
 
       // Acyclic components with a known parent must nest directly under that parent section.
       const compSections = orderDocument(graph, 'component');
-      for (const c of graph.byKind('component')) {
-        const parent = graph.outgoing(c.entity.key, 'parent')[0]?.dst;
-        const path = sectionPath(compSections, keyOf(c.entity.key));
+      for (const component of graph.byKind('component')) {
+        const parent = graph.outgoing(component.entity.key, 'parent')[0]?.dst;
+        const path = sectionPath(compSections, keyOf(component.entity.key));
         if (parent !== undefined && graph.get(parent) !== undefined) {
           expect(path.at(-2)?.lead?.entity.key).toEqual(parent);
         } else {
@@ -504,12 +547,14 @@ describe('Hegel properties: orderDocument', () => {
           graph.all.flatMap((d) => (d.entity.loc === undefined ? [] : [d.entity.loc.file])),
         ),
       ];
-      expect(named.map((s) => s.file)).toEqual([...paths].sort());
-      for (const s of named) {
-        expect(s.title).toBe(s.file);
-        for (const d of s.items) expect(d.entity.loc?.file).toBe(s.file);
-        const lines = s.items.map((d) => d.entity.loc?.line ?? 0);
-        expect(lines).toEqual([...lines].sort((a, b) => a - b));
+      expect(named.map((s) => s.file)).toEqual(paths.toSorted());
+      for (const section of named) {
+        expect(section.title).toBe(section.file);
+        for (const detail of section.items) {
+          expect(detail.entity.loc?.file).toBe(section.file);
+        }
+        const lines = section.items.map((d) => d.entity.loc?.line ?? 0);
+        expect(lines).toEqual(lines.toSorted((a, b) => a - b));
       }
       // Only entities the engine gave no location need the unplaced section; they keep graph order.
       const unplaced = sections.filter((s) => s.file === null);
@@ -529,7 +574,7 @@ describe('Hegel properties: orderDocument', () => {
         const sections = orderDocument(graph, order);
         const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
         expect(new Set(placed).size).toBe(placed.length);
-        expect([...placed].sort()).toEqual(expectedKeys);
+        expect(placed.toSorted()).toEqual(expectedKeys);
         expect(hasNonEmptySections(sections)).toBe(true);
         const ids = collectSectionIds(sections);
         expect(new Set(ids).size).toBe(ids.length);
@@ -561,7 +606,9 @@ describe('Hegel properties: moves between subjects', () => {
       expect(Object.keys(moved).sort()).toEqual(
         ['theme', 'marks', 'order', ...(base.spec === undefined ? [] : ['spec'])].sort(),
       );
-      for (const k of ['theme', 'marks', 'order'] as const) expect(moved[k]).toEqual(base[k]);
+      for (const field of ['theme', 'marks', 'order'] as const) {
+        expect(moved[field]).toEqual(base[field]);
+      }
 
       const reading = { ...base, view: 'read' as const, scope: target, density: 'full' as const };
       const doc = atDocument(reading, target);
@@ -574,12 +621,25 @@ describe('Hegel properties: moves between subjects', () => {
       // The map keeps its own controls only when the move starts on the map.
       expect(atMap(reading, target).view).toBe('graph');
       expect(atMap(reading, target).at).toBe(target);
-      for (const k of foreign) {
-        expect(k in doc, `${k} must not ride along to the document`).toBe(false);
-        expect(k in atSpec(reading, target), `${k} must not ride along to the spec`).toBe(false);
+      for (const control of foreign) {
+        expect(control in doc, `${control} must not ride along to the document`).toBe(false);
+        expect(
+          control in atSpec(reading, target),
+          `${control} must not ride along to the spec`,
+        ).toBe(false);
       }
-      for (const k of ['overlays', 'open', 'spot', 'ports', 'contextScope', 'snippets'] as const) {
-        expect(k in atMap(reading, target), `${k} must not ride along from a document`).toBe(false);
+      for (const control of [
+        'overlays',
+        'open',
+        'spot',
+        'ports',
+        'contextScope',
+        'snippets',
+      ] as const) {
+        expect(
+          control in atMap(reading, target),
+          `${control} must not ride along from a document`,
+        ).toBe(false);
       }
       const onMap = atMap(
         { ...reading, view: 'graph', scope: target, overlays: 'trust', open: 'all' },
@@ -613,12 +673,14 @@ describe('Hegel properties: moves between subjects', () => {
       place: 'map',
       parse: () => base,
     });
-    const inPlace = calls[0] as {
-      to: string;
-      params: Record<string, string>;
-      resetScroll?: boolean;
-      search: (prev: unknown) => ShellSearch;
-    };
+    const [inPlace] = calls as [
+      {
+        to: string;
+        params: Record<string, string>;
+        resetScroll?: boolean;
+        search: (prev: unknown) => ShellSearch;
+      },
+    ];
     expect(inPlace.to).toBe('/w/$ws');
     expect(inPlace.params).toEqual({ ws: 'self' });
     expect(inPlace.resetScroll).toBe(false);
@@ -630,12 +692,15 @@ describe('Hegel properties: moves between subjects', () => {
       place: undefined,
       parse: () => base,
     });
-    const toPage = calls[1] as {
-      to: string;
-      params: Record<string, string>;
-      resetScroll?: boolean;
-      search: (prev: unknown) => ShellSearch;
-    };
+    const [, toPage] = calls as [
+      unknown,
+      {
+        to: string;
+        params: Record<string, string>;
+        resetScroll?: boolean;
+        search: (prev: unknown) => ShellSearch;
+      },
+    ];
     expect(toPage.to).toBe('/w/$ws/e/$key');
     expect(toPage.params).toEqual({ ws: 'self', key: target });
     expect('resetScroll' in toPage).toBe(false);
@@ -648,12 +713,16 @@ describe('Hegel properties: moves between subjects', () => {
       parse: () => base,
       atCustomPlace: (s, k) => ({ ...carried(s), view: 'custom', at: k }),
     });
-    const custom = calls[2] as {
-      to: string;
-      params: Record<string, string>;
-      resetScroll?: boolean;
-      search: (prev: unknown) => ShellSearch;
-    };
+    const [, , custom] = calls as [
+      unknown,
+      unknown,
+      {
+        to: string;
+        params: Record<string, string>;
+        resetScroll?: boolean;
+        search: (prev: unknown) => ShellSearch;
+      },
+    ];
     expect(custom.to).toBe('/w/$ws');
     expect(custom.resetScroll).toBe(false);
     expect(custom.search(base)).toEqual({ ...carried(base), view: 'custom', at: target });

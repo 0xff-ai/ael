@@ -1,25 +1,14 @@
 // Blast radius: what one operation touches. Reads feed the operation plate from the left,
 // writes leave it to the right; what its calls reach sits underneath.
 import type { Graph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { OperationFootprint, OperationSpec } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import {
-  type Box,
-  chevron,
-  type Drawing,
-  extent,
-  flowRow,
-  type Label,
-  labelLane,
-  REF_H,
-  type Rect,
-  refWidth,
-  type Stroke,
-  textLabel,
-  wrap,
-} from './geometry';
-import { LINE, type Measure } from './measure';
+import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
+import { chevron, extent, flowRow, labelLane, REF_H, refWidth, textLabel, wrap } from './geometry';
+import type { Measure } from './measure';
+import { LINE } from './measure';
 
 const BLAST_WIDTH = 640;
 
@@ -82,14 +71,14 @@ export function layoutBlastRadius(
   const labels: Label[] = [];
   const rects: Rect[] = [];
   const strokes: Stroke[] = [];
-  const add = (l: Label) => {
-    labels.push(l);
-    return l;
+  const add = (label: Label) => {
+    labels.push(label);
+    return label;
   };
-  const ref = (k: EntityKey, x: number, y: number): Label =>
+  const ref = (refKey: EntityKey, x: number, refY: number): Label =>
     add({
-      box: { x, y, w: refWidth(k, graph, measure), h: REF_H },
-      content: { kind: 'ref', key: k },
+      box: { x, y: refY, w: refWidth(refKey, graph, measure), h: REF_H },
+      content: { kind: 'ref', key: refKey },
     });
 
   const reads = spec.reads ?? [];
@@ -107,27 +96,30 @@ export function layoutBlastRadius(
     PLATE - 2 * PLATE_PAD - PLATE_ICON,
     measure,
   );
-  const columnH = (n: number) => LINE.caps + CAPS_GAP + n * REF_H + Math.max(0, n - 1) * REF_GAP;
+  const columnH = (rowCount: number) =>
+    LINE.caps + CAPS_GAP + rowCount * REF_H + Math.max(0, rowCount - 1) * REF_GAP;
   const id = showKey ? wrap(keyOf(key), 'mono-s', PLATE - 2 * PLATE_PAD, measure) : [];
   const plateContent =
     2 * PLATE_PAD +
     lines.length * REF_H +
     (id.length > 0 ? PLATE_ID_GAP + id.length * LINE['mono-s'] : 0);
-  const H = Math.max(MIN_PLATE_H, plateContent, columnH(reads.length), columnH(writes.length));
-  const plate: Box = { x: plateX, y: 0, w: PLATE, h: H };
+  const plateH = Math.max(MIN_PLATE_H, plateContent, columnH(reads.length), columnH(writes.length));
+  const plate: Box = { x: plateX, y: 0, w: PLATE, h: plateH };
   add({ box: plate, content: { kind: 'plate', key, lines, id } });
 
   // An empty side is left blank: a caption over nothing reads as missing data.
   const side = (keys: readonly EntityKey[], caption: string, edge: 'right' | 'left') => {
-    if (keys.length === 0) return [];
-    let y = (H - columnH(keys.length)) / 2;
+    if (keys.length === 0) {
+      return [];
+    }
+    let y = (plateH - columnH(keys.length)) / 2;
     const caps = textLabel(caption, 'caps', 0, y, measure);
     caps.box.x = edge === 'right' ? readsW - caps.box.w : writesX;
     add(caps);
     y += LINE.caps + CAPS_GAP;
-    return keys.map((k) => {
-      const w = refWidth(k, graph, measure);
-      const l = ref(k, edge === 'right' ? readsW - w : writesX, y);
+    return keys.map((refKey) => {
+      const w = refWidth(refKey, graph, measure);
+      const refLabel = ref(refKey, edge === 'right' ? readsW - w : writesX, y);
       const cy = y + REF_H / 2;
       if (edge === 'right') {
         const tip = { x: plateX - CLEAR, y: cy };
@@ -137,7 +129,7 @@ export function layoutBlastRadius(
         strokes.push([{ x: plateX + PLATE + CLEAR, y: cy }, tip], chevron(tip, 'right'));
       }
       y += REF_H + REF_GAP;
-      return l;
+      return refLabel;
     });
   };
   const sections: BlastSections = {
@@ -155,38 +147,38 @@ export function layoutBlastRadius(
   const viaWrites = without(footprint?.transitive_writes, writes);
   const viaCalls = 'Via calls';
   const lane = labelLane([viaCalls], measure);
-  const refRow = (keys: readonly EntityKey[], x: number, y: number) => {
+  const refRow = (keys: readonly EntityKey[], x: number, rowY: number) => {
     const widths = keys.map((k) => refWidth(k, graph, measure));
-    const { points, bottom } = flowRow(widths, x, y, right, INLINE_GAP, REF_H, ROW_GAP);
-    const out = keys.map((k, i) => ref(k, points[i]?.x ?? x, points[i]?.y ?? y));
+    const { points, bottom } = flowRow(widths, x, rowY, right, INLINE_GAP, REF_H, ROW_GAP);
+    const out = keys.map((k, i) => ref(k, points[i]?.x ?? x, points[i]?.y ?? rowY));
     return { out, bottom };
   };
   /** A sub-row: a note naming the list, then the list. */
-  const named = (note: string, keys: readonly EntityKey[], y: number) => {
-    const n = add(textLabel(note, 'note', lane, y, measure, { h: REF_H }));
-    return refRow(keys, n.box.x + n.box.w + GAP, y);
+  const named = (note: string, keys: readonly EntityKey[], rowY: number) => {
+    const noteLabel = add(textLabel(note, 'note', lane, rowY, measure, { h: REF_H }));
+    return refRow(keys, noteLabel.box.x + noteLabel.box.w + GAP, rowY);
   };
 
-  let y = H + TIER_DY;
+  let y = plateH + TIER_DY;
   add(textLabel(viaCalls, 'caps', 0, y, measure, { h: REF_H }));
   if (calls.length + viaReads.length + viaWrites.length === 0) {
     add(textLabel('no calls declared', 'note', lane, y, measure, { h: REF_H }));
     y += REF_H + ROW_GAP;
   } else {
     if (calls.length > 0) {
-      const r = named('calls', calls, y);
-      sections.calls = r.out;
-      y = r.bottom + ROW_GAP;
+      const subRow = named('calls', calls, y);
+      sections.calls = subRow.out;
+      y = subRow.bottom + ROW_GAP;
     }
     if (viaReads.length > 0) {
-      const r = named('reads', viaReads, y);
-      sections.viaReads = r.out;
-      y = r.bottom + ROW_GAP;
+      const subRow = named('reads', viaReads, y);
+      sections.viaReads = subRow.out;
+      y = subRow.bottom + ROW_GAP;
     }
     if (viaWrites.length > 0) {
-      const r = named('writes', viaWrites, y);
-      sections.viaWrites = r.out;
-      y = r.bottom + ROW_GAP;
+      const subRow = named('writes', viaWrites, y);
+      sections.viaWrites = subRow.out;
+      y = subRow.bottom + ROW_GAP;
     }
   }
 

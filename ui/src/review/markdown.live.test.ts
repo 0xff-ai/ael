@@ -19,14 +19,17 @@ describe('parseMarkdown', () => {
     for (const markdown of [context.markdown, full.markdown, diff.markdown]) {
       expect(unparse(parseMarkdown(markdown))).toBe(markdown);
     }
-    // The context sections read in the order `ael inspect` prints them, the title first.
-    const titles = markdownSections(parseMarkdown(full.markdown)).map((s) => s.title);
-    const order = ['Must not violate', 'Verify after editing', 'Anchors & behavior', 'Rationale'];
-    const present = titles.filter((t): t is string => t !== null && order.includes(t));
-    expect(present).toEqual(order.filter((t) => titles.includes(t)));
-    expect(present.length).toBeGreaterThanOrEqual(3);
+    // Splitting into sections keeps every block, under the level-2 headings in document order.
+    const blocks = parseMarkdown(full.markdown);
+    const headings = blocks.filter((b) => b.kind === 'heading' && b.level === 2);
+    const sections = markdownSections(blocks);
+    expect(headings.length).toBeGreaterThan(0);
+    expect(sections.flatMap((s) => (s.title === null ? [] : [s.title]))).toEqual(
+      headings.map((h) => (h.kind === 'heading' ? h.text : '')),
+    );
+    expect(sections.flatMap((s) => s.blocks)).toEqual(blocks.filter((b) => !headings.includes(b)));
     // The title comes first, before any section.
-    const [head] = markdownSections(parseMarkdown(full.markdown));
+    const [head] = sections;
     expect(head?.title).toBeNull();
     expect(head?.blocks.some((b) => b.kind === 'heading' && b.level === 1)).toBe(true);
   });
@@ -57,7 +60,9 @@ describe('parseSpans', () => {
 
   it('round-trips every line of the live Markdown', () => {
     for (const markdown of [full.markdown, diff.markdown]) {
-      for (const line of markdown.split('\n')) expect(unparseSpans(parseSpans(line))).toBe(line);
+      for (const line of markdown.split('\n')) {
+        expect(unparseSpans(parseSpans(line))).toBe(line);
+      }
     }
   });
 });

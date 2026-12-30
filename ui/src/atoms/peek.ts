@@ -1,9 +1,11 @@
 // The body facts a peek shows: up to three per kind, in a fixed order, labelled with the
 // engine's own field names. Reference values show derived titles, enums stay mono.
 import type { Graph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import { regimeText } from '../ael/regime';
-import { bodyOf, type ShowEntityDetail, triggerSource } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf, triggerSource } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
 interface PeekFact {
@@ -22,9 +24,15 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
     return target === undefined ? keyOf(key) : titleOf(target).text;
   };
   const fact = (field: string, value: Value, mono = false): PeekFact[] => {
-    if (value === undefined || value === '') return [];
-    if (typeof value === 'string') return [{ field, value, mono }];
-    const keys = Array.isArray(value) ? value : [value];
+    if (value === undefined || value === '') {
+      return [];
+    }
+    if (typeof value === 'string') {
+      return [{ field, value, mono }];
+    }
+    const keys = [
+      ...new Map((Array.isArray(value) ? value : [value]).map((k) => [keyOf(k), k])).values(),
+    ];
     return keys.length === 0 ? [] : [{ field, value: keys.map(name).join(', '), mono: false }];
   };
   const body = bodyOf(detail.entity.body);

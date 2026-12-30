@@ -4,15 +4,16 @@
 import { Toggle } from '@base-ui/react/toggle';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import { checkQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { CheckReport } from '../../ael/schema';
-import { type ShellSearch, shellSearch } from '../../ael/search';
-import { CapsLabel, Mono } from '../../atoms';
+import type { ShellSearch } from '../../ael/search';
+import { shellSearch } from '../../ael/search';
+import { CapsLabel, ErrorMessage, Mono } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
 import { ChangeEnvelope, CoverageMeter, DiagnosticList, StatusPlate } from '../../review';
 import { Document, DocumentRow, SubjectHeader, useSetSearch } from '../document';
-import { ErrorMessage } from '../states';
 import { revisionItems, withCurrent } from './revisions';
 
 export function CheckSubject({ ws, search }: { ws: string; search: ShellSearch }) {
@@ -57,28 +58,56 @@ export function CheckSubject({ ws, search }: { ws: string; search: ShellSearch }
                 </div>
               )}
             </SubjectHeader>
-            {error !== null && check === undefined ? (
-              <ErrorMessage error={error} />
-            ) : check === undefined ? (
-              <p className="t-note">Running the check…</p>
-            ) : (
-              <div className={`flex flex-col gap-6 ${isPlaceholderData ? 'opacity-60' : ''}`}>
-                <Verdict check={check} />
-                <Findings ws={ws} check={check} rule={search.rule} />
-                {check.status === 'evaluated' && check.active_changes.length > 0 && (
-                  <section className="flex flex-col gap-3">
-                    <CapsLabel>Active changes</CapsLabel>
-                    {check.active_changes.map((c) => (
-                      <ChangeEnvelope key={c.id} change={c} unused={check.unused_waivers} />
-                    ))}
-                  </section>
-                )}
-              </div>
-            )}
+            <CheckBody
+              ws={ws}
+              check={check}
+              error={error}
+              isPlaceholderData={isPlaceholderData}
+              rule={search.rule}
+            />
           </div>
         }
       />
     </Document>
+  );
+}
+
+function CheckBody({
+  ws,
+  check,
+  error,
+  isPlaceholderData,
+  rule,
+}: {
+  ws: string;
+  check: CheckReport | undefined;
+  error: Error | null;
+  isPlaceholderData: boolean;
+  rule: string | undefined;
+}) {
+  if (error !== null && check === undefined) {
+    return <ErrorMessage error={error} />;
+  }
+  if (check === undefined) {
+    return <p className="t-note">Running the check…</p>;
+  }
+  return (
+    <div className={clsx('flex flex-col gap-6', isPlaceholderData && 'opacity-60')}>
+      <Verdict check={check} />
+      <Findings ws={ws} check={check} rule={rule} />
+      {check.status === 'evaluated' && check.active_changes.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <CapsLabel>Active changes</CapsLabel>
+          {check.active_changes.map((activeChange) => (
+            <ChangeEnvelope
+              key={activeChange.id}
+              change={activeChange}
+              unused={check.unused_waivers}
+            />
+          ))}
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -103,17 +132,21 @@ function Verdict({ check }: { check: CheckReport }) {
   );
 }
 
+/** `check` with its diagnostics, and its waivers when evaluated, limited to `rule`. */
+function filterCheckByRule(check: CheckReport, rule: string): CheckReport {
+  const diagnostics = check.diagnostics.filter((d) => d.rule === rule);
+  if (check.status === 'evaluated') {
+    return {
+      ...check,
+      diagnostics,
+      waived: check.waived?.filter((w) => w.diagnostic.rule === rule),
+    };
+  }
+  return { ...check, diagnostics };
+}
+
 function Findings({ ws, check, rule }: { ws: string; check: CheckReport; rule?: string }) {
-  const shown: CheckReport =
-    rule === undefined
-      ? check
-      : check.status === 'evaluated'
-        ? {
-            ...check,
-            diagnostics: check.diagnostics.filter((d) => d.rule === rule),
-            waived: check.waived?.filter((w) => w.diagnostic.rule === rule),
-          }
-        : { ...check, diagnostics: check.diagnostics.filter((d) => d.rule === rule) };
+  const shown: CheckReport = rule === undefined ? check : filterCheckByRule(check, rule);
   const empty =
     shown.diagnostics.length === 0 &&
     (shown.status !== 'evaluated' || (shown.waived ?? []).length === 0);

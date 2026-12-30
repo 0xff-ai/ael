@@ -4,21 +4,10 @@
 import type { Graph } from '../ael/graph';
 import type { EntityKey } from '../ael/keys';
 import type { ParsedTradeoff, TradeoffSpec } from '../ael/schema';
-import {
-  type Box,
-  type Drawing,
-  extent,
-  flowRow,
-  type Label,
-  labelLane,
-  paragraph,
-  REF_H,
-  type Rect,
-  refWidth,
-  type Stroke,
-  textLabel,
-} from './geometry';
-import { LINE, type Measure } from './measure';
+import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
+import { extent, flowRow, labelLane, paragraph, REF_H, refWidth, textLabel } from './geometry';
+import type { Measure } from './measure';
+import { LINE } from './measure';
 
 export const BEAM_WIDTH = 640;
 
@@ -70,12 +59,12 @@ export function layoutTradeoffBeam(
   const labels: Label[] = [];
   const rects: Rect[] = [];
   const strokes: Stroke[] = [];
-  const refRow = (keys: readonly EntityKey[], x: number, y: number, right: number) => {
+  const refRow = (keys: readonly EntityKey[], x: number, top: number, right: number) => {
     const widths = keys.map((k) => refWidth(k, graph, measure));
-    const { points, bottom } = flowRow(widths, x, y, right, INLINE_GAP, REF_H, ROW_GAP);
+    const { points, bottom } = flowRow(widths, x, top, right, INLINE_GAP, REF_H, ROW_GAP);
     const out = keys.map(
       (key, i): Label => ({
-        box: { x: points[i]?.x ?? x, y: points[i]?.y ?? y, w: widths[i] ?? 0, h: REF_H },
+        box: { x: points[i]?.x ?? x, y: points[i]?.y ?? top, w: widths[i] ?? 0, h: REF_H },
         content: { kind: 'ref', key },
       }),
     );
@@ -88,17 +77,19 @@ export function layoutTradeoffBeam(
   for (const direction of ['improves', 'degrades'] as const) {
     const x = direction === 'improves' ? 0 : width - half;
     const right = x + half;
-    const members = (tradeoff.sides ?? []).flatMap((s, index) =>
-      s.direction === direction ? [{ s, index }] : [],
+    const members = (tradeoff.sides ?? []).flatMap((side, index) =>
+      side.direction === direction ? [{ s: side, index }] : [],
     );
-    if (members.length === 0) continue;
+    if (members.length === 0) {
+      continue;
+    }
     labels.push(textLabel(direction, 'caps', x, 0, measure));
     let y = LINE.caps + ROW_GAP;
-    for (const { s, index } of members) {
+    for (const { s: side, index } of members) {
       const top = y;
-      const [item] = refRow([s.item], x, y, right).out;
+      const [item] = refRow([side.item], x, y, right).out;
       y += REF_H + LINE_GAP;
-      const text = paragraph(s.explanation, 'body', x, y, half, measure);
+      const text = paragraph(side.explanation, 'body', x, y, half, measure);
       labels.push(text);
       y += text.box.h;
       if (item !== undefined) {
@@ -118,8 +109,12 @@ export function layoutTradeoffBeam(
   rects.push({ box: fulcrum, fill: 'ink' });
 
   const rows: { label: string; text?: string; refs?: readonly EntityKey[] }[] = [];
-  if (tradeoff.rationale !== undefined) rows.push({ label: 'Rationale', text: tradeoff.rationale });
-  if ((tradeoff.via ?? []).length > 0) rows.push({ label: 'Via', refs: tradeoff.via ?? [] });
+  if (tradeoff.rationale !== undefined) {
+    rows.push({ label: 'Rationale', text: tradeoff.rationale });
+  }
+  if ((tradeoff.via ?? []).length > 0) {
+    rows.push({ label: 'Via', refs: tradeoff.via ?? [] });
+  }
   if ((tradeoff.citing_decisions ?? []).length > 0) {
     rows.push({ label: 'Cited by', refs: tradeoff.citing_decisions ?? [] });
   }
@@ -128,14 +123,14 @@ export function layoutTradeoffBeam(
     measure,
   );
   let y = rail + FULCRUM + UNDER_DY;
-  for (const r of rows) {
-    labels.push(textLabel(r.label, 'caps', 0, y, measure, { h: LINE.body }));
-    if (r.text !== undefined) {
-      const p = paragraph(r.text, 'body', lane, y, width - lane, measure);
-      labels.push(p);
-      y += p.box.h + ROW_GAP;
+  for (const row of rows) {
+    labels.push(textLabel(row.label, 'caps', 0, y, measure, { h: LINE.body }));
+    if (row.text === undefined) {
+      y = refRow(row.refs ?? [], lane, y, width).bottom + ROW_GAP;
     } else {
-      y = refRow(r.refs ?? [], lane, y, width).bottom + ROW_GAP;
+      const text = paragraph(row.text, 'body', lane, y, width - lane, measure);
+      labels.push(text);
+      y += text.box.h + ROW_GAP;
     }
   }
 

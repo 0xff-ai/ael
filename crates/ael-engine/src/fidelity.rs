@@ -380,9 +380,10 @@ impl IndexFidelity {
             return None;
         }
         fn push_counts(parts: &mut Vec<String>, items: &[(usize, &str)]) {
-            for &(count, label) in items {
+            for &(count, singular) in items {
                 if count > 0 {
-                    parts.push(format!("{count} {label}"));
+                    let s = if count == 1 { "" } else { "s" };
+                    parts.push(format!("{count} {singular}{s}"));
                 }
             }
         }
@@ -390,9 +391,9 @@ impl IndexFidelity {
         push_counts(
             &mut parts,
             &[
-                (self.parse_failed_files, "failed parse(s)"),
-                (self.syntax_recovered_files, "syntax-recovered file(s)"),
-                (self.lowering_issue_files, "lowering issue file(s)"),
+                (self.parse_failed_files, "failed parse"),
+                (self.syntax_recovered_files, "syntax-recovered file"),
+                (self.lowering_issue_files, "lowering issue file"),
             ],
         );
         if !self.disabled_languages.is_empty() {
@@ -401,16 +402,18 @@ impl IndexFidelity {
                 .iter()
                 .map(|d| format!("{}: {}", d.language, d.file_count))
                 .collect();
-            parts.push(format!("disabled language(s) ({})", summary.join(", ")));
+            let noun =
+                crate::render::plural_noun(self.disabled_languages.len(), "language", "languages");
+            parts.push(format!("disabled {noun} ({})", summary.join(", ")));
         }
         let ir = &self.import_resolution;
         push_counts(
             &mut parts,
             &[
-                (ir.unresolved_internal, "unresolved internal import(s)"),
-                (ir.ambiguous, "ambiguous import(s)"),
-                (ir.truncated, "truncated import(s)"),
-                (ir.unsupported, "unsupported import(s)"),
+                (ir.unresolved_internal, "unresolved internal import"),
+                (ir.ambiguous, "ambiguous import"),
+                (ir.truncated, "truncated import"),
+                (ir.unsupported, "unsupported import"),
             ],
         );
         let no_import: Vec<&str> = self

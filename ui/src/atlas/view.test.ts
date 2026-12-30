@@ -23,8 +23,12 @@ const drawing = (nodes: AtlasGeometry['nodes'], width = 1600, height = 2400): At
 describe('the view a drawing opens at', () => {
   it('a wide drawing opens on its top rank, not on its empty left edge', () => {
     // As SQLite's map opens on a phone: wider than the screen, its roots high and to the right.
-    const g = drawing([node('core', 900, 8), node('left', 100, 400), node('right', 1300, 400)]);
-    const view = initialView(g, PHONE);
+    const geometry = drawing([
+      node('core', 900, 8),
+      node('left', 100, 400),
+      node('right', 1300, 400),
+    ]);
+    const view = initialView(geometry, PHONE);
     expect(view.k).toBe(LEGIBLE_K);
     expect(view.x).toBeLessThan(0);
     // The top rank's centre (990) lands at the viewport's centre.
@@ -32,33 +36,33 @@ describe('the view a drawing opens at', () => {
   });
 
   it('never pans past a drawing whose top rank sits at its edge', () => {
-    const g = drawing([node('edge', 1400, 8)]);
-    const view = initialView(g, PHONE);
+    const geometry = drawing([node('edge', 1400, 8)]);
+    const view = initialView(geometry, PHONE);
     // Centring would show past the drawing: its right edge rests on the viewport's.
-    expect(view.x + g.width * LEGIBLE_K).toBeCloseTo(PHONE.w, 6);
+    expect(view.x + geometry.width * LEGIBLE_K).toBeCloseTo(PHONE.w, 6);
 
     const left = initialView(drawing([node('edge', 8, 8)]), PHONE);
     expect(left.x).toBe(0);
   });
 
   it('centres horizontally where the drawing fits, and opens from its top', () => {
-    const g = drawing([node('narrow', 0, 8, 300)], 300);
-    const view = initialView(g, PHONE);
+    const geometry = drawing([node('narrow', 0, 8, 300)], 300);
+    const view = initialView(geometry, PHONE);
     expect(view.x).toBeCloseTo((PHONE.w - 300 * LEGIBLE_K) / 2, 6);
     expect(view.y).toBe(0);
   });
 
   it('fits a typical desktop system map whole instead of clipping at the phone floor', () => {
-    const g = drawing([node('left', 16, 16), node('right', 1032, 16)], 1228, 406);
-    const view = initialView(g, DESKTOP, DESKTOP_FIT_K);
-    const fitted = fitView(g, DESKTOP);
+    const geometry = drawing([node('left', 16, 16), node('right', 1032, 16)], 1228, 406);
+    const view = initialView(geometry, DESKTOP, DESKTOP_FIT_K);
+    const fitted = fitView(geometry, DESKTOP);
     expect(view.k).toBeCloseTo(fitted.k, 6);
     expect(view.k).toBeGreaterThan(DESKTOP_FIT_K);
     expect(view.k).toBeLessThan(LEGIBLE_K);
     // Both edges stay within the desktop canvas, anchored in the upper third below the toolbar.
     expect(view.x).toBeCloseTo(0, 6);
-    expect(view.x + g.width * view.k).toBeCloseTo(DESKTOP.w, 6);
+    expect(view.x + geometry.width * view.k).toBeCloseTo(DESKTOP.w, 6);
     expect(view.y).toBeGreaterThan(DESKTOP.y);
-    expect(view.y).toBeLessThan(DESKTOP.y + (DESKTOP.h - g.height * view.k) / 2);
+    expect(view.y).toBeLessThan(DESKTOP.y + (DESKTOP.h - geometry.height * view.k) / 2);
   });
 });

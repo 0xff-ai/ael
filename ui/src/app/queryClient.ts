@@ -11,5 +11,5 @@ export const shouldRetry = (failures: number, error: unknown): boolean =>
 
 /** Engine answers are cached server-side until the spec or HEAD changes, so refetching is cheap. */
 export const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 5_000, retry: shouldRetry } },
+  defaultOptions: { queries: { staleTime: 5000, retry: shouldRetry } },
 });

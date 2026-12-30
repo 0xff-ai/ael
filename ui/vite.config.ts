@@ -1,11 +1,17 @@
 /// <reference types="vitest/config" />
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
-import react, { reactCompilerPreset } from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
-import { LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './scripts/vitestProjects.ts';
+import react from '@vitejs/plugin-react';
+import { playwright } from '@vitest/browser-playwright';
+import type { Plugin } from 'vite';
+import { defineConfig } from 'vite';
+import {
+  BROWSER_TESTS,
+  LIVE_TESTS,
+  UNIT_TEST_CONFIG,
+  WASI_TESTS,
+} from './scripts/vitestProjects.ts';
 
 // Extra allowed hosts for dev/preview (for example, `VITE_ALLOWED_HOSTS=.ts.net`).
 const allowedHosts = (process.env.VITE_ALLOWED_HOSTS ?? '')
@@ -40,7 +46,9 @@ function pagesFallback(): Plugin {
       ],
     },
     async writeBundle({ dir }) {
-      if (dir === undefined) throw new Error('Pages build requires an output directory');
+      if (dir === undefined) {
+        throw new Error('Pages build requires an output directory');
+      }
       await writeFile(
         join(dir, '404.html'),
         `<!doctype html>
@@ -84,13 +92,25 @@ export default defineConfig({
     renderBuiltUrl: (_file, { hostType }) => (hostType === 'html' ? undefined : { relative: true }),
   },
   publicDir: staticDemo ? 'public' : false,
-  // React Compiler runs as a Babel preset ahead of plugin-react.
   plugins: [
-    babel({ presets: [reactCompilerPreset()] }),
-    react(),
+    react({ compiler: { reportDiagnostics: true } }),
     tailwindcss(),
     staticDemo && pagesFallback(),
   ],
+  build: {
+    rolldownOptions: {
+      // React Compiler leaves a component it cannot compile unmemoized and only warns, so the build
+      // fails instead. A component opts out with a `'use no memo'` directive. The compiler reports
+      // TanStack Virtual as incompatible even then, so that notice passes.
+      onwarn(warning, warn) {
+        if (warning.plugin !== 'vite:react-compiler') {
+          warn(warning);
+        } else if (!warning.message.includes('react-compiler(IncompatibleLibrary)')) {
+          throw new Error(warning.message);
+        }
+      },
+    },
+  },
   server: { allowedHosts, proxy: staticDemo ? undefined : proxy },
   preview: { allowedHosts, proxy: staticDemo ? undefined : proxy },
   test: {
@@ -108,6 +128,22 @@ export default defineConfig({
         },
       },
       { extends: true, test: { name: 'wasi', include: [...WASI_TESTS] } },
+      {
+        extends: true,
+        test: {
+          name: 'browser',
+          include: [...BROWSER_TESTS],
+          // A failing `expect.element` retries for this long.
+          testTimeout: 10_000,
+          browser: {
+            enabled: true,
+            headless: true,
+            screenshotFailures: false,
+            provider: playwright(),
+            instances: [{ browser: 'chromium' }],
+          },
+        },
+      },
     ],
   },
 });

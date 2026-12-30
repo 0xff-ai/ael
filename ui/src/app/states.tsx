@@ -1,8 +1,10 @@
 // Loading and failure in the document column. No spinners: a note appears only when reading
 // takes longer than PENDING_MS, and failures are a plain sentence naming what went wrong.
-import { type ErrorComponentProps, useRouterState } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useState } from 'react';
-import { ApiError } from '../ael/api';
+import type { ErrorComponentProps } from '@tanstack/react-router';
+import { useRouterState } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import { ErrorMessage } from '../atoms';
 
 /** Quiet period before a pending note shows; the router's `pendingMs` uses the same value. */
 export const PENDING_MS = 300;
@@ -19,20 +21,6 @@ export function DelayedReading() {
     return () => clearTimeout(timer);
   }, []);
   return shown ? <ReadingNote /> : null;
-}
-
-/** Engine and server errors as text; anything else is a bug and is shown as such. */
-export function ErrorMessage({ error }: { error: unknown }) {
-  if (error instanceof ApiError) {
-    if (error.code === 'snapshot_unavailable') return <p className="t-note">{error.message}</p>;
-    return (
-      <div className="flex flex-col gap-1">
-        <p className="t-body whitespace-pre-wrap">{error.message}</p>
-        <span className="t-mono-s">{error.code}</span>
-      </div>
-    );
-  }
-  return <p className="t-body">{error instanceof Error ? error.message : String(error)}</p>;
 }
 
 /** The document column's slot, for states rendered where a page would be. */

@@ -18,8 +18,12 @@ function sanitize(data, root) {
   if (typeof data === 'string') {
     return data.replaceAll(`${root}/`, '').replaceAll(root, '.').replace(hostPath, '[local path]');
   }
-  if (Array.isArray(data)) return data.map((item) => sanitize(item, root));
-  if (data === null || typeof data !== 'object') return data;
+  if (Array.isArray(data)) {
+    return data.map((item) => sanitize(item, root));
+  }
+  if (data === null || typeof data !== 'object') {
+    return data;
+  }
   return Object.fromEntries(
     Object.entries(data).map(([key, value]) => [sanitize(key, root), sanitize(value, root)]),
   );
@@ -28,6 +32,11 @@ function sanitize(data, root) {
 const repo = repoRoot();
 const hasSpec = (root) => existsSync(join(root, '.ael/kcl.mod'));
 const entityKey = ({ kind, id }) => `${kind}.${id}`;
+/**
+ * The workspace file a code binding names: a file binding's path, a symbol binding's file, or
+ * `undefined`.
+ */
+const bindingFile = (ref) => ({ file: ref.path, symbol: ref.file })[ref.kind];
 const { values } = parseArgs({
   options: { workspace: { type: 'string', multiple: true }, out: { type: 'string' } },
 });
@@ -47,12 +56,12 @@ const workspaces = await Promise.all(
 );
 
 // One server per workspace, rooted at it, so each export reads `/api/w/self`.
-function startServer(root, runtime) {
+function startServer(root, stateDir) {
   const child = spawn(
     aelBin(repo),
     ['--root', root, 'serve', '--host', '127.0.0.1', '--port', '0', '--api-only'],
     {
-      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_RUNTIME_DIR: runtime },
+      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_STATE_HOME: stateDir },
       stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
@@ -65,8 +74,11 @@ function startServer(root, runtime) {
     const lines = createInterface({ input: child.stderr });
     lines.on('line', (line) => {
       const url = /^ael serve listening on (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
-      if (url) done(url);
-      else if (!line.startsWith('  ')) console.error(line);
+      if (url) {
+        done(url);
+      } else if (!line.startsWith('  ')) {
+        console.error(line);
+      }
     });
   });
   return { child, ready, stopped };
@@ -144,7 +156,7 @@ async function exportWorkspace(base, id, root) {
     const essential = await read(`context/${encoded}?scope=essential&snippets=false`);
     await save(`entity/${index}`, {
       context,
-      essential: essential.entities.map(({ key }) => entityKey(key)),
+      essential: essential.entities.map(({ key: essentialKey }) => entityKey(essentialKey)),
       history: await read(`history/${encoded}`),
     });
     for (const anchor of context.envelope.resolved_anchors) {
@@ -152,15 +164,19 @@ async function exportWorkspace(base, id, root) {
       files.add(anchor.file);
     }
     for (const ref of [...(impl_binding?.code ?? []), ...(impl_binding?.verifiers ?? [])]) {
-      const file = ref.kind === 'file' ? ref.path : ref.kind === 'symbol' ? ref.file : undefined;
-      if (file) files.add(file);
+      const file = bindingFile(ref);
+      if (file) {
+        files.add(file);
+      }
     }
   }
 
   const fileIndex = {};
-  for (const file of [...files].sort()) {
+  for (const file of Array.from(files).sort()) {
     const real = await realpath(join(root, file)).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
     });
     // Keep publication inside the workspace even when an implementation binding names a symlink.
     if (
@@ -168,8 +184,9 @@ async function exportWorkspace(base, id, root) {
       relative(root, real)
         .split('/')
         .some((part) => part.startsWith('.') && part !== '.ael')
-    )
+    ) {
       continue;
+    }
     const meta = await stat(real);
     const index = Object.keys(fileIndex).length;
     const params = fileParam(file);
@@ -177,7 +194,9 @@ async function exportWorkspace(base, id, root) {
     const hasSource = meta.isFile() && meta.size <= 2 * 1024 * 1024;
     fileIndex[file] = { index, hasSource };
     await save(`file/${index}`, { contract });
-    if (hasSource) await save(`source/${index}`, await readSource(read, file));
+    if (hasSource) {
+      await save(`source/${index}`, await readSource(read, file));
+    }
   }
   await save('index', { entities, files: fileIndex });
   await save('anchors', [...anchors.values()]);
@@ -189,10 +208,10 @@ async function exportWorkspace(base, id, root) {
 await mkdir(dirname(out), { recursive: true });
 const stagingParent = dirname(out) === publicDir ? dirname(publicDir) : dirname(out);
 const staging = await mkdtemp(join(stagingParent, '.demo-data-'));
-const runtime = await mkdtemp(join(tmpdir(), 'ael-pages-'));
+const state = await mkdtemp(join(tmpdir(), 'ael-pages-'));
 try {
   for (const [id, root] of workspaces) {
-    const server = startServer(root, runtime);
+    const server = startServer(root, state);
     try {
       const base = await server.ready;
       await Promise.race([
@@ -223,7 +242,9 @@ try {
     await rename(staging, out);
   } catch (error) {
     const previous = join(staging, '.previous');
-    if (existsSync(previous)) await rename(previous, out);
+    if (existsSync(previous)) {
+      await rename(previous, out);
+    }
     throw error;
   }
   await rm(join(out, '.previous'), { recursive: true, force: true });
@@ -231,6 +252,6 @@ try {
     `${totals.files} JSON files, ${totals.raw} bytes raw, ${totals.gzip} bytes gzip (individual responses)`,
   );
 } finally {
-  await rm(runtime, { recursive: true, force: true });
+  await rm(state, { recursive: true, force: true });
   await rm(staging, { recursive: true, force: true });
 }

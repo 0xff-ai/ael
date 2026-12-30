@@ -1,7 +1,9 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ComponentPropsWithRef, MouseEvent } from 'react';
-import { type EntityKey, keyOf, layerOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
@@ -47,7 +49,9 @@ export function Ref({ entityKey, peek = true, tone, fit = false }: RefProps) {
     );
   }
   const trigger = <RefLink detail={detail} tone={tone} fit={fit} />;
-  if (!peek || coarse || handler.peek === false) return trigger;
+  if (!peek || coarse || handler.peek === false) {
+    return trigger;
+  }
   return (
     <PreviewCard.Root>
       <PreviewCard.Trigger delay={PEEK_DELAY_MS} render={trigger} />
@@ -59,7 +63,7 @@ export function Ref({ entityKey, peek = true, tone, fit = false }: RefProps) {
           collisionPadding={8}
           className="z-50"
         >
-          <PreviewCard.Popup className="surface-popup motion-popup w-[320px] p-3">
+          <PreviewCard.Popup data-peek={key} className="surface-popup motion-popup w-[320px] p-3">
             <Peek detail={detail} />
           </PreviewCard.Popup>
         </PreviewCard.Positioner>
@@ -88,13 +92,21 @@ function RefLink({
     <>
       <KindIcon kind={entity.kind} className={tone === 'forbid' ? 'text-forbid' : undefined} />
       <span
-        className={`${title.mono ? 't-mono' : 't-strong'} underline decoration-[1.5px] underline-offset-[3px] ${tone === 'forbid' ? 'decoration-forbid' : layerDecoration(entity.kind)} ${fit ? 'min-w-0 truncate' : ''}`}
+        className={clsx(
+          title.mono ? 't-mono' : 't-strong',
+          'underline decoration-[1.5px] underline-offset-[3px]',
+          tone === 'forbid' ? 'decoration-forbid' : layerDecoration(entity.kind),
+          fit && 'min-w-0 truncate',
+        )}
       >
         {fit ? title.text : <Breakable text={title.text} />}
       </span>
     </>
   );
-  const className = `inline-flex items-center gap-[5px] text-ink align-bottom ${fit ? 'min-w-0 max-w-full' : ''}`;
+  const className = clsx(
+    'inline-flex items-center gap-[5px] text-ink align-bottom',
+    fit && 'min-w-0 max-w-full',
+  );
   const hint = `${kindLabel(entity.kind)} (${layerLabel(layerOf(entity.kind))}) — ${title.text}`;
   if (links === 'inert') {
     return (
@@ -111,10 +123,14 @@ function RefLink({
       </a>
     );
   }
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    triggerProps.onClick?.(e);
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    if (handler.open?.(key) === true) e.preventDefault();
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    triggerProps.onClick?.(event);
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      return;
+    }
+    if (handler.open?.(key) === true) {
+      event.preventDefault();
+    }
   };
   return (
     <Link
@@ -138,11 +154,11 @@ function Peek({ detail }: { detail: ShowEntityDetail }) {
   const { entity } = detail;
   const title = titleOf(entity);
   return (
-    <div className={`${PAIRS} flex flex-col gap-1.5`}>
+    <div className={clsx(PAIRS, 'flex flex-col gap-1.5')}>
       <div className="flex items-start gap-2">
         <KindIcon kind={entity.key.kind} size={18} className="mt-[14px] shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+          <span className={clsx('t-note leading-none', layerText(entity.key.kind))}>
             {kindLabel(entity.key.kind)}
           </span>
           <span className={title.mono ? 't-mono' : 't-strong'}>{title.text}</span>
@@ -150,10 +166,10 @@ function Peek({ detail }: { detail: ShowEntityDetail }) {
         </div>
       </div>
       <p className="t-body line-clamp-3">{entity.statement}</p>
-      {peekFacts(detail, graph).map((f) => (
-        <div key={f.field} className={PAIR}>
-          <span className={`t-label ${PAIR_LABEL}`}>{f.field}</span>
-          <span className={f.mono ? 't-mono' : 't-body'}>{f.value}</span>
+      {peekFacts(detail, graph).map((fact) => (
+        <div key={fact.field} className={PAIR}>
+          <span className={clsx('t-label', PAIR_LABEL)}>{fact.field}</span>
+          <span className={fact.mono ? 't-mono' : 't-body'}>{fact.value}</span>
         </div>
       ))}
     </div>

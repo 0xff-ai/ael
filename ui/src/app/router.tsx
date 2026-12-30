@@ -21,7 +21,8 @@ import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ae
 import { registerViews, shellSearch, themeSearch } from '../ael/search';
 import { warmAtlas } from '../atlas/geometry';
 import { ThemeSync } from '../theme/theme';
-import { findPerspective, type WorkbenchPerspective } from '../Workbench';
+import type { WorkbenchPerspective } from './perspective';
+import { findPerspective } from './perspective';
 import { queryClient } from './queryClient';
 import { Shell } from './Shell';
 import {
@@ -152,7 +153,7 @@ async function redirectGithubRepo(owner: string, repo: string, splat?: string): 
     throw redirect({ to: '/w/$ws', params: { ws: formatGithubWorkspace(commit) }, replace: true });
   } catch (error: unknown) {
     if (error instanceof GithubFetchError) {
-      throw new ApiError(error.status, error.code, error.message);
+      throw new ApiError(error.status, error.code, error.message, { cause: error });
     }
     throw error;
   }

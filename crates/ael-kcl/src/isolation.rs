@@ -5,11 +5,18 @@ use std::path::{Component, Path};
 
 use ael_model::{Diagnostic, Rule, SourceLoc};
 use kcl_ast::ast::Stmt;
+use kcl_sema::builtin::STANDARD_SYSTEM_MODULES;
 
 use crate::layout::{ParsedModule, WorkspaceLayout};
 
 /// Pure, deterministic, zero-I/O KCL standard library packages permitted in any `.ael/` file.
-pub const KCL_STDLIB_PACKAGES: &[&str] = &["base64", "math", "net", "regex", "units"];
+const KCL_STDLIB_PACKAGES: &[&str] = &["base64", "math", "regex", "units"];
+
+/// KCL resolves a built-in package before a directory or dependency of the same name, and most of
+/// them read the clock, files, network or runtime.
+fn is_ambient_package(root_package: &str) -> bool {
+    STANDARD_SYSTEM_MODULES.contains(&root_package) && !KCL_STDLIB_PACKAGES.contains(&root_package)
+}
 
 /// Typed wrapper around a raw KCL import path (e.g. `ael`, `ael.ref`, `ael.impl`, `packs.security`, `ext`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +56,8 @@ impl<'a> KclImportPath<'a> {
         let Some(root_pkg) = self.root_package() else {
             return false;
         };
-        declared_deps.contains(root_pkg) || KCL_STDLIB_PACKAGES.contains(&root_pkg)
+        !is_ambient_package(root_pkg) && declared_deps.contains(root_pkg)
+            || KCL_STDLIB_PACKAGES.contains(&root_pkg)
     }
 
     /// Resolve an internal KCL import path relative to `file_dir` into `.ael/`-rooted segments.
@@ -75,7 +83,11 @@ impl<'a> KclImportPath<'a> {
 
 /// Typed reason an internal KCL import violates `spec/import-isolation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
-pub enum IsolationViolation {
+pub(crate) enum IsolationViolation {
+    #[strum(
+        serialize = "KCL built-in packages outside the allowlist make evaluation nondeterministic"
+    )]
+    AmbientPackage,
     #[strum(serialize = "relative import escapes the `.ael/` workspace root")]
     EscapesWorkspace,
     #[strum(serialize = "live files cannot import from `changes/`")]
@@ -122,7 +134,9 @@ impl WorkspaceLayout {
                     continue;
                 }
 
+                let ambient = import_path.root_package().is_some_and(is_ambient_package);
                 let violation = match import_path.resolve_internal(&file_dir) {
+                    _ if ambient => Some(IsolationViolation::AmbientPackage),
                     None => Some(IsolationViolation::EscapesWorkspace),
                     Some(resolved) => check_import_target(&file_dir, file_stem, &resolved),
                 };
@@ -207,7 +221,7 @@ mod tests {
     #[test]
     fn stdlib_allowlist_only_permits_pure_deterministic_packages() {
         let declared = BTreeSet::from(["ael".to_owned()]);
-        for allowed in ["base64", "math", "net", "regex", "units"] {
+        for allowed in ["base64", "math", "regex", "units"] {
             assert!(
                 KCL_STDLIB_PACKAGES.contains(&allowed),
                 "expected pure stdlib `{allowed}` to be permitted"
@@ -220,6 +234,7 @@ mod tests {
             "file",
             "json",
             "manifests",
+            "net",
             "template",
             "yaml",
         ] {

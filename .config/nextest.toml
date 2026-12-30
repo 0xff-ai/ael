@@ -1,4 +1,14 @@
 # Repository configuration for `cargo-nextest` (`cargo nextest run --workspace`).
+experimental = ["setup-scripts"]
+
+# AEL keeps its files below `target/` instead of in the developer's state directory.
+[scripts.setup.test-state]
+command = 'sh -c "echo XDG_STATE_HOME=$PWD/target/test-state >> $NEXTEST_ENV"'
+
+[[profile.default.scripts]]
+platform = "cfg(unix)"
+filter = "all()"
+setup = "test-state"
 
 [profile.default]
 test-threads = "num-cpus"

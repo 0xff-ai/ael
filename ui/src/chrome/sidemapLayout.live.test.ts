@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
-import { entitiesOf, ORDERS, orderDocument, type Section } from '../reading/order';
+import type { Section } from '../reading/order';
+import { entitiesOf, ORDERS, orderDocument } from '../reading/order';
 import { fixtureGraph } from '../testing/live';
 import {
   barRoom,
@@ -18,9 +19,9 @@ const WIDTH = 56;
 
 /** Sections as entity runs, as the shell hands them over. */
 const runs = (sections: readonly Section[]): ShowEntityDetail[][] =>
-  sections.flatMap((s) => {
-    const own = [...(s.lead === undefined ? [] : [s.lead]), ...s.items];
-    return [...(own.length > 0 ? [own] : []), ...runs(s.sections)];
+  sections.flatMap((section) => {
+    const own = [...(section.lead === undefined ? [] : [section.lead]), ...section.items];
+    return [...(own.length > 0 ? [own] : []), ...runs(section.sections)];
   });
 
 const groups = runs(orderDocument(self, 'layer'));
@@ -54,10 +55,10 @@ describe('sidemapLayout', () => {
   it('scales bars to the busiest entity: it fills the lane, a leaf still reads as a line', () => {
     const room = barRoom(WIDTH);
     expect(Math.max(...tall.rows.map((r) => r.bar))).toBe(room);
-    for (const r of tall.rows) {
-      expect(Number.isInteger(r.bar)).toBe(true);
-      expect(r.bar).toBeGreaterThanOrEqual(Math.round(SIDEMAP.floor * room));
-      expect(r.bar).toBeLessThanOrEqual(room);
+    for (const row of tall.rows) {
+      expect(row.bar).toBe(Math.round(row.bar));
+      expect(row.bar).toBeGreaterThanOrEqual(Math.round(SIDEMAP.floor * room));
+      expect(row.bar).toBeLessThanOrEqual(room);
     }
   });
 });
@@ -65,7 +66,7 @@ describe('sidemapLayout', () => {
 describe('rowAt and viewportBand', () => {
   it('hits a row over its box and finds nothing deep in a section gap', () => {
     const [first, second] = tall.rows;
-    if (first === undefined || second === undefined) throw new Error('rows');
+    expect.assert(first !== undefined && second !== undefined, 'the sidemap has two rows');
     expect(rowAt(tall, first.y)?.key).toBe(first.key);
     expect(rowAt(tall, first.y + LADDER[0].row)?.key).toBe(first.key);
     expect(rowAt(tall, second.y + 1)?.key).toBe(second.key);
@@ -74,14 +75,14 @@ describe('rowAt and viewportBand', () => {
       (r, i) => i > 0 && r.y - (tall.rows[i - 1]?.y ?? 0) > LADDER[0].row + LADDER[0].gap,
     );
     const before = tall.rows[boundary - 1];
-    if (before === undefined) throw new Error('two sections');
+    expect.assert(before !== undefined, 'the sidemap has two sections');
     expect(rowAt(tall, before.y + LADDER[0].row + LADDER[0].groupGap / 2)).toBeUndefined();
     // The band spans the first to the last row on screen.
-    const [a, , c] = tall.rows;
-    if (a === undefined || c === undefined) throw new Error('rows');
-    expect(viewportBand(tall, new Set([a.key, c.key]))).toEqual({
-      top: a.y,
-      bottom: c.y + LADDER[0].row,
+    const [topRow, , bottomRow] = tall.rows;
+    expect.assert(topRow !== undefined && bottomRow !== undefined, 'the sidemap has three rows');
+    expect(viewportBand(tall, new Set([topRow.key, bottomRow.key]))).toEqual({
+      top: topRow.y,
+      bottom: bottomRow.y + LADDER[0].row,
     });
     expect(viewportBand(tall, new Set())).toBeUndefined();
   });
@@ -89,9 +90,9 @@ describe('rowAt and viewportBand', () => {
 
 describe('deviceRect', () => {
   it.each([1, 1.5, 2, 3])('lands rows on whole device pixels at dpr %s', (dpr) => {
-    for (const r of tall.rows) {
-      const rect = deviceRect(SIDEMAP.inset, r.y, SIDEMAP.lead, LADDER[0].row, dpr);
-      for (const v of rect) expect(Number.isInteger(v)).toBe(true);
+    for (const row of tall.rows) {
+      const rect = deviceRect(SIDEMAP.inset, row.y, SIDEMAP.lead, LADDER[0].row, dpr);
+      expect(rect).toEqual(rect.map(Math.round));
       expect(rect[2]).toBeGreaterThanOrEqual(1);
     }
   });

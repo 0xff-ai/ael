@@ -153,7 +153,10 @@ pub fn scan_summary(root: &Path) -> anyhow::Result<ScanSummary> {
     let mut edge_count = 0;
     let mut destinations = BTreeSet::new();
     for (&source, files) in &directories {
-        for span in files.iter().flat_map(|file| index.file_imports(file)) {
+        for span in files
+            .iter()
+            .flat_map(|file| index.file_runtime_imports(file))
+        {
             for target in index.resolve_import(span).direct_files(span) {
                 let target = normalize_repo_path(&target.file);
                 let destination = dir_of(&target);
@@ -309,6 +312,8 @@ pub struct RepoScan {
     pub group_by: ScanGroupBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub path_missing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_section: Option<String>,
     pub languages: Vec<String>,
@@ -576,6 +581,11 @@ impl RepoScan {
         let edges = groups || wants("one-way");
         let imports = edges || wants("external") || wants("cochange");
         let scope = ScanScope::new(index, opts);
+        let path_missing = scope
+            .path_prefix
+            .as_deref()
+            .zip(index.workspace_root())
+            .is_some_and(|(prefix, root)| !root.join(prefix).exists());
         let files = (selected == Some("files")).then(|| {
             let paths: BTreeSet<_> = scope
                 .files
@@ -695,7 +705,8 @@ impl RepoScan {
                 let Some(src_grp) = src_grp else {
                     continue;
                 };
-                if wants("external") {
+                let at_run_time = !span.is_erased_import();
+                if at_run_time && wants("external") {
                     for ext in outcome.resolution.direct_external(span) {
                         externals.push(ext.import.specifier().to_owned());
                     }
@@ -711,7 +722,7 @@ impl RepoScan {
                     if wants("cochange") {
                         links.push(file_pair(file, &target_file));
                     }
-                    if !edges {
+                    if !at_run_time || !edges {
                         continue;
                     }
                     if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
@@ -1017,6 +1028,7 @@ impl RepoScan {
         Ok(Self {
             group_by: resolved_mode,
             path_prefix: scope.path_prefix,
+            path_missing,
             selected_section: selected.map(str::to_owned),
             languages: languages_set.into_iter().collect(),
             file_count: files.as_ref().map_or(scope.files.len(), |rows| rows.total),
@@ -1347,5 +1359,37 @@ mod nested {
         for path in configured {
             assert!(summary.contains(&path), "{summary}");
         }
+    }
+
+    #[test]
+    fn typescript_import_type_cycle_creates_no_scan_cycle_or_edges() {
+        let repo = TestRepo::non_git();
+        repo.write(
+            "src/a/a.ts",
+            "import type { B } from '../b/b';\nimport type { Ext } from 'type-pkg';\nexport type A = B;\n",
+        )
+        .write(
+            "src/b/b.ts",
+            "import type { A } from '../a/a';\nexport type B = string;\nexport type Ref = A;\n",
+        );
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
+        let scan = RepoScan::from_index(&index);
+        assert!(scan.cycles.is_empty(), "{:?}", scan.cycles);
+        assert!(
+            scan.one_way_edges.items.is_empty(),
+            "{:?}",
+            scan.one_way_edges
+        );
+        assert!(
+            scan.external_imports.items.is_empty(),
+            "{:?}",
+            scan.external_imports
+        );
+        for row in &scan.groups.items {
+            assert_eq!((row.fan_in, row.fan_out, row.in_cycle), (0, 0, false));
+        }
+
+        let summary = scan_summary(repo.root()).unwrap();
+        assert_eq!(summary.edge_count, 0);
     }
 }

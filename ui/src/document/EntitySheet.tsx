@@ -1,15 +1,18 @@
 // One entity as a typeset specification page: breadcrumb, heading, the statement and when it
 // holds, description and rationale, the prose fields, the field table, the kind's section, then
 // extension fields under the subtype's label.
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { staticDemo } from '../ael/api';
 import { regimesOf } from '../ael/body';
-import { type EntityKind, keyOf, layerOf } from '../ael/keys';
+import type { EntityKind } from '../ael/keys';
+import { keyOf, layerOf } from '../ael/keys';
 import type { Entity, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { CapsLabel, HoldsIn, KindIcon, Prose, useScope } from '../atoms';
 import { FieldValue } from './FieldValue';
-import { classifyFields, type FieldRow, fieldLabel } from './fields';
+import type { FieldRow } from './fields';
+import { classifyFields, fieldLabel } from './fields';
 import { Group, Row, Rows } from './layout';
 import { SourceSnippet } from './SourceSnippet';
 import { useSections } from './sections';
@@ -62,9 +65,9 @@ function ProseGroup({ label, text }: { label: string; text: string }) {
 function FieldTable({ rows }: { rows: FieldRow[] }) {
   return (
     <Rows>
-      {rows.map((r) => (
-        <Row key={r.field} label={fieldLabel(r.field)}>
-          <FieldValue field={r.field} value={r.value} />
+      {rows.map((row) => (
+        <Row key={row.field} label={fieldLabel(row.field)}>
+          <FieldValue field={row.field} value={row.value} />
         </Row>
       ))}
     </Rows>
@@ -98,8 +101,12 @@ export function EntitySheet({
       {entity.rationale !== undefined && !section?.drawsRationale && (
         <ProseGroup label="rationale" text={entity.rationale} />
       )}
-      {fields.prose.map((p) => (
-        <ProseGroup key={p.field} label={fieldLabel(p.field)} text={p.text} />
+      {fields.prose.map((proseItem) => (
+        <ProseGroup
+          key={proseItem.field}
+          label={fieldLabel(proseItem.field)}
+          text={proseItem.text}
+        />
       ))}
       {fields.table.length > 0 && (
         <div className="pt-6">

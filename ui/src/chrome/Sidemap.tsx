@@ -6,29 +6,18 @@
 // a drag scrubs the document. Drawn in whole device pixels from token colours read at draw time,
 // so it is crisp at any pixel ratio and redraws when the theme or the ratio changes.
 // Pointer-only: the Explorer's rows are the keyboard path to the same entities.
-import {
-  type PointerEvent,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import { keyOf, type Layer, layerOf } from '../ael/keys';
+import { clsx } from 'clsx';
+import type { PointerEvent, RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { match } from 'ts-pattern';
+import type { Layer } from '../ael/keys';
+import { keyOf, layerOf } from '../ael/keys';
 import type { MarkData } from '../ael/marks';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { KindIcon, kindLabel, layerText } from '../atoms';
-import {
-  deviceRect,
-  rowAt,
-  SIDEMAP,
-  type SidemapLayout,
-  sidemapLayout,
-  viewportBand,
-} from './sidemapLayout';
+import type { SidemapLayout } from './sidemapLayout';
+import { deviceRect, rowAt, SIDEMAP, sidemapLayout, viewportBand } from './sidemapLayout';
 
 interface SidemapProps {
   /** Entities by section, in reading order. */
@@ -56,7 +45,7 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
   // Re-renders (and so redraws, below) when the theme flips; colours are read at draw time.
   const theme = useSyncExternalStore(subscribeTheme, () => document.documentElement.dataset.theme);
   const dpr = useSyncExternalStore(subscribeRatio, () => window.devicePixelRatio);
-  const [hover, setHover] = useState<{ key: string; y: number } | null>(null);
+  const [hover, setHover] = useState<{ key: string; left: number; y: number } | null>(null);
   const press = useRef<{ y: number; scrubbing: boolean; last?: string } | null>(null);
 
   useEffect(() => {
@@ -65,36 +54,51 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
     }
   }, [layout, dpr, here, marks, hover, theme]);
 
-  const rowFor = (e: PointerEvent<HTMLCanvasElement>) => rowAt(layout, e.nativeEvent.offsetY);
+  const rowFor = (event: PointerEvent<HTMLCanvasElement>) =>
+    rowAt(layout, event.nativeEvent.offsetY);
 
-  const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    press.current = { y: e.clientY, scrubbing: false };
+  const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    press.current = { y: event.clientY, scrubbing: false };
   };
-  const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
-    const row = rowFor(e);
-    setHover(row === undefined ? null : { key: row.key, y: e.clientY });
-    const p = press.current;
-    if (p === null) return;
-    if (!p.scrubbing && Math.abs(e.clientY - p.y) < DRAG) return;
-    p.scrubbing = true;
-    if (row !== undefined && row.key !== p.last) {
-      p.last = row.key;
+  const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    const row = rowFor(event);
+    const right = box.current?.getBoundingClientRect().right;
+    setHover(
+      row === undefined || right === undefined
+        ? null
+        : { key: row.key, left: right + 6, y: event.clientY },
+    );
+    const activePress = press.current;
+    if (activePress === null) {
+      return;
+    }
+    if (!activePress.scrubbing && Math.abs(event.clientY - activePress.y) < DRAG) {
+      return;
+    }
+    activePress.scrubbing = true;
+    if (row !== undefined && row.key !== activePress.last) {
+      activePress.last = row.key;
       onSelect(row.key, { scrub: true });
     }
   };
-  const onPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
-    const p = press.current;
+  const onPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
+    const activePress = press.current;
     press.current = null;
-    if (p === null || p.scrubbing) return;
-    const row = rowFor(e);
-    if (row !== undefined) onSelect(row.key, { scrub: false });
+    if (activePress === null || activePress.scrubbing) {
+      return;
+    }
+    const row = rowFor(event);
+    if (row !== undefined) {
+      onSelect(row.key, { scrub: false });
+    }
   };
 
   const hovered = hover === null ? undefined : details.get(hover.key);
   const title = hovered === undefined ? undefined : titleOf(hovered.entity);
-  const rect = box.current?.getBoundingClientRect();
   return (
     <div ref={box} className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
       <canvas
@@ -104,7 +108,7 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
         width={Math.round(width * dpr)}
         height={Math.round(layout.height * dpr)}
         style={{ width, height: layout.height }}
-        className={`block touch-none ${hover !== null ? 'cursor-pointer' : ''}`}
+        className={clsx('block touch-none', hover !== null && 'cursor-pointer')}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -113,14 +117,14 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
         }}
         onPointerLeave={() => setHover(null)}
       />
-      {hover !== null && hovered !== undefined && title !== undefined && rect !== undefined && (
+      {hover !== null && hovered !== undefined && title !== undefined && (
         <div
           aria-hidden
           className="surface-popup pointer-events-none fixed z-30 flex items-center gap-1.5 px-2 py-0.5 whitespace-nowrap"
-          style={{ left: rect.right + 6, top: hover.y - 11 }}
+          style={{ left: hover.left, top: hover.y - 11 }}
         >
           <KindIcon kind={hovered.entity.key.kind} />
-          <span className={`t-note ${layerText(hovered.entity.key.kind)}`}>
+          <span className={clsx('t-note', layerText(hovered.entity.key.kind))}>
             {kindLabel(hovered.entity.key.kind)}
           </span>
           <span className={title.mono ? 't-mono' : 't-body'}>{title.text}</span>
@@ -135,10 +139,14 @@ function useHeight(ref: RefObject<HTMLElement | null>): number {
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     setHeight(el.clientHeight);
     const observer = new ResizeObserver(([entry]) => {
-      if (entry !== undefined) setHeight(Math.floor(entry.contentRect.height));
+      if (entry !== undefined) {
+        setHeight(Math.floor(entry.contentRect.height));
+      }
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -162,7 +170,9 @@ function draw(
   hovered: string | undefined,
 ) {
   const ctx = el.getContext('2d');
-  if (ctx === null) return;
+  if (ctx === null) {
+    return;
+  }
   const style = getComputedStyle(el);
   const color = (name: string) => style.getPropertyValue(name).trim();
   const resting = color('--ael-resting');
@@ -172,6 +182,18 @@ function draw(
   const hazard = hazardPattern(ctx, ink, color('--ael-ground'), dpr);
   const fill = (x: number, y: number, w: number, h: number) =>
     ctx.fillRect(...deviceRect(x, y, w, h, dpr));
+  const barFill = (key: string) =>
+    match({
+      hovered: key === hovered,
+      here: here.has(key),
+      changed: marks.diff?.has(key),
+      pinned: marks.pinned?.has(key),
+    })
+      .with({ hovered: true }, () => ink)
+      .with({ here: true }, () => accent)
+      .with({ changed: true }, () => ink)
+      .with({ pinned: true }, () => secondary)
+      .otherwise(() => resting);
   const { row: rowH } = layout.rung;
 
   ctx.clearRect(0, 0, el.width, el.height);
@@ -193,16 +215,7 @@ function draw(
       fill(barX, row.y, row.bar, rowH);
       continue;
     }
-    ctx.fillStyle =
-      row.key === hovered
-        ? ink
-        : here.has(row.key)
-          ? accent
-          : marks.diff?.has(row.key)
-            ? ink
-            : marks.pinned?.has(row.key)
-              ? secondary
-              : resting;
+    ctx.fillStyle = barFill(row.key);
     fill(barX, row.y, row.bar, rowH);
   }
 }
@@ -211,21 +224,23 @@ function draw(
 function hazardPattern(ctx: CanvasRenderingContext2D, ink: string, ground: string, dpr: number) {
   const size = Math.round(8 * dpr);
   const tile = new OffscreenCanvas(size, size);
-  const t = tile.getContext('2d');
-  if (t === null) return null;
-  t.fillStyle = ground;
-  t.fillRect(0, 0, size, size);
-  t.fillStyle = ink;
+  const tileCtx = tile.getContext('2d');
+  if (tileCtx === null) {
+    return null;
+  }
+  tileCtx.fillStyle = ground;
+  tileCtx.fillRect(0, 0, size, size);
+  tileCtx.fillStyle = ink;
   const half = size / 2;
   // Two parallelograms make a seamless 135deg stripe across the tile.
   for (const offset of [0, size]) {
-    t.beginPath();
-    t.moveTo(offset - size, size);
-    t.lineTo(offset - size + half, size);
-    t.lineTo(offset + half, 0);
-    t.lineTo(offset, 0);
-    t.closePath();
-    t.fill();
+    tileCtx.beginPath();
+    tileCtx.moveTo(offset - size, size);
+    tileCtx.lineTo(offset - size + half, size);
+    tileCtx.lineTo(offset + half, 0);
+    tileCtx.lineTo(offset, 0);
+    tileCtx.closePath();
+    tileCtx.fill();
   }
   return ctx.createPattern(tile, 'repeat');
 }

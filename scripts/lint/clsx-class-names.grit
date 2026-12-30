@@ -1,0 +1,6 @@
+// Class names are composed with `clsx`, which skips false and undefined parts and never
+// leaves stray spaces.
+`className={$value}` where {
+  $value <: contains JsTemplateExpression() as $template,
+  register_diagnostic(span=$template, message="Compose class names with clsx(), not a template literal.")
+}

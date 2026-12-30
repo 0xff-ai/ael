@@ -8,18 +8,22 @@ import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { ArrowSquareOutIcon, CaretDownIcon, CrosshairIcon, XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { clsx } from 'clsx';
+import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { fullSourceQuery, snapshotFilesQuery, staticDemo, useMapReport } from '../ael/api';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { MapReport, ShowEntityDetail } from '../ael/schema';
-import { atDocument, carried, type ShellSearch, shellSearch } from '../ael/search';
+import type { ShellSearch } from '../ael/search';
+import { atDocument, carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { levelOf, openParam, project, systemView } from '../atlas/projection';
 import { Glide, KindIcon, Note, RefHandlerProvider } from '../atoms';
 import { GroundingCard } from '../document/Grounding';
 import { SourceViewer } from '../document/SourceViewer';
-import { type LineRange, lineHash } from '../document/sourceModel';
+import type { LineRange } from '../document/sourceModel';
+import { lineHash } from '../document/sourceModel';
 import { TONE } from '../reading/tone';
 import { SEGMENT, SEGMENTS } from './controls';
 import { EntitySummaryCard } from './EntitySummaryCard';
@@ -34,6 +38,8 @@ const SPEC_KEY = [
 
 type PaneMode = 'spec' | 'summary';
 
+const LISTED_FIRST: readonly string[] = ['.ael/system.k', '.ael/kcl.mod'];
+
 /** All `.ael/` spec files known to the workspace, with `.ael/system.k` first. */
 function collectSpecFiles(
   graph: Graph,
@@ -42,43 +48,52 @@ function collectSpecFiles(
 ): string[] {
   const files = new Set<string>();
   const systemFile = map?.context?.system?.loc?.file;
-  if (systemFile !== undefined && systemFile !== '') files.add(systemFile);
+  if (systemFile !== undefined && systemFile !== '') {
+    files.add(systemFile);
+  }
   for (const term of map?.context?.terms ?? []) {
     const file = term.loc?.file;
-    if (file !== undefined && file !== '') files.add(file);
+    if (file !== undefined && file !== '') {
+      files.add(file);
+    }
   }
-  for (const d of graph.all) {
-    const file = d.entity.loc?.file;
-    if (file !== undefined && file !== '') files.add(file);
+  for (const detail of graph.all) {
+    const file = detail.entity.loc?.file;
+    if (file !== undefined && file !== '') {
+      files.add(file);
+    }
   }
   for (const file of snapshotFiles ?? []) {
     if (file.startsWith('.ael/') && (file.endsWith('.k') || file === '.ael/kcl.mod')) {
       files.add(file);
     }
   }
-  return [...files].sort((a, b) => {
-    if (a === '.ael/system.k') return -1;
-    if (b === '.ael/system.k') return 1;
-    if (a === '.ael/kcl.mod') return -1;
-    if (b === '.ael/kcl.mod') return 1;
-    return a.localeCompare(b);
-  });
+  const others = [...files].filter((file) => !LISTED_FIRST.includes(file));
+  return [
+    ...LISTED_FIRST.filter((file) => files.has(file)),
+    ...others.sort((a, b) => a.localeCompare(b)),
+  ];
 }
 
 /** 1-based closing line of the KCL block opening at `startLine` (1-based). */
 function blockEnd(lines: readonly string[], startLine: number): number {
   const start = startLine - 1;
-  if (start < 0 || start >= lines.length) return startLine;
+  if (start < 0 || start >= lines.length) {
+    return startLine;
+  }
   let depth = 0;
   let opened = false;
   for (let i = start; i < lines.length; i++) {
     const line = lines[i] ?? '';
     let quote = false;
-    for (let c = 0; c < line.length; c++) {
-      const ch = line[c];
+    for (let column = 0; column < line.length; column++) {
+      const ch = line[column];
       if (quote) {
-        if (ch === '\\') c++;
-        else if (ch === '"') quote = false;
+        if (ch === '\\') {
+          column++;
+        } else if (ch === '"') {
+          quote = false;
+        }
       } else if (ch === '"') {
         quote = true;
       } else if (ch === '#') {
@@ -90,10 +105,19 @@ function blockEnd(lines: readonly string[], startLine: number): number {
         depth--;
       }
     }
-    if (opened && depth <= 0) return i + 1;
-    if (!opened && i > start) return startLine;
+    if (opened && depth <= 0) {
+      return i + 1;
+    }
+    if (!opened && i > start) {
+      return startLine;
+    }
   }
   return Math.min(lines.length, startLine + 24);
+}
+
+/** The declaration that starts at `line`, or that line alone until the source has loaded. */
+function declarationRange(line: number, source: readonly string[] | undefined): LineRange {
+  return { start: line, end: source === undefined ? line : blockEnd(source, line) };
 }
 
 export function SpecPane({
@@ -148,15 +172,60 @@ export function SpecPane({
     enabled: activeFile !== undefined,
   }).data;
 
-  const autoRange: LineRange | null = useMemo(() => {
-    if (!following || currentLoc === undefined || activeFile !== currentLoc.file) return null;
-    const end =
-      sourceData === undefined ? currentLoc.line : blockEnd(sourceData.lines, currentLoc.line);
-    return { start: currentLoc.line, end };
-  }, [following, currentLoc, activeFile, sourceData]);
+  const autoRange =
+    following && currentLoc !== undefined && activeFile === currentLoc.file
+      ? declarationRange(currentLoc.line, sourceData?.lines)
+      : null;
 
   const activeRange = manualRange ?? autoRange;
   const displayTitle = detail === undefined ? undefined : titleOf(detail.entity).text;
+
+  let paneContent: ReactNode;
+  if (activeMode === 'summary' && detail !== undefined) {
+    paneContent = (
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {documentView ? (
+          <DocumentGrounding ws={ws} detail={detail} />
+        ) : (
+          <EntitySummary
+            ws={ws}
+            graph={graph}
+            entity={keyOf(detail.entity.key)}
+            onShowSpec={() => setMode('spec')}
+          />
+        )}
+      </div>
+    );
+  } else if (activeFile === undefined) {
+    paneContent = (
+      <div className="p-5">
+        <Note>No .ael spec files in this workspace.</Note>
+      </div>
+    );
+  } else {
+    paneContent = (
+      <>
+        <SourceViewer
+          ws={ws}
+          file={activeFile}
+          range={activeRange}
+          onRange={setManualRange}
+          embedded
+        />
+        <section
+          aria-label="Color key"
+          className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1 border-resting border-t bg-panel px-3 py-1.5"
+        >
+          {SPEC_KEY.map(({ label, swatch }) => (
+            <span key={label} className="inline-flex items-center gap-1.5">
+              <span aria-hidden className={clsx('size-[7px] shrink-0', swatch)} />
+              <span className="t-note text-secondary">{label}</span>
+            </span>
+          ))}
+        </section>
+      </>
+    );
+  }
 
   const body = (
     <>
@@ -167,9 +236,11 @@ export function SpecPane({
             value={[activeMode]}
             onValueChange={(value) => {
               const next = value[0];
-              if (next === 'spec' || next === 'summary') setMode(next);
+              if (next === 'spec' || next === 'summary') {
+                setMode(next);
+              }
             }}
-            className={`${SEGMENTS} shrink-0`}
+            className={clsx(SEGMENTS, 'shrink-0')}
           >
             <Toggle value="spec" className={SEGMENT}>
               .ael
@@ -242,45 +313,7 @@ export function SpecPane({
           )}
         </div>
       </header>
-      {activeMode === 'summary' && detail !== undefined ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {documentView ? (
-            <DocumentGrounding ws={ws} detail={detail} />
-          ) : (
-            <EntitySummary
-              ws={ws}
-              graph={graph}
-              entity={keyOf(detail.entity.key)}
-              onShowSpec={() => setMode('spec')}
-            />
-          )}
-        </div>
-      ) : activeFile === undefined ? (
-        <div className="p-5">
-          <Note>No .ael spec files in this workspace.</Note>
-        </div>
-      ) : (
-        <>
-          <SourceViewer
-            ws={ws}
-            file={activeFile}
-            range={activeRange}
-            onRange={setManualRange}
-            embedded
-          />
-          <section
-            aria-label="Color key"
-            className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1 border-resting border-t bg-panel px-3 py-1.5"
-          >
-            {SPEC_KEY.map(({ label, swatch }) => (
-              <span key={label} className="inline-flex items-center gap-1.5">
-                <span aria-hidden className={`size-[7px] shrink-0 ${swatch}`} />
-                <span className="t-note text-secondary">{label}</span>
-              </span>
-            ))}
-          </section>
-        </>
-      )}
+      {paneContent}
     </>
   );
 
@@ -319,7 +352,9 @@ function SpecFilePicker({
       value={value}
       items={files.map((file) => ({ value: file, label: file }))}
       onValueChange={(next) => {
-        if (next !== null && next !== value) onChange(next);
+        if (next !== null && next !== value) {
+          onChange(next);
+        }
       }}
     >
       <Select.Trigger
@@ -340,7 +375,7 @@ function SpecFilePicker({
           alignItemWithTrigger={false}
           className="z-50"
         >
-          <Select.Popup className="surface-popup motion-popup max-h-[320px] min-w-[220px] overflow-y-auto py-1">
+          <Select.Popup className="surface-popup motion-popup max-h-[320px] min-w-[220px] overflow-y-auto overscroll-contain py-1">
             <Glide source="highlighted" fill="bg-selection">
               <Select.List>
                 {files.map((file) => (
@@ -412,8 +447,11 @@ function EntitySummary({
       onShowSpec={onShowSpec}
       onToggle={(container, nextOpen) => {
         const next = new Set(view.open);
-        if (nextOpen) next.add(container);
-        else next.delete(container);
+        if (nextOpen) {
+          next.add(container);
+        } else {
+          next.delete(container);
+        }
         void navigate({
           to: '.',
           search: (prev: unknown) => ({

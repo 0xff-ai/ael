@@ -1,7 +1,9 @@
 // The sheet's typographic structure: caps-labelled groups, the 96 label lane, wrapped refs and
 // 120-lane name/text rows. Structure comes from space and type only; nothing is boxed.
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import type { EntityKey, EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { Phase } from '../ael/schema';
 import { CapsLabel, kindLabel, layerText, PAIR, PAIR_LABEL, PAIRS, Prose, Ref } from '../atoms';
 
@@ -19,13 +21,13 @@ export function Group({ label, children }: { label: string; children: ReactNode 
 
 /** Label/value rows: rows 22 high, 6 apart, labels in a 96 lane (stacked under 480 wide). */
 export function Rows({ children }: { children: ReactNode }) {
-  return <dl className={`${PAIRS} flex flex-col gap-1.5`}>{children}</dl>;
+  return <dl className={clsx(PAIRS, 'flex flex-col gap-1.5')}>{children}</dl>;
 }
 
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className={`${PAIR} min-h-[22px] py-px`}>
-      <dt className={`t-label ${PAIR_LABEL}`}>{label}</dt>
+    <div className={clsx(PAIR, 'min-h-[22px] py-px')}>
+      <dt className={clsx('t-label', PAIR_LABEL)}>{label}</dt>
       {/* A flex column, so a bare mono value sets its own line box instead of sitting on the
           dd's Inter strut (which made scalar rows 23 high). */}
       <dd className="flex min-w-0 flex-1 flex-col items-start">{children}</dd>
@@ -34,13 +36,13 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 }
 
 /** React keys for a list whose items may repeat: the item's id, then `#2`, `#3` for repeats. */
-function keyed<T>(items: readonly T[], id: (item: T) => string): [string, T][] {
+function keyed<Item>(items: readonly Item[], id: (item: Item) => string): [string, Item][] {
   const seen = new Map<string, number>();
   return items.map((item) => {
-    const k = id(item);
-    const n = (seen.get(k) ?? 0) + 1;
-    seen.set(k, n);
-    return [n === 1 ? k : `${k}#${n}`, item];
+    const itemId = id(item);
+    const occurrence = (seen.get(itemId) ?? 0) + 1;
+    seen.set(itemId, occurrence);
+    return [occurrence === 1 ? itemId : `${itemId}#${occurrence}`, item];
   });
 }
 
@@ -57,30 +59,36 @@ export function RefList({
   if (!grouped) {
     return (
       <span className="flex flex-wrap gap-x-3 gap-y-1">
-        {keyed(keys, keyOf).map(([key, k]) => (
-          <Ref key={key} entityKey={k} tone={tone} />
+        {keyed(keys, keyOf).map(([key, entityKey]) => (
+          <Ref key={key} entityKey={entityKey} tone={tone} />
         ))}
       </span>
     );
   }
   const by = new Map<EntityKind, EntityKey[]>();
-  for (const k of keys) {
-    const list = by.get(k.kind);
-    if (list === undefined) by.set(k.kind, [k]);
-    else list.push(k);
+  for (const entityKey of keys) {
+    const list = by.get(entityKey.kind);
+    if (list === undefined) {
+      by.set(entityKey.kind, [entityKey]);
+    } else {
+      list.push(entityKey);
+    }
   }
   return (
     <div className="flex flex-col gap-1">
       {[...by.entries()].map(([kind, list]) => (
         <div key={kind} className="flex min-w-0 items-baseline gap-x-2">
           <span
-            className={`t-note w-[78px] shrink-0 ${tone === 'forbid' ? 'text-forbid/85' : layerText(kind)}`}
+            className={clsx(
+              't-note w-[78px] shrink-0',
+              tone === 'forbid' ? 'text-forbid/85' : layerText(kind),
+            )}
           >
             {kindLabel(kind, list.length)}
           </span>
           <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">
-            {keyed(list, keyOf).map(([key, k]) => (
-              <Ref key={key} entityKey={k} tone={tone} />
+            {keyed(list, keyOf).map(([key, entityKey]) => (
+              <Ref key={key} entityKey={entityKey} tone={tone} />
             ))}
           </span>
         </div>
@@ -126,11 +134,11 @@ export function NamedRows({
   struck?: boolean;
 }) {
   return (
-    <div className={`${PAIRS} w-full`}>
+    <div className={clsx(PAIRS, 'w-full')}>
       <dl className="flex flex-col gap-y-1.5 @min-[480px]:grid @min-[480px]:grid-cols-[minmax(120px,max-content)_1fr] @min-[480px]:gap-x-3">
         {(Array.isArray(entries) ? entries : Object.entries(entries)).map(([name, text]) => (
           <div key={name} className="flex flex-col @min-[480px]:contents">
-            <dt className={`t-mono ${struck ? 'text-secondary line-through' : ''}`}>{name}</dt>
+            <dt className={clsx('t-mono', struck && 'text-secondary line-through')}>{name}</dt>
             <dd className="min-w-0">{text !== undefined && <Prose text={text} />}</dd>
           </div>
         ))}
@@ -143,9 +151,9 @@ export function NamedRows({
 export function Statements({ items }: { items: readonly string[] }) {
   return (
     <ul className="flex list-[square] flex-col gap-1.5 pl-4 marker:text-tertiary">
-      {keyed(items, String).map(([key, s]) => (
+      {keyed(items, String).map(([key, statement]) => (
         <li key={key} className="t-body">
-          <Prose text={s} />
+          <Prose text={statement} />
         </li>
       ))}
     </ul>

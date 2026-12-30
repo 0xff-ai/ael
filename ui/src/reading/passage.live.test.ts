@@ -10,59 +10,64 @@ describe('passage', () => {
   it.each(DENSITIES)(
     '%s: every present field lands in exactly one of inline and folded',
     (preset) => {
-      for (const [, d] of all) {
-        const { inline, folded } = passage(d, preset);
+      for (const [, detail] of all) {
+        const { inline, folded } = passage(detail, preset);
         const ins = inline.map((b) => b.field);
         const outs = folded.map((f) => f.field);
         expect(new Set(ins).size).toBe(ins.length);
         expect(new Set(outs).size).toBe(outs.length);
         expect(ins.filter((f) => outs.includes(f))).toEqual([]);
-        expect([...ins, ...outs].sort()).toEqual([...presentFields(d)].sort());
+        expect([...ins, ...outs].toSorted()).toEqual(presentFields(detail).toSorted());
       }
     },
   );
 
   it('every non-empty body and extension field belongs to a present field, and is one the kind lists', () => {
-    for (const [, d] of all) {
-      const present = new Set(presentFields(d));
-      const listed = new Set(kindFields(d.entity.key.kind).map((f) => f.id));
-      for (const f of present) expect(listed.has(f)).toBe(true);
-      const sheet = classifyFields(d.entity);
+    for (const [, detail] of all) {
+      const present = new Set(presentFields(detail));
+      const listed = new Set(kindFields(detail.entity.key.kind).map((f) => f.id));
+      expect(present.difference(listed)).toEqual(new Set());
+      const sheet = classifyFields(detail.entity);
       const body = [
         ...sheet.heading,
         ...sheet.prose.map((p) => p.field),
         ...sheet.table.map((r) => r.field),
         ...sheet.section,
       ];
-      for (const f of body) expect(present.has(bodyFieldId(d.entity.key.kind, f))).toBe(true);
-      if (sheet.extra.length > 0) expect(present.has('extra')).toBe(true);
+      const bodyIds = new Set(body.map((field) => bodyFieldId(detail.entity.key.kind, field)));
+      expect(bodyIds.difference(present)).toEqual(new Set());
+      if (sheet.extra.length > 0) {
+        expect(present).toContain('extra');
+      }
     }
   });
 
   it('full inlines everything but the id, headline the statement and when it holds', () => {
-    for (const [, d] of all) {
-      expect(passage(d, 'full').folded.map((f) => f.field)).toEqual(['id']);
-      const headline = passage(d, 'headline').inline.map((b) => b.field);
-      const conditional = presentFields(d).includes('body.holds_in');
+    for (const [, detail] of all) {
+      expect(passage(detail, 'full').folded.map((f) => f.field)).toEqual(['id']);
+      const headline = passage(detail, 'headline').inline.map((b) => b.field);
+      const conditional = presentFields(detail).includes('body.holds_in');
       expect(headline).toEqual(conditional ? ['statement', 'body.holds_in'] : ['statement']);
     }
   });
 
   it('writes when a guarantee holds right after its statement, at every density', () => {
-    const conditional = all.filter(([, d]) => presentFields(d).includes('body.holds_in'));
+    const conditional = all.filter(([, detail]) => presentFields(detail).includes('body.holds_in'));
     expect(conditional.length).toBeGreaterThan(0);
-    for (const [, d] of conditional)
-      for (const density of DENSITIES)
+    for (const [, detail] of conditional) {
+      for (const density of DENSITIES) {
         expect(
-          passage(d, density)
+          passage(detail, density)
             .inline.slice(0, 2)
             .map((b) => b.field),
         ).toEqual(['statement', 'body.holds_in']);
+      }
+    }
   });
 
   it('prose inlines statement, description and rationale in that order, ahead of the body', () => {
     const decision = fixtureGraph('redis').get('decision.fork_cow_snapshots');
-    if (decision === undefined) throw new Error('fork_cow_snapshots');
+    expect.assert(decision !== undefined, 'redis has decision.fork_cow_snapshots');
     const described = ShowEntityDetail.parse({
       ...decision,
       entity: {
@@ -76,12 +81,12 @@ describe('passage', () => {
   });
 
   it('blocks and folds follow the kind’s field order', () => {
-    for (const [, d] of all) {
-      const order = kindFields(d.entity.key.kind).map((f) => f.id);
-      const { inline, folded } = passage(d, 'prose');
+    for (const [, detail] of all) {
+      const order = kindFields(detail.entity.key.kind).map((f) => f.id);
+      const { inline, folded } = passage(detail, 'prose');
       for (const list of [inline.map((b) => b.field), folded.map((f) => f.field)]) {
         const at = list.map((f) => order.indexOf(f));
-        expect(at).toEqual([...at].sort((a, b) => a - b));
+        expect(at).toEqual(at.toSorted((a, b) => a - b));
       }
     }
   });

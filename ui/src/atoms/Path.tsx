@@ -1,3 +1,4 @@
+import { clsx } from 'clsx';
 import { Fragment } from 'react';
 import { pathSegments } from './pathSegments';
 
@@ -32,7 +33,7 @@ export function Path({
           {i === last ? (
             <Tail segment={segment} soft={soft} className={segmentClassName} />
           ) : (
-            <span className={`${BLOCK} ${segmentClassName}`}>
+            <span className={clsx(BLOCK, segmentClassName)}>
               {soft ? softBreaks(segment) : segment}
             </span>
           )}
@@ -58,7 +59,7 @@ function Tail({ segment, soft, className }: { segment: string; soft: boolean; cl
     // biome-ignore lint/suspicious/noArrayIndexKey: runs of one segment, in order
     <Fragment key={i}>
       {i > 0 && <wbr />}
-      <span className={`${run.length > TAIL_RUN ? BLOCK : 'whitespace-nowrap'} ${className}`}>
+      <span className={clsx(run.length > TAIL_RUN ? BLOCK : 'whitespace-nowrap', className)}>
         {run}
       </span>
     </Fragment>
@@ -85,7 +86,9 @@ const LONG_TOKEN = 20;
  * scrolls sideways; spaces wrap as ever.
  */
 export function Breakable({ text }: { text: string }) {
-  if (!text.split(/\s+/).some((t) => t.length >= LONG_TOKEN)) return text;
+  if (!text.split(/\s+/).some((t) => t.length >= LONG_TOKEN)) {
+    return text;
+  }
   return text.split(/(\s+)/).map((token, i) =>
     token.length < LONG_TOKEN ? (
       token

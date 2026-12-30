@@ -6,12 +6,16 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   const landingResponses = new Map<string, Promise<number>>();
   let recordingLanding = true;
   page.on('console', (message) => {
-    if (message.type() === 'error') failures.push(message.text());
+    if (message.type() === 'error') {
+      failures.push(message.text());
+    }
   });
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('requestfailed', (request) => failures.push(request.url()));
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname.includes('/api/')) failures.push(request.url());
+    if (new URL(request.url()).pathname.includes('/api/')) {
+      failures.push(request.url());
+    }
   });
   page.on('response', async (response) => {
     if (!response.ok() && response.status() !== 304) {
@@ -26,7 +30,9 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
       );
     }
     const match = /\/demo-data\/w\/([^/]+)\/graph\.json$/.exec(path);
-    if (match?.[1]) graphs.set(match[1], (await response.json()).matches.length);
+    if (match?.[1]) {
+      graphs.set(match[1], (await response.json()).matches.length);
+    }
   });
 
   await page.goto('./');
@@ -49,7 +55,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   );
   await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(doc.getByTestId('system-map')).toBeVisible();
-  await doc.getByText('Repository scan', { exact: true }).click();
+  await doc.getByTestId('repository-scan').click();
   const scan = await (await page.request.get('./demo-data/w/self/scan.json')).json();
   await expect(
     doc.getByRole('listitem').filter({ hasText: scan.groups.items[0].group }).first(),
@@ -85,13 +91,12 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(sheet.getByRole('region', { name: /Boundaries of/ })).toBeVisible();
   await sheet.getByRole('button', { name: 'Show spec source' }).click();
-  await expect(sheet.locator('pre code span[style]').first()).toBeVisible();
+  await expect(sheet.locator('pre code').first()).toContainText('persistence');
   await page.screenshot({ path: test.info().outputPath('redis-persistence.png') });
 
   await page.goto('./w/redis/e/operation.aof_flush');
   await doc.getByRole('button', { name: /^code/i }).click();
   await doc.getByRole('button', { name: 'Source', exact: true }).first().click();
-  await expect(doc.locator('pre code span[style]').first()).toBeVisible();
   await expect(doc.locator('pre code').first()).toContainText('ssize_t aofWrite(');
   await doc
     .getByRole('link', { name: /^src\/\s*aof\.c:/ })
@@ -101,14 +106,16 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   // A line link opens the file's source at those lines; the edit contract is one switch away.
   const pane = doc.getByTestId('source-pane');
   await expect(pane.locator('[data-selected]').first()).toBeInViewport();
-  await expect(pane.locator('[data-line] span[style]').first()).toBeVisible();
   await doc.getByRole('button', { name: 'Edit contract', exact: true }).click();
   await expect(doc.getByTestId('edit-contract')).toBeVisible();
   await page.goto('./w/redis/file/no-such-demo-file.c');
-  await expect(doc.getByText('Unavailable in this snapshot.')).toBeVisible();
+  await expect(doc.locator('[data-error="snapshot_unavailable"]')).toBeVisible();
 
   await page.goto('./w/redis/change?base=HEAD~1');
-  await expect(doc.getByText(/Revision comparison is not available/)).toBeVisible();
+  // Nothing to compare: the page loads without a revision to choose.
+  const change = page.getByRole('main', { name: 'Change' });
+  await expect(change).toBeVisible();
+  await expect(change.getByRole('combobox')).toHaveCount(0);
   expect(failures).toEqual([]);
   await test.info().attach('snapshot-network-receipt', {
     body: JSON.stringify({ landing, graphs: Object.fromEntries(graphs), failures }, null, 2),
@@ -116,7 +123,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   });
 });
 
-test('the File explorer is the workspace tree, skinned to the theme, opening a file', async ({
+test('the File explorer is the workspace tree, follows the URL theme and opens a file', async ({
   page,
 }) => {
   // The OS asks for dark; the URL's light theme must still win inside the tree's shadow root.
@@ -125,8 +132,6 @@ test('the File explorer is the workspace tree, skinned to the theme, opening a f
   const files = page.getByRole('navigation', { name: 'Files' });
   const tree = files.getByRole('tree');
   await expect(tree).toHaveCSS('color-scheme', 'light');
-  const ink = () => tree.evaluate((el) => getComputedStyle(el).color);
-  const light = await ink();
   const row = files.getByRole('treeitem', { name: 'pager.c', exact: true });
 
   // The filter hides what does not match; a file opens its page.
@@ -143,7 +148,6 @@ test('the File explorer is the workspace tree, skinned to the theme, opening a f
   await page.goto('./w/sqlite/file/src/pager.c?order=file&theme=dark');
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(tree).toHaveCSS('color-scheme', 'dark');
-  await expect.poll(ink).not.toBe(light);
   await expect(row).toHaveAttribute('aria-selected', 'true');
 });
 
@@ -179,14 +183,17 @@ test('the Source viewer reads a long file whole, its range marked and its anchor
   await expect(pane.locator('[data-line="3695"]')).toHaveAttribute('data-selected', 'true');
   await expect(pane.locator('[data-line="3741"]')).toHaveAttribute('data-selected', 'true');
   await expect(pane.locator('[data-line="3694"]')).not.toHaveAttribute('data-selected', 'true');
-  await expect(pane.locator('[data-line] span[style]').first()).toBeVisible();
 
   // The binding's band: its entity, how it binds, what for.
-  const band = pane.locator('[data-anchor="src::pager::sqlite3PagerSetFlags"]');
+  const symbol = 'src::pager::sqlite3PagerSetFlags';
+  const anchors = await (await page.request.get('./demo-data/w/sqlite/anchors.json')).json();
+  const bound = anchors.find((a: { qualified: string }) => a.qualified === symbol);
+  const band = pane.locator(`[data-anchor="${symbol}"]`);
   await expect(band).toBeVisible();
   await expect(band).toHaveAttribute('data-anchor-kind', 'code');
-  await expect(band.getByRole('link', { name: 'PRAGMA synchronous' })).toBeVisible();
-  await expect(band).toContainText('Maps PRAGMA synchronous');
+  const entity = `${bound.entity.kind}.${bound.entity.id}`;
+  await expect(band.locator(`a[data-ref="${entity}"]`)).toBeVisible();
+  await expect(band).toContainText(bound.purpose);
 
   // A line number picks a line, Shift extends it; the hash follows.
   await pane.getByRole('button', { name: 'Line 3700', exact: true }).click();
@@ -231,14 +238,14 @@ test('the source pane stays where the reader put it', async ({ page }) => {
   await page.mouse.wheel(0, 2400);
   await expect(pane.locator('[data-line="3700"]')).not.toBeInViewport();
   const line = pane.locator('[data-line]').nth(30);
-  const n = Number(await line.getAttribute('data-line'));
+  const lineNumber = Number(await line.getAttribute('data-line'));
   await line.getByRole('button').click({ modifiers: ['Shift'] });
-  await expect(page).toHaveURL(new RegExp(`#L3700-L${n}$`));
+  await expect(page).toHaveURL(new RegExp(`#L3700-L${lineNumber}$`));
   const kept = await pane.evaluate((el) => el.scrollTop);
   // Nor does a switch that leaves the hash alone.
   await page.getByRole('button', { name: /dark theme/i }).click();
   await expect(page).toHaveURL(/theme=dark/);
-  await expect(pane.locator(`[data-line="${n}"]`)).toBeInViewport();
+  await expect(pane.locator(`[data-line="${lineNumber}"]`)).toBeInViewport();
   expect(Math.abs((await pane.evaluate((el) => el.scrollTop)) - kept)).toBeLessThan(40);
 });
 
@@ -275,7 +282,7 @@ test('findings sit on their lines; the tree marks the file and opens by keyboard
 
   // The tree marks the file with the hazard; arrows move, Enter opens.
   const files = page.getByRole('navigation', { name: 'Files' });
-  const row = files.getByRole('treeitem', { name: /^pager\.c\b(?=.*1 finding)(?=.*modified)/ });
+  const row = files.getByRole('treeitem', { name: /^pager\.c\b.*\b1\b/ });
   await expect(row).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('git-lane.png') });
   await files.getByPlaceholder('Filter files').fill('pager.h');

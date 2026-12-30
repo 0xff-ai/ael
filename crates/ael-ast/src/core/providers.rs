@@ -1,4 +1,4 @@
-//! Lazy name-provider lookup tables for [`Language`](crate::core::Language) pack implementations.
+//! Lazy name-provider lookup tables for [`Language`] pack implementations.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
