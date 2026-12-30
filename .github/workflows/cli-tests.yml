@@ -1,6 +1,6 @@
 name: CLI tests
 
-# Tests the CLI on every released platform. release.yml requires it, and a manual run tests any branch.
+# Tests the CLI on every released platform. release.yml and nightly.yml require it, and a manual run tests any branch.
 # ci.yml calls it on main for Windows only.
 on:
   workflow_call:

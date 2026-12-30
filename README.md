@@ -118,9 +118,16 @@ On builds with skill management, run `ael skill list` anywhere. Use `ael skill s
 Review changes with `ael skill install --dry-run` or `ael skill uninstall --dry-run`. Installation retires an unchanged legacy `ael` skill only after all four replacements are in place. Uninstall removes only unchanged AEL-managed project copies. Edited and externally managed files stay in place. Run `ael doctor` to find conflicts or a legacy global Claude skill that needs manual review.
 
 <details>
-<summary>More install options (Docker notes, build from source, manual setup)</summary>
+<summary>More install options (Docker notes, nightly builds, build from source, manual setup)</summary>
 
 **Docker** (Linux amd64 and arm64): `ghcr.io/0xff-ai/ael` tracks the latest stable release; pre-releases use `ghcr.io/0xff-ai/ael:next`. Mount only trusted repositories. The image disables the daemon and accepts Git repositories owned by any user.
+
+**Nightly builds:** the [`nightly` prerelease](https://github.com/0xff-ai/ael/releases/tag/nightly) has binaries built from `main` for every supported platform. The macOS binaries are not notarized. To install one in `~/.local/bin`, replace the target with yours:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/0xff-ai/ael/releases/download/nightly/ael-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin
+```
 
 **From source** (requires [Bun](https://bun.sh) for the embedded Workbench UI):
 
