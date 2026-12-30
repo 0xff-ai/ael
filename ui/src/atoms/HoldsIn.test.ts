@@ -3,34 +3,40 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { regimeText } from '../ael/regime';
 import type { Regime } from '../ael/schema';
+import { textOf } from '../testing/markup';
 import { HoldsIn } from './HoldsIn';
 
 const wal: Regime = { journal_mode: ['WAL'], synchronous: ['EXTRA', 'FULL'] };
 const rollback: Regime = { journal_mode: ['DELETE', 'PERSIST', 'TRUNCATE'] };
 
-/** The text a reader sees, a line per regime. */
-const lines = (regimes: readonly Regime[]): string[] =>
+/** Every field and value a regime names. */
+const terms = (regime: Regime): string[] =>
+  Object.entries(regime).flatMap(([field, values]) => [field, ...values]);
+
+/** The text of each regime's line, in order. */
+const lines = (regimes: readonly Regime[] | undefined): string[] =>
   renderToStaticMarkup(createElement(HoldsIn, { regimes }))
-    .split('<span class="t-body')
+    .split(' data-regime=')
     .slice(1)
-    .map((line) => line.replace(/^[^>]*>/, '').replace(/<[^>]+>/g, ''));
+    .map((line) => textOf(`<span${line}`));
 
 describe('HoldsIn', () => {
-  it('joins fields with "and" and values with "or"', () => {
-    expect(lines([wal])).toEqual([
-      'Holds only when journal_mode is WAL and synchronous is EXTRA or FULL',
-    ]);
+  it('gives each regime its own line, holding all of its fields and values and no other', () => {
+    const [first, second, ...rest] = lines([rollback, wal]);
+    expect(rest).toEqual([]);
+    for (const term of terms(rollback)) expect(first).toContain(term);
+    for (const term of terms(wal)) expect(second).toContain(term);
+    for (const value of ['WAL', 'synchronous']) expect(first).not.toContain(value);
+    for (const value of rollback.journal_mode ?? []) expect(second).not.toContain(value);
   });
 
-  it('gives each alternative its own line', () => {
-    expect(lines([rollback, wal])).toEqual([
-      'Holds only when journal_mode is DELETE, PERSIST or TRUNCATE',
-      'or when journal_mode is WAL and synchronous is EXTRA or FULL',
-    ]);
+  it.each([[undefined], [[]]])('renders nothing for a guarantee that always holds (%j)', (none) => {
+    expect(renderToStaticMarkup(createElement(HoldsIn, { regimes: none }))).toBe('');
   });
 
-  it('reads the same as plain text', () => {
-    expect(regimeText(rollback)).toBe('journal_mode is DELETE, PERSIST or TRUNCATE');
-    expect(regimeText(wal)).toBe('journal_mode is WAL and synchronous is EXTRA or FULL');
+  it('keeps every field and value in plain text', () => {
+    for (const regime of [wal, rollback]) {
+      for (const term of terms(regime)) expect(regimeText(regime)).toContain(term);
+    }
   });
 });

@@ -16,17 +16,26 @@ import {
   typesOf,
 } from './BoundaryChart.layout';
 
-const components = GRAPH_WORKSPACES.flatMap((ws) =>
-  fixtureGraph(ws)
-    .byKind('component')
-    .map(({ entity }) => {
-      const body = bodyOf(entity.body);
-      if (body.kind !== 'component') throw new Error(keyOf(entity.key));
-      return { name: `${ws} ${keyOf(entity.key)}`, spec: body.spec };
-    }),
-);
-
 const ALL_OPEN: ReadonlySet<BoundaryGroup> = new Set(GROUPS);
+
+/** How many targets each group holds: all the layout's geometry depends on. */
+const shape = (edges: BoundaryEdges) => GROUPS.map((g) => edges[g].length).join('/');
+
+/** The boundaries of the fixtures' components, one component per shape. */
+const boundaries = [
+  ...Map.groupBy(
+    GRAPH_WORKSPACES.flatMap((ws) =>
+      fixtureGraph(ws)
+        .byKind('component')
+        .map(({ entity }) => {
+          const body = bodyOf(entity.body);
+          if (body.kind !== 'component') throw new Error(keyOf(entity.key));
+          return { name: `${ws} ${keyOf(entity.key)}`, edges: boundaryEdges(body.spec) };
+        }),
+    ),
+    (c) => shape(c.edges),
+  ).values(),
+].flatMap((same) => same.slice(0, 1));
 
 /** Every row box (heading or slot), top to bottom. */
 const rows = (layout: ChartLayout) =>
@@ -85,10 +94,17 @@ describe('boundaryEdges', () => {
 });
 
 describe('boundaryLayout', () => {
-  for (const c of components) {
-    for (const open of [new Set<BoundaryGroup>(), ALL_OPEN]) {
-      describe(`${c.name}${open.size > 0 ? ' (open)' : ''}`, () => {
-        const edges = boundaryEdges(c.spec);
+  it('has fixtures that fold and fixtures that do not', () => {
+    const largest = boundaries.map((b) => Math.max(...GROUPS.map((g) => b.edges[g].length)));
+    expect(largest.some((n) => n > CHART.shown)).toBe(true);
+    expect(largest.some((n) => n > 0 && n <= CHART.shown)).toBe(true);
+  });
+
+  for (const { name, edges } of boundaries) {
+    // Opening the groups changes nothing unless one of them folds.
+    const folds = GROUPS.some((g) => edges[g].length > CHART.shown);
+    for (const open of folds ? [new Set<BoundaryGroup>(), ALL_OPEN] : [new Set<BoundaryGroup>()]) {
+      describe(`${name}${open.size > 0 ? ' (open)' : ''}`, () => {
         const layout = boundaryLayout(edges, open);
 
         it('stacks the rows without overlaps, inside the chart, the hub centred', () => {

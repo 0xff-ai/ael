@@ -5,15 +5,7 @@ import { defaultParseSearch, defaultStringifySearch } from '@tanstack/react-rout
 import { describe, expect, it } from 'vitest';
 import { entitiesOf, orderDocument, type Section, sectionPath } from '../reading/order';
 import { buildGraph } from './graph';
-import {
-  byKey,
-  type EntityKey,
-  type EntityKind,
-  KIND_ORDER,
-  keyOf,
-  kindPlural,
-  parseKey,
-} from './keys';
+import { byKey, type EntityKey, type EntityKind, KIND_ORDER, keyOf, parseKey } from './keys';
 import type { Edge, EntityBody, ShowEntityDetail } from './schema';
 import {
   atDocument,
@@ -393,13 +385,6 @@ describe('Hegel properties: parseKey / keyOf / byKey', () => {
       const sameKindB: EntityKey = { kind: a.kind, id: `${a.id}_z` };
       expect(byKey(a, sameKindB)).toBeLessThan(0);
       expect(byKey(sameKindB, a)).toBeGreaterThan(0);
-    }, HEGEL_SETTINGS));
-
-  it('kindPlural capitalizes and pluralizes every EntityKind', () =>
-    hegel.test((tc) => {
-      const kind = tc.draw(entityKindGen, 'kind');
-      const plural = kindPlural(kind);
-      expect(plural).toBe(`${kind[0]?.toUpperCase()}${kind.slice(1)}s`);
     }, HEGEL_SETTINGS));
 });
 

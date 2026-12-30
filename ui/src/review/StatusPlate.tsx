@@ -1,7 +1,10 @@
 import { CheckCircleIcon } from '@phosphor-icons/react';
-import type { CheckReport, Severity } from '../ael/schema';
+import type { CheckReport } from '../ael/schema';
 import { HazardSwatch } from '../atoms';
 import { statusOf } from './status';
+
+/** `1 error`, `2 errors`. */
+const countOf = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 interface StatusPlateProps {
   check: CheckReport;
@@ -20,10 +23,7 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
   const status = statusOf(check);
   const ink = compact ? 'text-on-bar' : 'text-ink';
   // Tiny plates print bare counts; the words go to the tooltip.
-  const tally = (severity: Severity, words: string | undefined) =>
-    tiny && check.status === 'evaluated'
-      ? String(check.diagnostics.filter((d) => d.severity === severity).length)
-      : words;
+  const tally = (n: number, noun: string) => (tiny ? String(n) : countOf(n, noun));
   switch (status.kind) {
     case 'readonly':
       return compact ? (
@@ -43,28 +43,34 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
           {!tiny && <Waived n={status.waived} compact={compact} />}
         </p>
       );
-    case 'findings':
+    case 'findings': {
+      const { errors, warnings } = status;
+      const words = [
+        ...(errors > 0 ? [countOf(errors, 'error')] : []),
+        ...(warnings > 0 ? [countOf(warnings, 'warning')] : []),
+      ];
       return (
         <p
           className="flex items-center gap-2 whitespace-nowrap"
-          title={tiny ? [status.errors, status.warnings].filter(Boolean).join(', ') : undefined}
+          title={tiny ? words.join(', ') : undefined}
         >
-          {status.errors !== undefined && (
+          {errors > 0 && (
             <span className="flex items-center gap-1.5">
               <HazardSwatch onBar={compact} />
-              <span className={`t-strong ${ink}`}>{tally('error', status.errors)}</span>
+              <span className={`t-strong ${ink}`}>{tally(errors, 'error')}</span>
             </span>
           )}
-          {status.warnings !== undefined && (
+          {warnings > 0 && (
             <span
               className={`t-strong px-1.5 outline-[1.5px] -outline-offset-[1.5px] outline-solid ${compact ? 'text-on-bar outline-on-bar' : 'text-ink outline-ink'}`}
             >
-              {tally('warning', status.warnings)}
+              {tally(warnings, 'warning')}
             </span>
           )}
           {!tiny && <Waived n={status.waived} compact={compact} />}
         </p>
       );
+    }
   }
 }
 

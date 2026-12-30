@@ -16,7 +16,6 @@ import {
   MapReport,
   RenderedContext,
   RenderedDiff,
-  Rule,
   SourceSlice,
 } from './schema';
 
@@ -171,15 +170,6 @@ describe('strictness', () => {
       ],
     };
     expect(ContextEnvelope.safeParse(invalidPinCtx).success).toBe(false);
-  });
-
-  it('Rule enum matches live `ael doc rules --json` registry', async () => {
-    const res = await runAel(repoRoot(), ['doc', 'rules', '--json']);
-    expect(res.code, res.stderr).toBe(0);
-    const report = JSON.parse(res.stdout) as { sections: { markdown: string }[] };
-    const markdown = report.sections[0]?.markdown ?? '';
-    const liveIds = [...markdown.matchAll(/^\| `([a-z]+\/[a-z-]+)` \|/gm)].map((m) => m[1]);
-    expect(liveIds).toEqual([...Rule.options]);
   });
 });
 

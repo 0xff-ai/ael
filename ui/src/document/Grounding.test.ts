@@ -5,7 +5,9 @@ import { expect, it } from 'vitest';
 import { buildGraph } from '../ael/graph';
 import type { ShowEntityDetail } from '../ael/schema';
 import { WorkspaceScope } from '../atoms';
+import { attributeValues, textOf } from '../testing/markup';
 import { GroundingCard } from './Grounding';
+import { gapsHeading } from './Margin';
 
 const detail: ShowEntityDetail = {
   entity: {
@@ -32,36 +34,41 @@ const graph = buildGraph({
 });
 
 const renderCard = (d: ShowEntityDetail) =>
-  renderToStaticMarkup(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(WorkspaceScope, {
-        ws: 'self',
-        graph,
-        links: 'inert',
-        // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
-        children: createElement(GroundingCard, { detail: d, pinned: false }),
-      }),
+  textOf(
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(WorkspaceScope, {
+          ws: 'self',
+          graph,
+          links: 'inert',
+          // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
+          children: createElement(GroundingCard, { detail: d, pinned: false }),
+        }),
+      ),
     ),
-  ).replaceAll(/<[^>]+>/g, ' ');
+  );
 
 it('renders declared unverified gaps alongside verifiers on entity grounding', () => {
+  const partial = gapsHeading(true, true);
   const rendered = renderCard(detail);
-  expect(rendered).toContain('Verified by');
-  expect(rendered).toContain('Unverified gaps (partial)');
+  expect(rendered).toContain('spec_changes_need_acceptance');
+  expect(rendered).toContain(partial);
   expect(rendered).toContain('Branch move between protection and drift stages');
 
   const gapOnly = renderCard({
     ...detail,
     impl_binding: { gaps: [{ reason: 'No automated proof yet' }] },
   });
-  expect(gapOnly).toContain('Unverified gaps');
-  expect(gapOnly).not.toContain('Unverified gaps (partial)');
+  expect(gapOnly).not.toContain('spec_changes_need_acceptance');
+  // Without a verifier nothing is partly verified, and the heading must not say so.
+  expect(gapOnly).toContain(gapsHeading(false, true));
+  expect(gapOnly).not.toContain(partial);
   expect(gapOnly).toContain('No automated proof yet');
 });
 
-it('applies forbid styling only to forbids edges and excludes forbids_per decisions from forbidden dependencies', () => {
+it('marks only forbids edges as forbidden and excludes forbids_per decisions from forbidden dependencies', () => {
   const vdbe: ShowEntityDetail = {
     entity: {
       key: { kind: 'component', id: 'vdbe' },
@@ -128,16 +135,18 @@ it('applies forbid styling only to forbids edges and excludes forbids_per decisi
       }),
     );
 
+  const refs = (html: string) => attributeValues(html, 'data-ref');
+  const marked = (html: string) => attributeValues(html, 'data-forbid').length > 0;
+
   const vdbeHtml = renderHtml(vdbe);
-  expect(vdbeHtml).toContain('Forbidden dependencies');
-  expect(vdbeHtml).toContain('WAL');
-  expect(vdbeHtml).not.toContain('No direct WAL');
+  expect(refs(vdbeHtml)).toEqual(['component.wal']);
+  expect(marked(vdbeHtml)).toBe(true);
 
   const walHtml = renderHtml(wal);
-  expect(walHtml).toContain('forbidden to');
-  expect(walHtml).toContain('data-forbid');
+  expect(refs(walHtml)).toEqual(['component.vdbe']);
+  expect(marked(walHtml)).toBe(true);
 
   const rationaleHtml = renderHtml(rationale);
-  expect(rationaleHtml).toContain('forbid basis for');
-  expect(rationaleHtml).not.toContain('data-forbid');
+  expect(refs(rationaleHtml)).toEqual(['component.vdbe']);
+  expect(marked(rationaleHtml)).toBe(false);
 });

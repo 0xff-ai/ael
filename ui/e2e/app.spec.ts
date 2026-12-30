@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { stateSpec } from './report.ts';
 
 function trackErrors(page: Page) {
   const errors: string[] = [];
@@ -20,11 +21,11 @@ test('core perspectives load live data with zero browser errors', async ({ page 
   await expect(page.getByRole('region', { name: 'System graph' })).toBeVisible();
 
   const perspectives = page.getByRole('navigation', { name: 'Perspectives' });
-  await expect(perspectives.getByRole('link').first()).toHaveText('System map');
+  await expect(perspectives.getByRole('link').first()).toHaveAttribute('aria-current', 'page');
 
   await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page).toHaveURL(/[?&]view=overview/);
-  await expect(page.getByRole('heading', { level: 1, name: 'System' })).toBeVisible();
+  await expect(page.getByTestId('system-map')).toBeVisible();
 
   await perspectives.getByRole('link', { name: 'Document', exact: true }).click();
   await expect(page).toHaveURL(/[?&]view=read/);
@@ -50,20 +51,18 @@ test('core perspectives load live data with zero browser errors', async ({ page 
 
 test('file edit contracts load for existing and prospective files', async ({ page }) => {
   const assertNoErrors = trackErrors(page);
-  const contract = page.getByTestId('edit-contract');
+  // The component whose globs hold both files.
+  const owner = page.getByTestId('edit-contract').locator('a[data-ref="component.ael_model"]');
 
   const existing = page.waitForResponse('**/api/w/self/contract?file=*');
   await page.goto('/w/self/file/crates/ael-model/src/lib.rs');
-  expect((await existing).ok()).toBe(true);
-  await expect(contract).toBeVisible();
-  await expect(
-    contract.getByRole('link', { name: 'AEL Model', exact: true }).first(),
-  ).toBeVisible();
+  expect((await (await existing).json()).items[0].contract.exists).toBe(true);
+  await expect(owner.first()).toBeVisible();
 
   const prospective = page.waitForResponse('**/api/w/self/contract?file=*');
   await page.goto('/w/self/file/crates/ael-model/src/new_prospective.rs');
-  expect((await prospective).ok()).toBe(true);
-  await expect(contract.getByText('Prospective', { exact: true })).toBeVisible();
+  expect((await (await prospective).json()).items[0].contract.exists).toBe(false);
+  await expect(owner.first()).toBeVisible();
 
   assertNoErrors();
 });
@@ -75,11 +74,11 @@ test('jump palette opens entity pages and mobile shell navigates cleanly', async
   await page.getByRole('button', { name: 'Jump', exact: true }).click();
   const field = page.getByRole('combobox', { name: 'Jump' });
   await expect(field).toBeFocused();
-  await field.pressSequentially('run check');
+  await field.pressSequentially('run_check');
   await field.press('ControlOrMeta+Enter');
   await expect(page).toHaveURL(/\/w\/self\/e\/operation\.run_check(\?|$)/);
   await expect(
-    page.getByTestId('document').getByRole('heading', { level: 1, name: 'Run check' }),
+    page.locator('[data-entity-key="operation.run_check"]').getByRole('heading', { level: 1 }),
   ).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -87,9 +86,13 @@ test('jump palette opens entity pages and mobile shell navigates cleanly', async
   await expect(page.getByRole('button', { name: 'Open explorer' })).toBeVisible();
   const scanResponse = page.waitForResponse('**/api/w/self/scan');
   await page.getByTestId('document').getByText('Repository scan', { exact: true }).click();
-  expect((await scanResponse).ok()).toBe(true);
+  const scan = await (await scanResponse).json();
   await expect(
-    page.getByTestId('document').getByRole('heading', { name: 'Neutral one-way edges' }),
+    page
+      .getByTestId('document')
+      .getByRole('listitem')
+      .filter({ hasText: scan.groups.items[0].group })
+      .first(),
   ).toBeVisible();
 
   assertNoErrors();
@@ -100,14 +103,22 @@ test('a state says what its phases mean, under the rail and on each station', as
   // The rail needs a wide column beside the docked source pane.
   await page.setViewportSize({ width: 1900, height: 900 });
   await page.goto('/w/stripe/e/state.payment_intent?theme=light');
-  const statement = page.getByText('The acquirer has not answered.', { exact: true });
+  const { phases = [] } = await stateSpec(page, 'stripe', 'payment_intent');
+  const explained = phases.find((phase) => phase.statement !== undefined);
+  if (explained?.statement === undefined) throw new Error('No phase has a statement');
+  const statement = page.getByText(explained.statement, { exact: true });
   await expect(statement).toHaveCount(1);
   await expect(statement).toBeVisible();
 
-  await page.getByRole('button', { name: 'processing', exact: true }).hover();
+  await page.getByRole('button', { name: explained.name, exact: true }).hover();
   await expect(statement).toHaveCount(2);
   // A phase without a statement has nothing to peek.
-  await expect(page.getByRole('button', { name: 'canceled', exact: true })).toHaveCount(0);
+  expect(phases.some((phase) => phase.statement === undefined)).toBe(true);
+  for (const { name, statement } of phases) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(
+      statement === undefined ? 0 : 1,
+    );
+  }
   assertNoErrors();
 });
 

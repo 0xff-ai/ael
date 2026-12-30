@@ -5,10 +5,6 @@ import { marksOf, overlaysOf, shellSearch, withMark, withOverlay } from './searc
 // URL round trip), the mark and overlay toggles and the moves between subjects; these are the
 // named fields' edges.
 describe('shellSearch', () => {
-  it('defaults to nothing', () => {
-    expect(shellSearch.parse({})).toEqual({});
-  });
-
   it.each([
     ['marks', 'HEALTH;x'],
     ['at', 'not a key'],

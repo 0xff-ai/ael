@@ -876,6 +876,7 @@ function NodeView({
       data-atlas-node
       data-lit={highlighting ? (lit ? 'lit' : 'faded') : undefined}
       data-forbid={forbidRole}
+      data-spot={spot}
       // Hover is a mouse's: a touch screen focuses by tapping (the selection).
       onPointerEnter={(e) => {
         if (e.pointerType !== 'touch') onHover(key);

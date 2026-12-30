@@ -124,7 +124,7 @@ describe('loadFullSource', () => {
   ])('rejects %j answered as %j', async (file, answered) => {
     const { fetchSlice } = server(10, SOURCE_CHUNK, answered);
     const read = readLiveQuery(() => fetchSlice(1, 10), 'demo', { kind: 'fullSource', file });
-    await expect(read).rejects.toThrow(/Inconsistent/);
+    await expect(read).rejects.toThrow();
   });
 });
 

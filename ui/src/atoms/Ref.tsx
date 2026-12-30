@@ -59,7 +59,7 @@ export function Ref({ entityKey, peek = true, tone, fit = false }: RefProps) {
           collisionPadding={8}
           className="z-50"
         >
-          <PreviewCard.Popup className="surface-popup motion-popup w-[320px] p-3">
+          <PreviewCard.Popup data-peek={key} className="surface-popup motion-popup w-[320px] p-3">
             <Peek detail={detail} />
           </PreviewCard.Popup>
         </PreviewCard.Positioner>

@@ -5,6 +5,7 @@ import { buildGraph } from '../ael/graph';
 import type { EditContractBatch } from '../ael/schema';
 import { WorkspaceScope } from '../atoms';
 import { FieldValue } from '../document/FieldValue';
+import { textOf } from '../testing/markup';
 import { EditContractView } from './EditContractView';
 
 it('shows `per` and `reason` on declared and effective boundaries', () => {
@@ -48,9 +49,9 @@ it('shows `per` and `reason` on declared and effective boundaries', () => {
     createElement(FieldValue, { field: 'forbids', value: [forbid] }),
     createElement(EditContractView, { batch }),
   ]) {
-    const html = render(view);
-    expect(html).toContain('target');
-    expect(html).toContain('log_first');
-    expect(html).toContain('Rank');
+    const text = textOf(render(view));
+    expect(text).toContain('component.target');
+    expect(text).toContain('decision.log_first');
+    expect(text).toContain(forbid.reason);
   }
 });
