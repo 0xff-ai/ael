@@ -208,7 +208,9 @@ async function exportWorkspace(base, id, root) {
 await mkdir(dirname(out), { recursive: true });
 const stagingParent = dirname(out) === publicDir ? dirname(publicDir) : dirname(out);
 const staging = await mkdtemp(join(stagingParent, '.demo-data-'));
-const state = await mkdtemp(join(tmpdir(), 'ael-pages-'));
+// Keep Unix socket paths well under macOS's 104-byte sun_path limit (`tmpdir()` is long on macOS).
+const stateBase = process.platform === 'win32' ? tmpdir() : '/tmp';
+const state = await mkdtemp(join(stateBase, 'ael-e-'));
 try {
   for (const [id, root] of workspaces) {
     const server = startServer(root, state);

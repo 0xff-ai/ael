@@ -697,6 +697,31 @@ fn ael_pin_json_round_trip() {
         "a signature entry holds no body hash"
     );
     assert_eq!(serde_json::from_value::<Pinfile>(json).unwrap(), pin);
+
+    // Unknown top-level fields fail deserialization instead of being silently dropped.
+    assert!(
+        serde_json::from_value::<Pinfile>(json!({
+            "scheme": 2,
+            "bogus": true,
+            "entities": {}
+        }))
+        .is_err()
+    );
+
+    // Explicit `"labels": null` still marks the entity for legacy label cleanup.
+    let null_labels: Pinfile = serde_json::from_value(json!({
+        "scheme": 2,
+        "entities": {
+            "operation.run": {
+                "labels": null
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        null_labels.removed_labels,
+        BTreeSet::from([key(K::Operation, "run")])
+    );
 }
 
 #[test]

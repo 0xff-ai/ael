@@ -340,6 +340,7 @@ function Loaded({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the pane scrolls by keyboard
         tabIndex={0}
         data-testid="source-pane"
+        data-highlighted={tokens === undefined ? undefined : 'true'}
         className="relative min-h-0 flex-1 overflow-auto overscroll-contain focus-inset"
       >
         <div

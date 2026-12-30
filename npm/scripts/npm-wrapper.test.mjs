@@ -139,6 +139,9 @@ exit "$2"
     '<a href="mailto:hi@example.com">Mail</a>',
     '<a href="assets/diagram.png">Asset</a>',
     '<img src="assets/og.png" srcset="assets/og-dark.png">',
+    '<img src="./assets/og-rel.png">',
+    '![Diagram](assets/diagram.png)',
+    '[DotAsset](./assets/diagram.png)',
   ].join('\n');
   const rewritten = rewriteReadme(fixture, '9.8.7');
   assert.equal(
@@ -157,6 +160,9 @@ exit "$2"
       '<a href="mailto:hi@example.com">Mail</a>',
       '<a href="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/diagram.png">Asset</a>',
       '<img src="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og.png" srcset="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og-dark.png">',
+      '<img src="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og-rel.png">',
+      '![Diagram](https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/diagram.png)',
+      '[DotAsset](https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/diagram.png)',
     ].join('\n'),
   );
 

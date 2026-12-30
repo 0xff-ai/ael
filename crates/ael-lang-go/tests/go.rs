@@ -268,6 +268,9 @@ mod suite {
              func TestUnnamed(*testing.T) {}\n\
              func TestMain(m *testing.M) {}\n\
              func TestServer(t *testing.T, opts ...Option) {}\n\
+             func TestHelperWithReturn(t *testing.T) *Server { return nil }\n\
+             func BenchmarkHelper(b *testing.B) int { return 0 }\n\
+             func TestGeneric[T any](t *testing.T) {}\n\
              func TestConfig() Config { return Config{} }\n\
              func TestGrouped(a, b *testing.T) {}\n\
              func TestWrongType(t *int) {}\n\

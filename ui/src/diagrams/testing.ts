@@ -2,11 +2,12 @@ import { fixtureGraph, fixturePaths } from '../testing/live';
 
 export * from './measurer';
 
-/** What a drawing reads of a workspace's graph: keys, bodies, edges and tradeoffs, no locations. */
+/** What a drawing reads of a workspace's graph: keys, titles, bodies, edges and tradeoffs, no locations. */
 const drawnFacts = (ws: string): string =>
   JSON.stringify(
     fixtureGraph(ws).all.map((detail) => [
       detail.entity.key,
+      detail.entity.title,
       detail.entity.body,
       detail.outgoing,
       detail.incoming,

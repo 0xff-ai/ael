@@ -1201,7 +1201,7 @@ pub fn render_scan_jsonl(
 
         let mut seen_imports: BTreeSet<(String, usize, bool)> = BTreeSet::new();
         let mut seen_externals: BTreeSet<(String, usize)> = BTreeSet::new();
-        for span in index.file_imports(file) {
+        for span in index.file_runtime_imports(file) {
             let res = index.resolve_import_for_scan(span);
             let line = span.start_line();
             for target in res.direct_files(span) {
@@ -1391,5 +1391,28 @@ mod nested {
 
         let summary = scan_summary(repo.root()).unwrap();
         assert_eq!(summary.edge_count, 0);
+
+        let manifests = ManifestFacts::discover(repo.root());
+        let jsonl = render_scan_jsonl(
+            &index,
+            &manifests,
+            &GitBehaviorReport::disabled(),
+            None,
+            &ScanOptions::default(),
+        )
+        .unwrap();
+        let rows: Vec<serde_json::Value> = jsonl
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            !rows.iter().any(|row| {
+                matches!(
+                    row["record_type"].as_str(),
+                    Some("import" | "external_import")
+                )
+            }),
+            "erased type-only imports must not emit scan JSONL import edges: {rows:?}"
+        );
     }
 }

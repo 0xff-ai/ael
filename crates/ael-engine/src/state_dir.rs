@@ -7,22 +7,27 @@ use std::{env, fs, io};
 
 use anyhow::{Context as _, Result};
 
-/// `$XDG_STATE_HOME/ael`, else `%LOCALAPPDATA%\ael`, else `~/.local/state/ael`. Relative values
-/// count as unset.
+/// `$XDG_STATE_HOME/ael`, else `%LOCALAPPDATA%\ael` on Windows, else `~/.local/state/ael`.
+/// Relative values count as unset.
 ///
 /// # Errors
-/// Returns an error if none of the three variables holds an absolute path.
+/// Returns an error if none of the applicable variables holds an absolute path.
 pub fn state_dir() -> Result<PathBuf> {
     let absolute = |name| {
         env::var_os(name)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
+    let hint = if cfg!(windows) {
+        "no directory for AEL's files: set LOCALAPPDATA, XDG_STATE_HOME, or HOME to an absolute path"
+    } else {
+        "no directory for AEL's files: set HOME or XDG_STATE_HOME to an absolute path"
+    };
     absolute("XDG_STATE_HOME")
-        .or_else(|| absolute("LOCALAPPDATA"))
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
+        .or_else(|| cfg!(windows).then(|| absolute("LOCALAPPDATA")).flatten())
+        .or_else(|| absolute("HOME").map(|home| home.join(".local").join("state")))
         .map(|base| base.join("ael"))
-        .context("no directory for AEL's files: set HOME or XDG_STATE_HOME to an absolute path")
+        .context(hint)
 }
 
 /// Create `dir` and its missing parents, readable only by the user on Unix.

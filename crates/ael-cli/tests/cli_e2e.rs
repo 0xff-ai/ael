@@ -4804,6 +4804,95 @@ fn a_new_hook_session_deletes_sessions_idle_for_a_month() {
 }
 
 #[test]
+fn active_hook_session_lock_survives_month_old_mtime_and_localappdata_ignored_on_unix() {
+    let repo = portable_repo();
+    let state = tempfile::tempdir().unwrap();
+    let sessions = state.path().join("ael/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join("active.json"), "{}").unwrap();
+    fs::write(sessions.join("active.lock"), "").unwrap();
+    days_ago(&sessions.join("active.json"), 1);
+    days_ago(&sessions.join("active.lock"), 31);
+
+    claude_hook(&repo, state.path(), "session-start");
+    assert!(sessions.join("active.json").exists());
+    assert!(
+        sessions.join("active.lock").exists(),
+        "lock file for an active session must not be evicted"
+    );
+
+    // LOCALAPPDATA forwarded via WSLENV on Unix must not override HOME.
+    let home = tempfile::tempdir().unwrap();
+    let win_local = tempfile::tempdir().unwrap();
+    let doctor: Value = ael!(&repo, "doctor", "--json")
+        .env("HOME", home.path())
+        .env("LOCALAPPDATA", win_local.path())
+        .env_remove("XDG_STATE_HOME")
+        .ok()
+        .json();
+    let state_dir_detail = doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "state_dir")
+        .and_then(|check| check["detail"].as_str())
+        .unwrap();
+    assert_eq!(
+        Path::new(state_dir_detail),
+        home.path().join(".local/state/ael")
+    );
+}
+
+#[test]
+fn daemon_recovers_from_corrupted_socket_and_tightens_existing_dir_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let repo = portable_repo();
+    let daemon = HookDaemon::new(&repo);
+    daemon.hook("session-start");
+    let info = daemon.status(true);
+    let socket = Path::new(info["socket"].as_str().unwrap()).to_path_buf();
+    let dir = socket.parent().unwrap().to_path_buf();
+    assert!(
+        daemon
+            .command()
+            .args(["serve", "--stop"])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // Plant a regular file at `ael.sock`, stale `daemon.json`, and loose `0o755` dir mode.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&socket, "not a socket").unwrap();
+    fs::write(dir.join("daemon.json"), info.to_string()).unwrap();
+
+    daemon.hook("post-tool-use");
+    let recovered = daemon.status(true);
+    assert!(recovered["running"].as_bool().unwrap());
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[test]
+fn empty_ael_dir_does_not_create_gen_directory_on_read_only_check() {
+    let repo = TestRepo::non_git();
+    fs::create_dir_all(repo.path(".ael")).unwrap();
+    for with_mod in [false, true] {
+        if with_mod {
+            repo.with_kcl_mod("empty_spec", &[]);
+        }
+        assert_ne!(ael!(&repo, "check", "--json").run().code(), 0);
+        assert!(
+            !repo.path(".ael/.gen").exists(),
+            "read-only check on empty .ael/ (kcl.mod={with_mod}) must not create .ael/.gen"
+        );
+    }
+}
+
+#[test]
 fn daemon_replaces_stale_binary_id_server_and_deduplicates_racing_auto_start() {
     use std::sync::Barrier;
 

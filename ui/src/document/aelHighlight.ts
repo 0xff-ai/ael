@@ -173,7 +173,20 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       return { blockStart: false, forbid: false, links };
     }
 
+    const base = tokens[0]?.offset ?? 0;
+    const isStringOffset = (offset: number): boolean =>
+      tokens.some(
+        (token) =>
+          offset + base >= token.offset &&
+          offset + base < token.offset + token.content.length &&
+          token.color === AEL_COLOR_VARS.ink &&
+          !token.fontStyle,
+      );
+
     for (const match of code.matchAll(REF)) {
+      if (isStringOffset(match.index ?? 0)) {
+        continue;
+      }
       // An `ael.Extern` is an entity of kind `component`.
       const kind = match[1] === 'Extern' ? 'component' : match[1]?.toLowerCase();
       const quoted = match[2];
@@ -189,6 +202,9 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     }
 
     for (const match of code.matchAll(IMPL_PATH)) {
+      if (isStringOffset(match.index ?? 0)) {
+        continue;
+      }
       const targetKind = match[1];
       const quoted = match[2];
       if (quoted === undefined) {
@@ -209,7 +225,12 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       seenBlock = true;
     }
     const opensForbids = forbidsDepth === 0 && FORBIDS_FIELD.test(code);
-    const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.(?:Component|Extern)\(/.test(code));
+    const hasForbidRef =
+      forbidsDepth > 0 &&
+      [...code.matchAll(/\bref\.(?:Component|Extern)\(/g)].some(
+        (match) => !isStringOffset(match.index ?? 0),
+      );
+    const forbid = opensForbids || hasForbidRef;
     if (opensForbids || forbidsDepth > 0) {
       let delta = 0;
       for (const token of tokens) {

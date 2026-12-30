@@ -79,7 +79,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that has the name of a KCL built-in, such as `datetime`, and never reads packages
   from your KCL vendor directory ([#316](https://github.com/0xff-ai/ael/pull/316)).
 - Source builds now produce a CLI without the Workbench by default. Run
-  `mise run build` to embed the current Workbench. Release binaries still include it.
+  `mise run build` to embed the current Workbench. Release binaries still include it
+  ([#315](https://github.com/0xff-ai/ael/pull/315)).
 - **Breaking:** the bindings of an entity move into the entity, as one list `binds`
   with one `Bind` per pack: `binds = [impl.Bind {code = [impl.Symbol("auth::verify")]}]`.
   Standalone `impl.Bind(ref.Component("gateway")) {...}` blocks no longer compile,

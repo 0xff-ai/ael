@@ -95,10 +95,10 @@ Clean: {{ clean.join(", ") }}
 _Workspace has no declared components yet. Add components and `code` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}
 
-{%- if self.show_coverage() && (!report.unowned_prefixes.items.is_empty() || !report.multi_owned.items.is_empty()) %}
+{%- if self.show_unowned() || self.show_multi_owned() %}
 
 ## Coverage
-{%- if !report.unowned_prefixes.items.is_empty() %}
+{%- if self.show_unowned() %}
 
 ### Unowned files ({{ report.unowned_files }} total)
 
@@ -107,7 +107,7 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 {%- endfor %}
 {{- pages::continuation(report.unowned_prefixes) }}
 {% endif %}
-{%- if !report.multi_owned.items.is_empty() %}
+{%- if self.show_multi_owned() %}
 ### Multi-owned files ({{ report.multi_owned.total }})
 {%- for row in report.multi_owned.items %}
 - `{{ row.file }}` → {{ row.components.join(", ") }}
@@ -174,7 +174,7 @@ List file pairs with `{{ self.section_command("cochange") }}`.
 {{- pages::continuation(report.cross_boundary_cochange, spaced = true) }}
 {%- endif %}
 {%- endif %}
-{%- if report.selected_section.is_some() && !report.prod_test_cochange.is_empty() %}
+{%- if report.selected_section.is_some() && !self.has_past_end() && !report.prod_test_cochange.is_empty() %}
 
 ### Co-changed tests per component
 {%- for row in report.prod_test_cochange %}
@@ -198,7 +198,7 @@ List metrics with `{{ self.section_command("cohesion") }}`.
 {{- pages::continuation(report.cohesion, spaced = true) }}
 {%- endif %}
 {%- endif %}
-{%- if (findings_only || self.show("cohesion")) && !report.cycles.is_empty() %}
+{%- if (findings_only || (self.show("cohesion") && !self.has_past_end())) && !report.cycles.is_empty() %}
 
 ### Declared-component import cycles
 {% for cycle in report.cycles %}

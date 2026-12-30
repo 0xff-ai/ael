@@ -13,7 +13,9 @@ const ENV = 'AEL_PLAYWRIGHT_STATE_DIR';
  * teardown module separately from the config.
  */
 export function createStateDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'ael-playwright-state-'));
+  // Keep Unix socket paths well under macOS's 104-byte sun_path limit (`tmpdir()` is long on macOS).
+  const stateBase = process.platform === 'win32' ? tmpdir() : '/tmp';
+  const dir = mkdtempSync(join(stateBase, 'ael-p-'));
   process.env[ENV] = dir;
   return dir;
 }

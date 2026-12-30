@@ -16,12 +16,12 @@ use std::sync::Arc;
 use ael_model::EntityKind;
 use kcl_ast::ast::{
     self, AssignStmt, BasicType, CallExpr, ConfigEntry, ConfigEntryOperation, ConfigExpr, Expr,
-    ExprContext, Identifier, Module, Node, NodeRef, Program, SchemaAttr, SchemaExpr, SchemaStmt,
-    Stmt, StringLit, Target, Type,
+    ExprContext, Identifier, Module, Node, NodeRef, Program, SchemaAttr, SchemaExpr, Stmt,
+    StringLit, Target, Type,
 };
 use kcl_ast::walker::MutSelfMutWalker;
 
-use crate::discovery::{schema_body_id_expr, single_str_ctor_arg};
+use crate::discovery::schema_has_args;
 use crate::layout::canonicalize_path;
 
 const ATTR_LOC: &str = "__ael_loc";
@@ -143,27 +143,22 @@ fn walk_expr_children<'ctx, W: MutSelfMutWalker<'ctx> + ?Sized>(
     }
 }
 
-/// Qualified schema key inside a loaded KCL `Program`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct ProgramSchemaKey {
-    pkg: String,
-    name: String,
-}
+type SchemaKey = (String, String);
 
-/// Instrument `program` in memory for exact runtime entity locations and airtight constructor
-/// `id` sealing.
+/// Instrument `program` in memory for exact runtime entity locations and constructor `id` sealing.
 pub(crate) fn instrument_program(program: &Program, ael_dir: &Path) {
     let gen_dir_canon = canonical_path(&ael_dir.join(".gen"));
     let gen_ael_dir = gen_dir_canon.join("ael");
 
-    let mod_pkg: BTreeMap<String, String> = program
-        .pkgs
-        .iter()
-        .flat_map(|(pkg, keys)| keys.iter().map(move |key| (key.clone(), pkg.clone())))
-        .collect();
+    let mut mod_pkgs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (pkg, keys) in &program.pkgs {
+        for key in keys {
+            mod_pkgs.entry(key.clone()).or_default().insert(pkg.clone());
+        }
+    }
 
     // Pass 1 (read-only): gather imports and schema declarations across all loaded modules.
-    let mut ael_pkg: Option<String> = None;
+    let mut ael_pkgs = BTreeSet::new();
     let mut loaded = Vec::new();
     let mut raw_schemas = Vec::new();
     let mut seen = BTreeSet::new();
@@ -176,13 +171,14 @@ pub(crate) fn instrument_program(program: &Program, ael_dir: &Path) {
             continue;
         };
         let canon = canonical_path(Path::new(&module.filename));
-        let pkg = mod_pkg
+        let pkgs = mod_pkgs
             .get(mod_key)
+            .filter(|set| !set.is_empty())
             .cloned()
-            .unwrap_or_else(|| mod_key.clone());
+            .unwrap_or_else(|| BTreeSet::from([mod_key.clone()]));
         let is_core_ael = canon.parent() == Some(gen_ael_dir.as_path());
         if is_core_ael {
-            ael_pkg = Some(pkg.clone());
+            ael_pkgs.extend(pkgs.iter().cloned());
         }
         let mod_idx = loaded.len();
         let imports = module_imports(&module);
@@ -192,39 +188,45 @@ pub(crate) fn instrument_program(program: &Program, ael_dir: &Path) {
                     .parent_name
                     .as_ref()
                     .map(|p| (mod_idx, p.node.get_name()));
-                raw_schemas.push((pkg.clone(), schema.name.node.clone(), parent));
+                for pkg in &pkgs {
+                    raw_schemas.push((pkg.clone(), schema.name.node.clone(), parent.clone()));
+                }
             }
         }
-        loaded.push((module_arc, canon, pkg, imports, is_core_ael));
+        loaded.push((module_arc, canon, pkgs, imports, is_core_ael));
     }
 
-    let Some(ael_pkg) = ael_pkg else {
+    if ael_pkgs.is_empty() {
         return;
-    };
-
-    // Resolve parent links using each module's own import table.
-    let mut schema_parents: BTreeMap<ProgramSchemaKey, Option<ProgramSchemaKey>> = BTreeMap::new();
-    for (pkg, name, parent) in raw_schemas {
-        let resolved_parent = parent.and_then(|(mod_idx, parent_name)| {
-            let (_, _, mod_pkg, imports, _) = &loaded[mod_idx];
-            resolve_schema_key(&parent_name, mod_pkg, imports)
-        });
-        schema_parents.insert(ProgramSchemaKey { pkg, name }, resolved_parent);
     }
 
-    let entity_root = ProgramSchemaKey {
-        pkg: ael_pkg,
-        name: "Entity".to_owned(),
-    };
-    let entity_schemas: BTreeSet<ProgramSchemaKey> = schema_parents
+    let mut schema_parents: BTreeMap<SchemaKey, Vec<SchemaKey>> = BTreeMap::new();
+    for (pkg, name, parent) in raw_schemas {
+        let parents = parent.map_or_default(|(mod_idx, parent_name)| {
+            let (_, _, mod_pkgs, imports, _) = &loaded[mod_idx];
+            resolve_schema_keys(&parent_name, mod_pkgs, imports)
+        });
+        schema_parents
+            .entry((pkg, name))
+            .or_default()
+            .extend(parents);
+    }
+
+    let entity_roots: BTreeSet<SchemaKey> = ael_pkgs
+        .into_iter()
+        .map(|pkg| (pkg, "Entity".to_owned()))
+        .collect();
+    let entity_schemas: BTreeSet<SchemaKey> = schema_parents
         .keys()
-        .filter(|key| *key != &entity_root && inherits_from(&schema_parents, key, &entity_root))
+        .filter(|key| {
+            !entity_roots.contains(*key) && inherits_from_any(&schema_parents, key, &entity_roots)
+        })
         .cloned()
         .collect();
 
-    // Pass 2 (write): add private fields on `ael.Entity`, seal `__ael_ctor_id` on entity schemas,
-    // and stamp `__ael_loc` onto every entity instantiation in non-`.gen/` modules.
-    for (module_arc, canon, pkg, imports, is_core_ael) in loaded {
+    // Pass 2 (write): declare private fields on `ael.Entity`, seal `ATTR_CTOR_ID` on entity
+    // schemas, and stamp `ATTR_LOC` onto every entity instantiation outside `.gen/`.
+    for (module_arc, canon, pkgs, imports, is_core_ael) in loaded {
         let Ok(mut module) = module_arc.write() else {
             continue;
         };
@@ -237,7 +239,9 @@ pub(crate) fn instrument_program(program: &Program, ael_dir: &Path) {
                         append_private_str_attr(&mut schema.body, &schema.name, ATTR_CTOR_ID);
                     } else if EntityKind::from_schema_name(&schema.name.node).is_some() {
                         let rhs = ident_node("_id", &schema.name);
-                        append_assign(&mut schema.body, &schema.name, ATTR_CTOR_ID, rhs);
+                        schema
+                            .body
+                            .push(make_assign(&schema.name, ATTR_CTOR_ID, rhs));
                     }
                 }
             }
@@ -248,27 +252,25 @@ pub(crate) fn instrument_program(program: &Program, ael_dir: &Path) {
             continue;
         }
 
-        // Seal `__ael_ctor_id` on authored entity subclasses with constructor arguments.
         for stmt in &mut module.body {
-            if let Stmt::Schema(schema) = &mut stmt.node {
-                let key = ProgramSchemaKey {
-                    pkg: pkg.clone(),
-                    name: schema.name.node.clone(),
-                };
-                if entity_schemas.contains(&key) {
-                    seal_subclass_ctor_id(schema);
-                }
+            if let Stmt::Schema(schema) = &mut stmt.node
+                && schema_has_args(schema)
+                && pkgs
+                    .iter()
+                    .any(|pkg| entity_schemas.contains(&(pkg.clone(), schema.name.node.clone())))
+            {
+                mirror_id_assigns(&mut schema.body);
             }
         }
 
         let loc_file = canon.to_string_lossy().into_owned();
-        let mut stamper = ProvenanceStamper {
+        ProvenanceStamper {
             loc_file: &loc_file,
-            pkg: &pkg,
+            pkgs: &pkgs,
             imports: &imports,
             entity_schemas: &entity_schemas,
-        };
-        stamper.walk_module(&mut module);
+        }
+        .walk_module(&mut module);
     }
 }
 
@@ -291,43 +293,44 @@ fn module_imports(module: &Module) -> BTreeMap<String, String> {
     map
 }
 
-fn resolve_schema_key(
+fn resolve_schema_keys(
     schema_name: &str,
-    current_pkg: &str,
+    current_pkgs: &BTreeSet<String>,
     imports: &BTreeMap<String, String>,
-) -> Option<ProgramSchemaKey> {
+) -> Vec<SchemaKey> {
     if let Some((alias, leaf)) = schema_name.split_once('.') {
         if leaf.contains('.') {
-            return None;
+            return Vec::new();
         }
-        let target_pkg = imports.get(alias)?;
-        Some(ProgramSchemaKey {
-            pkg: target_pkg.clone(),
-            name: leaf.to_owned(),
-        })
+        imports
+            .get(alias)
+            .map(|target_pkg| vec![(target_pkg.clone(), leaf.to_owned())])
+            .unwrap_or_default()
     } else {
-        Some(ProgramSchemaKey {
-            pkg: current_pkg.to_owned(),
-            name: schema_name.to_owned(),
-        })
+        current_pkgs
+            .iter()
+            .map(|pkg| (pkg.clone(), schema_name.to_owned()))
+            .collect()
     }
 }
 
-fn inherits_from(
-    schemas: &BTreeMap<ProgramSchemaKey, Option<ProgramSchemaKey>>,
-    start: &ProgramSchemaKey,
-    target: &ProgramSchemaKey,
+fn inherits_from_any(
+    schemas: &BTreeMap<SchemaKey, Vec<SchemaKey>>,
+    start: &SchemaKey,
+    targets: &BTreeSet<SchemaKey>,
 ) -> bool {
-    let mut cur = start;
+    let mut stack = vec![start];
     let mut visited = BTreeSet::new();
-    while visited.insert(cur.clone()) {
-        if cur == target {
+    while let Some(cur) = stack.pop() {
+        if !visited.insert(cur) {
+            continue;
+        }
+        if targets.contains(cur) {
             return true;
         }
-        let Some(Some(parent)) = schemas.get(cur) else {
-            return false;
-        };
-        cur = parent;
+        if let Some(parents) = schemas.get(cur) {
+            stack.extend(parents.iter());
+        }
     }
     false
 }
@@ -354,7 +357,7 @@ fn ident_node<U>(name: &str, at: &Node<U>) -> NodeRef<Expr> {
     node_at(Expr::Identifier(ident), at)
 }
 
-fn append_assign<U>(body: &mut Vec<NodeRef<Stmt>>, at: &Node<U>, name: &str, value: NodeRef<Expr>) {
+fn make_assign<U>(at: &Node<U>, name: &str, value: NodeRef<Expr>) -> NodeRef<Stmt> {
     let target = Target {
         name: *node_at(name.to_owned(), at),
         paths: Vec::new(),
@@ -365,15 +368,44 @@ fn append_assign<U>(body: &mut Vec<NodeRef<Stmt>>, at: &Node<U>, name: &str, val
         value,
         ty: None,
     };
-    body.push(node_at(Stmt::Assign(assign), at));
+    node_at(Stmt::Assign(assign), at)
 }
 
-fn seal_subclass_ctor_id(schema: &mut SchemaStmt) {
-    let rhs = schema_body_id_expr(schema)
-        .cloned()
-        .or_else(|| single_str_ctor_arg(schema).map(|arg| ident_node(&arg, &schema.name)));
-    if let Some(rhs) = rhs {
-        append_assign(&mut schema.body, &schema.name, ATTR_CTOR_ID, rhs);
+/// Replace bare `id` references with `ATTR_CTOR_ID` so derived assignments like `id = "${id}_v2"`
+/// mirror the sealed parent id rather than a spoofed config `id`.
+struct IdRefRewriter;
+
+impl<'ctx> MutSelfMutWalker<'ctx> for IdRefRewriter {
+    fn walk_identifier(&mut self, ident: &'ctx mut Identifier) {
+        if ident.names.len() == 1 && ident.names[0].node == "id" {
+            ident.names[0].node = ATTR_CTOR_ID.to_owned();
+        }
+    }
+}
+
+fn mirror_id_assigns(stmts: &mut Vec<NodeRef<Stmt>>) {
+    let original = mem::take(stmts);
+    for mut stmt in original {
+        let id_rhs = match &mut stmt.node {
+            Stmt::Assign(assign) if matches!(assign.targets.as_slice(), [t] if t.node.get_name() == "id" && t.node.paths.is_empty()) => {
+                Some(assign.value.clone())
+            }
+            Stmt::SchemaAttr(attr) if attr.name.node == "id" => attr.value.clone(),
+            Stmt::If(if_stmt) => {
+                mirror_id_assigns(&mut if_stmt.body);
+                mirror_id_assigns(&mut if_stmt.orelse);
+                None
+            }
+            _ => None,
+        };
+        let mirror = id_rhs.map(|mut rhs| {
+            IdRefRewriter.walk_expr(&mut rhs.node);
+            make_assign(&stmt, ATTR_CTOR_ID, rhs)
+        });
+        stmts.push(stmt);
+        if let Some(mirror) = mirror {
+            stmts.push(mirror);
+        }
     }
 }
 
@@ -404,15 +436,16 @@ fn stamp_loc_entry(schema: &mut SchemaExpr, loc_file: &str) {
 
 struct ProvenanceStamper<'a> {
     loc_file: &'a str,
-    pkg: &'a str,
+    pkgs: &'a BTreeSet<String>,
     imports: &'a BTreeMap<String, String>,
-    entity_schemas: &'a BTreeSet<ProgramSchemaKey>,
+    entity_schemas: &'a BTreeSet<SchemaKey>,
 }
 
 impl ProvenanceStamper<'_> {
     fn is_entity_name(&self, name: &str) -> bool {
-        resolve_schema_key(name, self.pkg, self.imports)
-            .is_some_and(|key| self.entity_schemas.contains(&key))
+        resolve_schema_keys(name, self.pkgs, self.imports)
+            .iter()
+            .any(|key| self.entity_schemas.contains(key))
     }
 }
 

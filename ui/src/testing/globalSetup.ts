@@ -109,7 +109,9 @@ async function capture(baseUrl: string, endpoint: string, dest: string): Promise
 export default async function setup() {
   const root = repoRoot();
   const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-live-')));
-  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-state-')));
+  // Keep Unix socket paths well under macOS's 104-byte sun_path limit (`tmpdir()` is long on macOS).
+  const stateBase = process.platform === 'win32' ? tmpdir() : '/tmp';
+  const stateDir = realpathSync(mkdtempSync(join(stateBase, 'ael-s-')));
   const server = startServer(root, stateDir);
 
   const stop = async () => {

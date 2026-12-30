@@ -2,17 +2,18 @@
 //! static `id` collision detection, and authored guardrails.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, PackId, Rule, SourceLoc};
 use kcl_ast::ast::{
-    AssignStmt, BasicType, CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, Keyword,
-    NodeRef, SchemaAttr, SchemaExpr, SchemaStmt, Stmt, Type, UnificationStmt,
+    AssignStmt, CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, DictComp, Expr, Keyword,
+    NodeRef, SchemaAttr, SchemaExpr, SchemaStmt, Stmt, UnificationStmt,
 };
 use kcl_ast::walker::MutSelfWalker;
 
 use crate::binds::{BindIndex, ModuleScope, detached_binds, disabled_pack_imports};
 use crate::edge_args::{callee_name, config_key, visit_config_key};
+use crate::isolation::KclImportPath;
 use crate::layout::ParsedModule;
 
 /// Resolved target of an `import` statement inside one parsed module.
@@ -20,7 +21,8 @@ use crate::layout::ParsedModule;
 enum ImportTarget {
     Ael,
     AelChange,
-    LocalPkg(PathBuf),
+    LocalDir(PathBuf),
+    LocalFile(PathBuf),
     Other,
 }
 
@@ -36,7 +38,7 @@ enum SchemaTarget {
 #[derive(Debug, Clone)]
 struct SchemaDecl {
     parent: Option<SchemaTarget>,
-    seals_id: bool,
+    has_args: bool,
 }
 
 /// Inheritance index mapping repo-local extension schemas (from `.ael/ext/*.k` or local files)
@@ -69,6 +71,16 @@ impl SchemaHierarchy {
                 .path
                 .parent()
                 .map_or_else(PathBuf::new, Path::to_path_buf);
+            let rel = parsed.path.strip_prefix(ael_dir).unwrap_or(&parsed.path);
+            let file_dir: Vec<String> = rel
+                .parent()
+                .into_iter()
+                .flat_map(Path::components)
+                .filter_map(|c| match c {
+                    Component::Normal(s) => s.to_str().map(str::to_owned),
+                    _ => None,
+                })
+                .collect();
             let mut file_imports = BTreeMap::new();
             for stmt in &parsed.module.body {
                 match &stmt.node {
@@ -86,16 +98,21 @@ impl SchemaHierarchy {
                             "ael" => ImportTarget::Ael,
                             "ael.change" => ImportTarget::AelChange,
                             "ael.ref" | "ael.impl" => ImportTarget::Other,
-                            _ if !path.starts_with("packs.") => {
-                                let candidate = path
-                                    .split('.')
-                                    .fold(ael_dir.to_path_buf(), |acc, seg| acc.join(seg));
-                                if candidate.is_dir() || candidate.with_extension("k").is_file() {
-                                    ImportTarget::LocalPkg(candidate)
-                                } else {
-                                    ImportTarget::Other
-                                }
-                            }
+                            _ if !path.starts_with("packs.") => KclImportPath::new(path)
+                                .resolve_internal(&file_dir)
+                                .map_or(ImportTarget::Other, |segs| {
+                                    let candidate = segs
+                                        .iter()
+                                        .fold(ael_dir.to_path_buf(), |acc, seg| acc.join(seg));
+                                    let k_file = candidate.with_extension("k");
+                                    if candidate.is_dir() {
+                                        ImportTarget::LocalDir(candidate)
+                                    } else if k_file.is_file() {
+                                        ImportTarget::LocalFile(k_file)
+                                    } else {
+                                        ImportTarget::Other
+                                    }
+                                }),
                             _ => ImportTarget::Other,
                         };
                         file_imports.insert(alias, target);
@@ -106,11 +123,13 @@ impl SchemaHierarchy {
                             .parent_name
                             .as_ref()
                             .map(|ident| ident.node.get_name());
-                        let seals_id = schema_seals_id(schema_stmt);
-                        pkg_schemas
-                            .entry((pkg_dir.clone(), name.clone()))
-                            .or_insert_with(|| parsed.path.clone());
-                        raw_decls.push((parsed.path.clone(), name, parent, seals_id));
+                        let has_args = schema_has_args(schema_stmt);
+                        if !name.starts_with('_') {
+                            pkg_schemas
+                                .entry((pkg_dir.clone(), name.clone()))
+                                .or_insert_with(|| parsed.path.clone());
+                        }
+                        raw_decls.push((parsed.path.clone(), name, parent, has_args));
                     }
                     _ => {}
                 }
@@ -123,16 +142,23 @@ impl SchemaHierarchy {
             pkg_schemas,
             imports,
         };
-        for (file, name, parent, seals_id) in raw_decls {
-            let resolved_parent =
-                parent.and_then(|parent_name| hierarchy.resolve_target(&file, &parent_name));
+        // Pre-populate all declared schemas so forward same-file references resolve locally
+        // before falling back to package-level schemas.
+        for (file, name, _, has_args) in &raw_decls {
             hierarchy.schemas.insert(
-                (file, name),
+                (file.clone(), name.clone()),
                 SchemaDecl {
-                    parent: resolved_parent,
-                    seals_id,
+                    parent: None,
+                    has_args: *has_args,
                 },
             );
+        }
+        for (file, name, parent, _) in raw_decls {
+            let resolved_parent =
+                parent.and_then(|parent_name| hierarchy.resolve_target(&file, &parent_name));
+            if let Some(decl) = hierarchy.schemas.get_mut(&(file, name)) {
+                decl.parent = resolved_parent;
+            }
         }
         hierarchy
     }
@@ -146,13 +172,26 @@ impl SchemaHierarchy {
             return match target {
                 ImportTarget::Ael => Some(SchemaTarget::Ael(leaf.to_owned())),
                 ImportTarget::AelChange => Some(SchemaTarget::AelChange(leaf.to_owned())),
-                ImportTarget::LocalPkg(pkg_dir) => {
+                ImportTarget::LocalDir(pkg_dir) => {
                     let target_file = self
                         .pkg_schemas
                         .get(&(pkg_dir.clone(), leaf.to_owned()))
                         .cloned()?;
                     Some(SchemaTarget::Local {
                         file: target_file,
+                        name: leaf.to_owned(),
+                    })
+                }
+                ImportTarget::LocalFile(target_file) => {
+                    if leaf.starts_with('_')
+                        || !self
+                            .schemas
+                            .contains_key(&(target_file.clone(), leaf.to_owned()))
+                    {
+                        return None;
+                    }
+                    Some(SchemaTarget::Local {
+                        file: target_file.clone(),
                         name: leaf.to_owned(),
                     })
                 }
@@ -238,7 +277,7 @@ impl SchemaHierarchy {
             SchemaTarget::Local { file, name } => {
                 self.schemas
                     .get(&(file.clone(), name.clone()))
-                    .is_some_and(|decl| decl.seals_id)
+                    .is_some_and(|decl| decl.has_args)
                     && self
                         .walk_ancestors(SchemaTarget::Local { file, name }, |t| match t {
                             SchemaTarget::Ael(n) => EntityKind::from_schema_name(n),
@@ -247,6 +286,13 @@ impl SchemaHierarchy {
                         .is_some()
             }
         }
+    }
+
+    fn is_core_entity_in(&self, file: &Path, schema_name: &str) -> bool {
+        matches!(
+            self.resolve_target(file, schema_name),
+            Some(SchemaTarget::Ael(name)) if EntityKind::from_schema_name(&name).is_some()
+        )
     }
 
     /// Resolve `schema_name` referenced from `file` to its Context kind (`System` or `Term`).
@@ -521,7 +567,9 @@ impl SchemaHierarchy {
             .filter(|parsed| {
                 self.imports.get(&parsed.path).is_some_and(|map| {
                     map.values().any(|target| match target {
-                        ImportTarget::LocalPkg(pkg) => pkg.starts_with(&ext_dir),
+                        ImportTarget::LocalDir(p) | ImportTarget::LocalFile(p) => {
+                            p.starts_with(&ext_dir)
+                        }
                         _ => false,
                     })
                 })
@@ -531,78 +579,12 @@ impl SchemaHierarchy {
     }
 }
 
-/// True when a `schema` statement takes constructor arguments that determine its `id`:
-/// either it binds `id = <expr>` in its body with non-empty args, or it takes a single `str` arg.
-fn schema_seals_id(schema_stmt: &SchemaStmt) -> bool {
-    schema_body_id_expr(schema_stmt).is_some() || single_str_ctor_arg(schema_stmt).is_some()
-}
-
-/// Extract a non-self-referential `id = <expr>` RHS from the top-level body of an arg-taking
-/// `SchemaStmt`.
-pub(crate) fn schema_body_id_expr(schema_stmt: &SchemaStmt) -> Option<&NodeRef<Expr>> {
-    if schema_stmt
+/// True when a `schema` statement declares constructor arguments.
+pub(crate) fn schema_has_args(schema_stmt: &SchemaStmt) -> bool {
+    schema_stmt
         .args
         .as_ref()
-        .is_none_or(|args| args.node.args.is_empty())
-    {
-        return None;
-    }
-    for member in &schema_stmt.body {
-        match &member.node {
-            Stmt::Assign(assign) => {
-                if let [target] = assign.targets.as_slice()
-                    && target.node.get_name() == "id"
-                    && target.node.paths.is_empty()
-                    && !expr_references_ident(&assign.value.node, "id")
-                {
-                    return Some(&assign.value);
-                }
-            }
-            Stmt::SchemaAttr(attr) => {
-                if attr.name.node == "id"
-                    && let Some(value) = &attr.value
-                    && !expr_references_ident(&value.node, "id")
-                {
-                    return Some(value);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn expr_references_ident(expr: &Expr, name: &str) -> bool {
-    struct Finder<'a> {
-        name: &'a str,
-        found: bool,
-    }
-    impl MutSelfWalker for Finder<'_> {
-        fn walk_identifier(&mut self, ident: &kcl_ast::ast::Identifier) {
-            if ident.names.len() == 1 && ident.names[0].node == self.name {
-                self.found = true;
-            }
-        }
-    }
-    let mut finder = Finder { name, found: false };
-    finder.walk_expr(expr);
-    finder.found
-}
-
-/// True when a `SchemaStmt` has a single constructor parameter typed as `str`.
-pub(crate) fn single_str_ctor_arg(schema_stmt: &SchemaStmt) -> Option<String> {
-    let args = schema_stmt.args.as_ref()?;
-    let [arg] = args.node.args.as_slice() else {
-        return None;
-    };
-    let [ty] = args.node.ty_list.as_slice() else {
-        return None;
-    };
-    let is_str = matches!(
-        ty.as_ref().map(|t| &t.node),
-        Some(Type::Basic(BasicType::Str))
-    );
-    is_str.then(|| arg.node.get_name())
+        .is_some_and(|args| !args.node.args.is_empty())
 }
 
 struct ReservedNameWalker<'a> {
@@ -625,19 +607,19 @@ impl ReservedNameWalker<'_> {
         );
     }
 
+    fn walk_entry(&mut self, entry: &ConfigEntry) {
+        if let Some(key) = config_key(entry)
+            && key.starts_with("__ael_")
+        {
+            let line = entry.key.as_ref().map_or(entry.value.line, |k| k.line);
+            self.reject(&key, line);
+        }
+        self.walk_expr(&entry.value.node);
+    }
+
     fn walk_entries(&mut self, items: &[NodeRef<ConfigEntry>]) {
         for entry in items {
-            if let Some(key) = config_key(&entry.node)
-                && key.starts_with("__ael_")
-            {
-                let line = entry
-                    .node
-                    .key
-                    .as_ref()
-                    .map_or(entry.node.value.line, |k| k.line);
-                self.reject(&key, line);
-            }
-            self.walk_expr(&entry.node.value.node);
+            self.walk_entry(&entry.node);
         }
     }
 }
@@ -697,6 +679,13 @@ impl MutSelfWalker for ReservedNameWalker<'_> {
         self.walk_entries(&config.items);
     }
 
+    fn walk_dict_comp(&mut self, dict_comp: &DictComp) {
+        self.walk_entry(&dict_comp.entry);
+        for generator in &dict_comp.generators {
+            self.walk_comp_clause(&generator.node);
+        }
+    }
+
     fn walk_config_if_entry_expr(&mut self, config: &ConfigIfEntryExpr) {
         self.walk_expr(&config.if_cond.node);
         self.walk_entries(&config.items);
@@ -725,6 +714,23 @@ struct IdOverrideWalker<'a> {
 impl MutSelfWalker for IdOverrideWalker<'_> {
     fn walk_schema_expr(&mut self, schema_expr: &SchemaExpr) {
         let name = schema_expr.name.node.get_name();
+        let has_id_arg = !schema_expr.args.is_empty()
+            || schema_expr
+                .kwargs
+                .iter()
+                .any(|kw| kw.node.arg.node.get_name() == "_id");
+        if self.hierarchy.is_core_entity_in(self.file, &name) && !has_id_arg {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    Rule::SpecSchema,
+                    format!("`{name}` requires an entity id constructor argument"),
+                )
+                .with_loc(Some(SourceLoc {
+                    file: self.file.to_path_buf(),
+                    line: schema_expr.name.line,
+                })),
+            );
+        }
         if self.hierarchy.seals_id_in(self.file, &name) {
             visit_config_key(&schema_expr.config.node, "id", &mut |entry| {
                 let line = entry.key.as_ref().map_or(entry.value.line, |k| k.line);
@@ -931,16 +937,17 @@ fn collect_waiver_list_spans(expr: &Expr, out: &mut Vec<(u64, u64)>) {
         Expr::List(list) => {
             for item in &list.elts {
                 match &item.node {
-                    Expr::ListIfItem(if_item) => {
-                        for nested in &if_item.exprs {
-                            out.push((nested.line, nested.end_line.max(nested.line)));
-                        }
-                        if let Some(orelse) = &if_item.orelse {
-                            collect_waiver_list_spans(&orelse.node, out);
-                        }
-                    }
+                    Expr::ListIfItem(_) => collect_waiver_list_spans(&item.node, out),
                     _ => out.push((item.line, item.end_line.max(item.line))),
                 }
+            }
+        }
+        Expr::ListIfItem(if_item) => {
+            for nested in &if_item.exprs {
+                out.push((nested.line, nested.end_line.max(nested.line)));
+            }
+            if let Some(orelse) = &if_item.orelse {
+                collect_waiver_list_spans(&orelse.node, out);
             }
         }
         Expr::Paren(paren) => collect_waiver_list_spans(&paren.expr.node, out),

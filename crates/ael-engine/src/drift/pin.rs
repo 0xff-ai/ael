@@ -415,7 +415,7 @@ pub(crate) fn compare_code_symbol_pin(
     let Some(pin) = pin else {
         return Some(AnchorPinStatus::Unavailable);
     };
-    let Some(entry) = pin.entities.get(entity) else {
+    let Some(entry) = pin.entry_for(entity, bound.graph()) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     let Some((_, pinned)) = bound.pinned_signature(entity, &entry.signatures, span) else {
@@ -439,7 +439,7 @@ pub(crate) fn compare_verifier_symbol_pin(
     let Some(pin) = pin else {
         return Some(AnchorPinStatus::Unavailable);
     };
-    let Some(entry) = pin.entities.get(entity) else {
+    let Some(entry) = pin.entry_for(entity, bound.graph()) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     let Some((_, pinned)) = bound.pinned_verifier(entity, &entry.verifier_symbols, span) else {
@@ -466,8 +466,7 @@ pub(crate) fn compare_verifier_file_pin(
         return Some(AnchorPinStatus::Unavailable);
     };
     let Some(entry) = pin
-        .entities
-        .get(entity)
+        .entry_for(entity, bound.graph())
         .and_then(|e| e.verifier_files.get(rel_path))
     else {
         return Some(AnchorPinStatus::Unpinned);

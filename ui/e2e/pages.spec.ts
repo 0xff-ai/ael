@@ -91,13 +91,17 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(sheet.getByRole('region', { name: /Boundaries of/ })).toBeVisible();
   await sheet.getByRole('button', { name: 'Show spec source' }).click();
-  await expect(sheet.locator('pre code').first()).toContainText('persistence');
+  await expect(sheet.locator('pre code[data-highlighted="true"]').first()).toContainText(
+    'persistence',
+  );
   await page.screenshot({ path: test.info().outputPath('redis-persistence.png') });
 
   await page.goto('./w/redis/e/operation.aof_flush');
   await doc.getByRole('button', { name: /^code/i }).click();
   await doc.getByRole('button', { name: 'Source', exact: true }).first().click();
-  await expect(doc.locator('pre code').first()).toContainText('ssize_t aofWrite(');
+  await expect(doc.locator('pre code[data-highlighted="true"]').first()).toContainText(
+    'ssize_t aofWrite(',
+  );
   await doc
     .getByRole('link', { name: /^src\/\s*aof\.c:/ })
     .first()
@@ -106,6 +110,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   // A line link opens the file's source at those lines; the edit contract is one switch away.
   const pane = doc.getByTestId('source-pane');
   await expect(pane.locator('[data-selected]').first()).toBeInViewport();
+  await expect(pane).toHaveAttribute('data-highlighted', 'true');
   await doc.getByRole('button', { name: 'Edit contract', exact: true }).click();
   await expect(doc.getByTestId('edit-contract')).toBeVisible();
   await page.goto('./w/redis/file/no-such-demo-file.c');
@@ -132,6 +137,8 @@ test('the File explorer is the workspace tree, follows the URL theme and opens a
   const files = page.getByRole('navigation', { name: 'Files' });
   const tree = files.getByRole('tree');
   await expect(tree).toHaveCSS('color-scheme', 'light');
+  const ink = () => tree.evaluate((el) => getComputedStyle(el).color);
+  const light = await ink();
   const row = files.getByRole('treeitem', { name: 'pager.c', exact: true });
 
   // The filter hides what does not match; a file opens its page.
@@ -148,6 +155,7 @@ test('the File explorer is the workspace tree, follows the URL theme and opens a
   await page.goto('./w/sqlite/file/src/pager.c?order=file&theme=dark');
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(tree).toHaveCSS('color-scheme', 'dark');
+  await expect.poll(ink).not.toBe(light);
   await expect(row).toHaveAttribute('aria-selected', 'true');
 });
 
@@ -183,6 +191,7 @@ test('the Source viewer reads a long file whole, its range marked and its anchor
   await expect(pane.locator('[data-line="3695"]')).toHaveAttribute('data-selected', 'true');
   await expect(pane.locator('[data-line="3741"]')).toHaveAttribute('data-selected', 'true');
   await expect(pane.locator('[data-line="3694"]')).not.toHaveAttribute('data-selected', 'true');
+  await expect(pane).toHaveAttribute('data-highlighted', 'true');
 
   // The binding's band: its entity, how it binds, what for.
   const symbol = 'src::pager::sqlite3PagerSetFlags';
@@ -252,7 +261,7 @@ test('the source pane stays where the reader put it', async ({ page }) => {
 test('findings sit on their lines; the tree marks the file and opens by keyboard', async ({
   page,
 }) => {
-  // The snapshots carry no located finding: give pager.c one.
+  // The snapshots carry no located finding or dirty anchor: give pager.c one of each.
   await page.route('**/demo-data/w/sqlite/check.json', async (route) => {
     const json = await (await route.fetch()).json();
     json.diagnostics = [
@@ -266,6 +275,14 @@ test('findings sit on their lines; the tree marks the file and opens by keyboard
         fix_in_code: '',
       },
     ];
+    await route.fulfill({ json });
+  });
+  await page.route('**/demo-data/w/sqlite/anchors.json', async (route) => {
+    const json: { file: string; dirty: boolean }[] = await (await route.fetch()).json();
+    const pagerAnchor = json.find((anchor) => anchor.file === 'src/pager.c');
+    if (pagerAnchor !== undefined) {
+      pagerAnchor.dirty = true;
+    }
     await route.fulfill({ json });
   });
   await page.goto('./w/sqlite/file/src/pager.c?theme=light&order=file&marks=health#L619-L706');
@@ -282,7 +299,7 @@ test('findings sit on their lines; the tree marks the file and opens by keyboard
 
   // The tree marks the file with the hazard; arrows move, Enter opens.
   const files = page.getByRole('navigation', { name: 'Files' });
-  const row = files.getByRole('treeitem', { name: /^pager\.c\b.*\b1\b/ });
+  const row = files.getByRole('treeitem', { name: /^pager\.c\b(?=.*\b1\b)(?=.*modified)/ });
   await expect(row).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('git-lane.png') });
   await files.getByPlaceholder('Filter files').fill('pager.h');

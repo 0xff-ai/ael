@@ -57,21 +57,23 @@ impl SpecTree {
         let ael_dir = repo_root.join(".ael");
         let source = ael_ast::DirSource::new(repo_root);
         let mut entries = BTreeMap::new();
-        let walk = WalkDir::new(&ael_dir)
+        let mut walk = WalkDir::new(&ael_dir)
             .follow_root_links(false)
             .min_depth(1)
             .into_iter()
-            .filter_entry(|e| {
-                e.depth() != 1 || e.file_name() != GEN_DIR || e.file_type().is_symlink()
-            });
-        for entry in walk {
+            .filter_entry(|e| e.depth() != 1 || e.file_name() != GEN_DIR || is_entry_redirect(e));
+        while let Some(entry) = walk.next() {
             let entry = entry.with_context(|| format!("walking `{}`", ael_dir.display()))?;
             let relative = entry.path().strip_prefix(&ael_dir)?;
             let path = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(relative)?)
                 .into_owned();
             let kind = entry.file_type();
-            let (kind, data) = if kind.is_symlink() {
-                let target = fs::read_link(entry.path())?;
+            let redirect = is_entry_redirect(&entry);
+            if redirect && kind.is_dir() {
+                walk.skip_current_dir();
+            }
+            let (kind, data) = if redirect {
+                let target = fs::read_link(entry.path()).unwrap_or_default();
                 (
                     EntryKind::Link,
                     target.as_os_str().as_encoded_bytes().to_vec(),
@@ -210,4 +212,16 @@ fn portable_name(path: &BStr) -> Option<&str> {
     path.to_str()
         .ok()
         .filter(|name| is_safe_relative_path(Path::new(name)))
+}
+
+fn is_entry_redirect(entry: &walkdir::DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        entry.file_type().is_symlink()
+            || fs::symlink_metadata(entry.path()).is_ok_and(|meta| ael_kcl::is_redirect(&meta))
+    }
+    #[cfg(not(windows))]
+    {
+        entry.file_type().is_symlink()
+    }
 }
