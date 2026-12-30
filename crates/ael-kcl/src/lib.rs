@@ -2,7 +2,6 @@
 
 mod anchors;
 mod binds;
-mod cache;
 mod codegen;
 mod compiler;
 mod discovery;
@@ -24,13 +23,16 @@ pub use codegen::{ONTOLOGY_FILES, PACK_FILES};
 pub use compiler::{
     InitReport, has_authored_files, init_workspace, init_workspace_with_ignores,
     load_ignore_patterns, load_workspace, load_workspace_from_ael_dir, load_workspace_with_timeout,
-    render_manifest,
+    prepare_for_editors, render_manifest,
 };
 pub use layout::KclManifest;
 pub use schema_doc::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
     OntologyReference, SchemaDoc, TypeAliasDoc, load_ontology_reference,
 };
+
+/// Hash of everything that decides how a specification compiles, apart from the specification.
+pub const COMPILER_HASH: &str = env!("AEL_KCL_COMPILER_HASH");
 
 /// A classified KCL workspace failure, available through `anyhow::Error::downcast_ref`.
 #[derive(Debug)]

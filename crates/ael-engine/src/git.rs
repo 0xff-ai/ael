@@ -1,7 +1,6 @@
 //! Shared Git domain types (`GitRev`, `DiffTarget`) and pure-Rust `gix` repository helpers.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -20,10 +19,11 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
-use tempfile::TempDir;
 
+use crate::compile_cache;
 use crate::error::{EngineError, EngineResult, is_empty_workspace};
 use crate::spec_fs::PINS_FILENAME;
+use crate::spec_tree::SpecTree;
 
 #[nutype::nutype(
     sanitize(trim),
@@ -1055,28 +1055,6 @@ impl<'a> GitRepo<'a> {
         Self::read_pins_in_tree(&tree, rev.as_str())
     }
 
-    /// Read `.ael/ael.pins` from an `.ael/` Git tree with the same validation and legacy-lock
-    /// diagnostics as [`crate::spec_fs::SpecDir::read_pins`].
-    pub(crate) fn read_check_pins_in_tree(ael_tree: &gix::Tree<'_>) -> Result<Option<Pinfile>> {
-        if let Some(entry) = ael_tree.lookup_entry_by_path(PINS_FILENAME)? {
-            anyhow::ensure!(
-                entry.mode().is_blob(),
-                "ael.pins must be a regular file inside .ael/"
-            );
-            let blob = entry.object()?;
-            return crate::spec_fs::parse_pinfile(std::str::from_utf8(&blob.data)?)
-                .map(Some)
-                .with_context(|| format!("parsing `{}`", crate::spec_fs::PINS_REL_PATH));
-        }
-        if ael_tree
-            .lookup_entry_by_path(crate::spec_fs::LEGACY_PINS_FILENAME)?
-            .is_some()
-        {
-            return Err(crate::spec_fs::UnmigratedLegacyLock.into());
-        }
-        Ok(None)
-    }
-
     /// Build an in-memory [`SourceSnapshot`] for `check` evaluation against a committed Git tree,
     /// capturing bound `VerifierRef::File` blobs, out-of-scope `CodeRef::File` targets, and any
     /// mixed-owner source files directly from the Git object database.
@@ -1543,20 +1521,17 @@ impl<'a> GitRepo<'a> {
         })
     }
 
-    /// Export `.ael/` at `rev` directly from the Git object database into `temp` and compile it.
+    /// Compile the `.ael/` committed at `rev`.
     pub(crate) fn compile_revision_str(&self, rev: &str) -> Result<Workspace> {
         let repo = self.open_repo()?;
         let Some(ael_tree) = self.ael_tree(&repo, rev)? else {
             return Ok(Workspace::default());
         };
 
-        let temp = TempDir::new().context("creating temp dir for `.ael/` revision export")?;
-        let ael_dir = temp.path().join(".ael");
-        export_tree_to_dir(&repo, &ael_tree, &ael_dir)
-            .with_context(|| format!("exporting `.ael/` at revision `{rev}`"))?;
+        let spec = SpecTree::read_commit(&repo, &ael_tree)?;
 
         // An `.ael/` with no authored `.k` file has no model, the same as no `.ael/` at all.
-        match ael_kcl::load_workspace_from_ael_dir(&ael_dir) {
+        match compile_cache::load(&spec) {
             Err(err) if is_empty_workspace(&err) => Ok(Workspace::default()),
             Err(err) => Err(anyhow::Error::new(RevisionCompileError(err))),
             Ok(workspace) => Ok(workspace),
@@ -1800,41 +1775,6 @@ fn normalized_text_bytes_equal(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
 
 fn diff_optional_bytes(old_bytes: Option<&[u8]>, new_bytes: Option<&[u8]>) -> ChangedLines {
     diff_text_lines(old_bytes.unwrap_or_default(), new_bytes.unwrap_or_default())
-}
-
-fn export_tree_to_dir(repo: &gix::Repository, tree: &gix::Tree<'_>, dest_dir: &Path) -> Result<()> {
-    fs::create_dir_all(dest_dir)?;
-    let entries = tree
-        .traverse()
-        .breadthfirst
-        .files()
-        .context("traversing Git tree")?;
-
-    for entry in entries {
-        let rel_str = std::str::from_utf8(entry.filepath.as_ref())?;
-        let rel_path = Path::new(rel_str);
-        anyhow::ensure!(
-            is_safe_relative_path(rel_path),
-            "invalid tree path {rel_str:?}"
-        );
-        let out_path = dest_dir.join(rel_path);
-        if entry.mode.is_tree() {
-            fs::create_dir_all(&out_path)?;
-            continue;
-        }
-        anyhow::ensure!(
-            entry.mode.is_blob(),
-            "expected regular file in spec tree: {}",
-            entry.filepath
-        );
-        if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let obj = repo.find_object(entry.oid)?;
-        fs::write(&out_path, &obj.data)?;
-    }
-
-    Ok(())
 }
 
 pub(crate) fn is_safe_relative_path(path: &Path) -> bool {
@@ -2116,6 +2056,10 @@ impl GitRepo<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
     use super::*;
 
     #[test]

@@ -14,7 +14,7 @@ pub(crate) fn load(
     ael_dir: &std::path::Path,
     _timeout: Duration,
 ) -> anyhow::Result<ael_model::Workspace> {
-    crate::cache::load(ael_dir)
+    crate::compiler::compile_dir(ael_dir)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,7 +30,7 @@ mod native {
     use ael_model::Workspace;
     use anyhow::Context as _;
 
-    use crate::{KclError, cache};
+    use crate::{KclError, compiler::compile_dir};
 
     // KCL cannot be interrupted inside evaluation. Bound the number of threads that may
     // outlive their callers, and charge admission time to the same deadline.
@@ -64,7 +64,7 @@ mod native {
 
     pub(crate) fn load(ael_dir: &Path, timeout: Duration) -> anyhow::Result<Workspace> {
         if timeout.is_zero() {
-            return cache::load(ael_dir);
+            return compile_dir(ael_dir);
         }
         let started = Instant::now();
         let timeout_error = || KclError::CompileTimeout { timeout };
@@ -79,7 +79,7 @@ mod native {
             .name("ael-kcl".into())
             .spawn(move || {
                 let _slot = slot;
-                let _ = send.send(cache::load(&ael_dir));
+                let _ = send.send(compile_dir(&ael_dir));
             })
             .context("starting KCL compiler thread")?;
         match receive.recv_timeout(timeout.saturating_sub(started.elapsed())) {

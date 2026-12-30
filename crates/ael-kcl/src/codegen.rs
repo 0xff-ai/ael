@@ -264,7 +264,6 @@ impl WorkspaceLayout {
             gen_dir,
             enabled_packs,
             deps,
-            portable: false,
         })
     }
 
@@ -329,7 +328,7 @@ impl WorkspaceLayout {
     }
 }
 
-pub(crate) fn resolve_contained_dep_path(
+fn resolve_contained_dep_path(
     canonical_ael_dir: &Path,
     name: &str,
     dep_path: &Path,
@@ -368,7 +367,7 @@ pub(crate) fn resolve_contained_dep_path(
 
 impl KclManifest {
     /// Whether the compiler owns `.gen/ael` and `.gen/packs`.
-    pub(crate) fn materialized_gen_dirs(&self, enabled_packs: &BTreeSet<PackId>) -> (bool, bool) {
+    fn materialized_gen_dirs(&self, enabled_packs: &BTreeSet<PackId>) -> (bool, bool) {
         let generated = |name: &str| {
             self.dependencies
                 .get(name)
@@ -382,7 +381,7 @@ impl KclManifest {
     }
 }
 
-pub(crate) fn is_gen_subpath(path: &Path, subdir: &str) -> bool {
+fn is_gen_subpath(path: &Path, subdir: &str) -> bool {
     let parts: Vec<&str> = path
         .components()
         .filter_map(|c| match c {

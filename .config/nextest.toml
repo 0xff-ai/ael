@@ -1,4 +1,14 @@
 # Repository configuration for `cargo-nextest` (`cargo nextest run --workspace`).
+experimental = ["setup-scripts"]
+
+# Compiled specs go below `target/` instead of the developer's cache directory.
+[scripts.setup.test-cache]
+command = 'sh -c "echo XDG_CACHE_HOME=$PWD/target/test-cache >> $NEXTEST_ENV"'
+
+[[profile.default.scripts]]
+platform = "cfg(unix)"
+filter = "all()"
+setup = "test-cache"
 
 [profile.default]
 test-threads = "num-cpus"
