@@ -137,7 +137,7 @@ function InlineEntity({
           aria-label={`Fold ${title.text}`}
           title={`Fold ${title.text}`}
           onClick={onClose}
-          className="touch-hit flex size-5 shrink-0 items-center justify-center text-tertiary hover:text-ink"
+          className="touch-hit -m-0.5 flex size-6 shrink-0 items-center justify-center text-tertiary hover:text-ink"
         >
           <XIcon size={12} aria-hidden />
         </button>

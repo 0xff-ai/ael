@@ -58,7 +58,7 @@ export function EditContractView({ batch }: { batch: EditContractBatch }) {
           {item.status === 'ok' ? (
             <FileContract file={item.file} contract={item.contract} />
           ) : (
-            <p role="status" className="t-body wrap-anywhere">
+            <p role="alert" className="t-body wrap-anywhere">
               {item.error.message}
             </p>
           )}

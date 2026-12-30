@@ -138,7 +138,7 @@ function JumpPanel({
         </div>
         <Glide source="highlighted" fill="bg-selection" className="overflow-hidden">
           <Autocomplete.List
-            className="overflow-y-auto pb-1 empty:pb-0"
+            className="overflow-y-auto overscroll-contain pb-1 empty:pb-0"
             style={{ maxHeight: row * VISIBLE_ROWS + 4 }}
           >
             {(item: JumpItem) => (
