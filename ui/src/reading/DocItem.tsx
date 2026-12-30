@@ -58,6 +58,26 @@ const BLEED: Record<ItemStyle, string> = {
   bullet: '-mx-3 -my-1.5 px-3 py-1.5',
 };
 
+function titleClassOf(lead: 2 | 3 | 4 | undefined, mono: boolean): string {
+  if (lead === undefined) {
+    return mono ? ITEM_TITLE_MONO : ITEM_TITLE;
+  }
+  return LEAD_TITLE[lead][mono ? 1 : 0];
+}
+
+function headingOf(lead: 2 | 3 | 4 | undefined, titleButton: ReactNode): ReactNode {
+  switch (lead) {
+    case 2:
+      return <h2 className="inline">{titleButton}</h2>;
+    case 3:
+      return <h3 className="inline">{titleButton}</h3>;
+    case 4:
+      return <h4 className="inline">{titleButton}</h4>;
+    default:
+      return titleButton;
+  }
+}
+
 export function DocItem({
   detail,
   style,
@@ -71,12 +91,7 @@ export function DocItem({
   const { entity } = detail;
   const key = keyOf(entity.key);
   const title = titleOf(entity);
-  const titleType =
-    lead !== undefined
-      ? LEAD_TITLE[lead][title.mono ? 1 : 0]
-      : title.mono
-        ? ITEM_TITLE_MONO
-        : ITEM_TITLE;
+  const titleType = titleClassOf(lead, title.mono);
 
   const titleButton = (
     <button
@@ -90,16 +105,7 @@ export function DocItem({
       </span>
     </button>
   );
-  const heading =
-    lead === 2 ? (
-      <h2 className="inline">{titleButton}</h2>
-    ) : lead === 3 ? (
-      <h3 className="inline">{titleButton}</h3>
-    ) : lead === 4 ? (
-      <h4 className="inline">{titleButton}</h4>
-    ) : (
-      titleButton
-    );
+  const heading = headingOf(lead, titleButton);
 
   // References and digest parts stay clickable above the stretched title area.
   const bodyEl =

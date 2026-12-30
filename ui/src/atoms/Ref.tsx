@@ -114,13 +114,13 @@ function RefLink({
       </a>
     );
   }
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    triggerProps.onClick?.(e);
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    triggerProps.onClick?.(event);
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
       return;
     }
     if (handler.open?.(key) === true) {
-      e.preventDefault();
+      event.preventDefault();
     }
   };
   return (
@@ -157,10 +157,10 @@ function Peek({ detail }: { detail: ShowEntityDetail }) {
         </div>
       </div>
       <p className="t-body line-clamp-3">{entity.statement}</p>
-      {peekFacts(detail, graph).map((f) => (
-        <div key={f.field} className={PAIR}>
-          <span className={`t-label ${PAIR_LABEL}`}>{f.field}</span>
-          <span className={f.mono ? 't-mono' : 't-body'}>{f.value}</span>
+      {peekFacts(detail, graph).map((fact) => (
+        <div key={fact.field} className={PAIR}>
+          <span className={`t-label ${PAIR_LABEL}`}>{fact.field}</span>
+          <span className={fact.mono ? 't-mono' : 't-body'}>{fact.value}</span>
         </div>
       ))}
     </div>

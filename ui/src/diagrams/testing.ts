@@ -5,12 +5,12 @@ export * from './measurer';
 /** What a drawing reads of a workspace's graph: keys, bodies, edges and tradeoffs, no locations. */
 const drawnFacts = (ws: string): string =>
   JSON.stringify(
-    fixtureGraph(ws).all.map((d) => [
-      d.entity.key,
-      d.entity.body,
-      d.outgoing,
-      d.incoming,
-      d.tradeoffs,
+    fixtureGraph(ws).all.map((detail) => [
+      detail.entity.key,
+      detail.entity.body,
+      detail.outgoing,
+      detail.incoming,
+      detail.tradeoffs,
     ]),
   );
 

@@ -23,14 +23,14 @@ export function MarkdownView({ markdown, files }: MarkdownViewProps) {
   const sections = markdownSections(parseMarkdown(markdown));
   return (
     <div className={`${PAIRS} flex flex-col gap-6`}>
-      {sections.map((s) => (
+      {sections.map((section) => (
         // `##` titles are unique in a report; the untitled head comes first.
         <section
-          key={s.title ?? ''}
-          className={`flex flex-col gap-1.5 ${s.title === null ? '' : 'border-resting border-t pt-3'}`}
+          key={section.title ?? ''}
+          className={`flex flex-col gap-1.5 ${section.title === null ? '' : 'border-resting border-t pt-3'}`}
         >
-          {s.title !== null && <h2 className="t-caps">{s.title}</h2>}
-          <Blocks blocks={s.blocks} files={files} />
+          {section.title !== null && <h2 className="t-caps">{section.title}</h2>}
+          <Blocks blocks={section.blocks} files={files} />
         </section>
       ))}
     </div>
@@ -46,21 +46,21 @@ function Blocks({
 }) {
   const out: ReactNode[] = [];
   let snippetAt: { file: string; start: number } | undefined;
-  blocks.forEach((b, i) => {
+  blocks.forEach((block, i) => {
     const key = i;
-    switch (b.kind) {
+    switch (block.kind) {
       case 'blank':
         return;
       case 'heading': {
         // `#### `anchor` (`file:12-40`)`: the location of the snippet below.
-        const loc = parseSpans(b.text)
+        const loc = parseSpans(block.text)
           .flatMap((s) => (s.kind === 'code' ? [locationOf(s.text)] : []))
           .find((l) => l !== null);
         snippetAt = loc === undefined || loc === null ? undefined : loc;
-        const cls = b.level === 1 ? 't-subtitle' : b.level === 3 ? 't-label pt-2' : 't-mono-s pt-1';
+        const cls = HEADING_CLASS[block.level];
         out.push(
-          <MarkdownHeading key={key} level={b.level} className={cls}>
-            <Spans text={b.text} files={files} />
+          <MarkdownHeading key={key} level={block.level} className={cls}>
+            <Spans text={block.text} files={files} />
           </MarkdownHeading>,
         );
         return;
@@ -68,17 +68,17 @@ function Blocks({
       case 'field':
         out.push(
           <p key={key} className={`${PAIR} @min-[480px]:items-baseline`}>
-            <span className={`t-label ${PAIR_LABEL}`}>{b.label}</span>
+            <span className={`t-label ${PAIR_LABEL}`}>{block.label}</span>
             <span className="t-body min-w-0">
-              <Spans text={b.text} files={files} />
+              <Spans text={block.text} files={files} />
             </span>
           </p>,
         );
         return;
       case 'item':
         out.push(
-          <p key={key} className="t-body flex gap-2" style={{ paddingLeft: b.depth * 18 }}>
-            {b.depth === 0 ? (
+          <p key={key} className="t-body flex gap-2" style={{ paddingLeft: block.depth * 18 }}>
+            {block.depth === 0 ? (
               <span aria-hidden className="text-tertiary">
                 –
               </span>
@@ -86,19 +86,19 @@ function Blocks({
               <span aria-hidden className="mt-[9px] size-[3px] shrink-0 bg-tertiary" />
             )}
             <span className="min-w-0">
-              <Spans text={b.text} files={files} />
+              <Spans text={block.text} files={files} />
             </span>
           </p>,
         );
         return;
       case 'code': {
-        const lines = b.body.split('\n');
+        const lines = block.body.split('\n');
         out.push(
           <div key={key} className="bg-panel px-3 py-2">
             {snippetAt !== undefined ? (
               <SourceLines file={snippetAt.file} start={snippetAt.start} lines={lines} />
             ) : (
-              <pre className="t-mono-s overflow-x-auto whitespace-pre">{b.body}</pre>
+              <pre className="t-mono-s overflow-x-auto whitespace-pre">{block.body}</pre>
             )}
           </div>,
         );
@@ -108,27 +108,36 @@ function Blocks({
       case 'note':
         out.push(
           <p key={key} className="t-note">
-            <Spans text={b.text} files={files} />
+            <Spans text={block.text} files={files} />
           </p>,
         );
         return;
       case 'quote':
         out.push(
           <p key={key} className="t-body border-ink border-l-[3px] pl-3">
-            <Spans text={b.text} files={files} />
+            <Spans text={block.text} files={files} />
           </p>,
         );
         return;
       case 'text':
         out.push(
           <p key={key} className="t-body whitespace-pre-wrap">
-            <Spans text={b.text} files={files} />
+            <Spans text={block.text} files={files} />
           </p>,
         );
     }
   });
   return <>{out}</>;
 }
+
+const HEADING_CLASS = {
+  1: 't-subtitle',
+  2: 't-mono-s pt-1',
+  3: 't-label pt-2',
+  4: 't-mono-s pt-1',
+} as const;
+
+const HEADING_TAG_LEVEL = { 1: 2, 2: 3, 3: 4, 4: 5 } as const;
 
 /** A heading of the payload, one level under the page's own (`#` is an h2 here). */
 function MarkdownHeading({
@@ -140,16 +149,8 @@ function MarkdownHeading({
   className: string;
   children: ReactNode;
 }) {
-  if (level === 1) {
-    return <h2 className={className}>{children}</h2>;
-  }
-  if (level === 2) {
-    return <h3 className={className}>{children}</h3>;
-  }
-  if (level === 3) {
-    return <h4 className={className}>{children}</h4>;
-  }
-  return <h5 className={className}>{children}</h5>;
+  const Tag = `h${HEADING_TAG_LEVEL[level]}` as const;
+  return <Tag className={className}>{children}</Tag>;
 }
 
 const BADGE_TONE: [RegExp, StampTone][] = [
@@ -166,10 +167,10 @@ function Badge({ text }: { text: string }) {
 function Spans({ text, files }: { text: string; files: ReadonlySet<string> }) {
   return (
     <>
-      {parseSpans(text).map((s, i) => (
+      {parseSpans(text).map((span, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: spans of one line, in order
         <Fragment key={i}>
-          <SpanView span={s} files={files} />
+          <SpanView span={span} files={files} />
         </Fragment>
       ))}
     </>

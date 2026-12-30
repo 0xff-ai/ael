@@ -6,13 +6,13 @@ interface Meter {
   fraction?: number;
 }
 
-const n = (x: number) => x.toLocaleString('en-US');
+const formatCount = (count: number) => count.toLocaleString('en-US');
 
 /** A spec-only workspace indexes no source: 0 / 0 has no bar. */
-export function coverageMeter(c: CoverageSummary): Meter {
-  const total = c.total_public_symbols;
+export function coverageMeter(coverage: CoverageSummary): Meter {
+  const total = coverage.total_public_symbols;
   return {
-    text: `${n(c.modeled_public_symbols)} / ${n(total)}`,
-    fraction: total === 0 ? undefined : c.modeled_public_symbols / total,
+    text: `${formatCount(coverage.modeled_public_symbols)} / ${formatCount(total)}`,
+    fraction: total === 0 ? undefined : coverage.modeled_public_symbols / total,
   };
 }

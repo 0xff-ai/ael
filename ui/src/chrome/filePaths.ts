@@ -2,6 +2,7 @@
 // entities are declared, what `impl.Bind` anchors and names as verifiers, what the scan read), each
 // path once and sorted; which of them Git or the diff has changed; how many findings each has.
 import type { GitStatusEntry } from '@pierre/trees';
+import { match, P } from 'ts-pattern';
 import { keyOf } from '../ael/keys';
 import type { DiffMark } from '../ael/marks';
 import { isGlobPattern } from '../ael/paths';
@@ -27,23 +28,22 @@ export function filePath(raw: string): string | null {
 }
 
 /** A file named by a binding target, or none when the target names symbols or packages. */
-function refFiles(r: { kind: string; path?: string; pattern?: string }): string[] {
-  if (r.kind === 'file') {
-    return r.path === undefined ? [] : [r.path];
-  }
-  if (r.kind === 'glob') {
-    return r.pattern === undefined || isGlobPattern(r.pattern) ? [] : [r.pattern];
-  }
-  return [];
+function refFiles(target: { kind: string; path?: string; pattern?: string }): string[] {
+  return match(target)
+    .with({ kind: 'file', path: P.string }, ({ path }) => [path])
+    .with({ kind: 'glob', pattern: P.string }, ({ pattern }) =>
+      isGlobPattern(pattern) ? [] : [pattern],
+    )
+    .otherwise(() => []);
 }
 
 /** The files the graph names: declarations, and the bindings' code and verifiers. */
 function graphFiles(details: readonly ShowEntityDetail[]): string[] {
-  return details.flatMap((d) => {
-    const b = d.impl_binding;
+  return details.flatMap((detail) => {
+    const binding = detail.impl_binding;
     return [
-      ...(d.entity.loc === undefined ? [] : [d.entity.loc.file]),
-      ...[...(b?.code ?? []), ...(b?.verifiers ?? [])].flatMap(refFiles),
+      ...(detail.entity.loc === undefined ? [] : [detail.entity.loc.file]),
+      ...[...(binding?.code ?? []), ...(binding?.verifiers ?? [])].flatMap(refFiles),
     ];
   });
 }
@@ -88,15 +88,15 @@ export function fileStatuses(
 ): GitStatusEntry[] {
   const known = new Set(paths);
   const status = new Map<string, GitStatusEntry['status']>();
-  for (const a of anchors) {
-    if (a.dirty && known.has(a.file)) {
-      status.set(a.file, 'modified');
+  for (const anchor of anchors) {
+    if (anchor.dirty && known.has(anchor.file)) {
+      status.set(anchor.file, 'modified');
     }
   }
   if (diff !== undefined) {
-    for (const d of details) {
-      const change = diff.get(keyOf(d.entity.key));
-      const file = d.entity.loc?.file;
+    for (const detail of details) {
+      const change = diff.get(keyOf(detail.entity.key));
+      const file = detail.entity.loc?.file;
       if (change === undefined || file === undefined || !known.has(file)) {
         continue;
       }
@@ -117,11 +117,11 @@ export function findingsByFile(
   diagnostics: readonly Pick<AgentDiagnostic, 'loc'>[],
 ): Map<string, number> {
   const out = new Map<string, number>();
-  for (const d of diagnostics) {
-    if (d.loc === null) {
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.loc === null) {
       continue;
     }
-    out.set(d.loc.file, (out.get(d.loc.file) ?? 0) + 1);
+    out.set(diagnostic.loc.file, (out.get(diagnostic.loc.file) ?? 0) + 1);
   }
   return out;
 }

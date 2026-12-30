@@ -64,10 +64,10 @@ export function ruleGroup(findings: AgentDiagnostic[]): RuleGroup {
     severity: first.severity,
     fix: sharedFix ? first.fix_in_code : undefined,
     governing: sharedGoverning ? first.governing_decisions : undefined,
-    items: findings.map((d) => ({
-      d,
-      fix: sharedFix ? undefined : d.fix_in_code,
-      governing: sharedGoverning ? undefined : d.governing_decisions,
+    items: findings.map((diagnostic) => ({
+      d: diagnostic,
+      fix: sharedFix ? undefined : diagnostic.fix_in_code,
+      governing: sharedGoverning ? undefined : diagnostic.governing_decisions,
     })),
   };
 }

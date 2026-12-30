@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { match, P } from 'ts-pattern';
 import {
   checkQuery,
   gitQuery,
@@ -110,11 +111,19 @@ const readSpecWidth = (): number => {
 };
 
 /** Sections flattened to their entity runs: the sidemap's rows and gaps. */
-function runsOf(sections: readonly Section[]): ShowEntityDetail[][] {
-  return sections.flatMap((s) => {
-    const own = [...(s.lead === undefined ? [] : [s.lead]), ...s.items];
-    return [...(own.length > 0 ? [own] : []), ...runsOf(s.sections)];
+function runsOf(sectionList: readonly Section[]): ShowEntityDetail[][] {
+  return sectionList.flatMap((section) => {
+    const own = [...(section.lead === undefined ? [] : [section.lead]), ...section.items];
+    return [...(own.length > 0 ? [own] : []), ...runsOf(section.sections)];
   });
+}
+
+/** The shell keys' `along`: `'page'` while a page is open, `'place'` in a place view, else none. */
+function alongOf(pageKey: string | undefined, inPlaceView: boolean): 'page' | 'place' | undefined {
+  if (pageKey !== undefined) {
+    return 'page';
+  }
+  return inPlaceView ? 'place' : undefined;
 }
 
 function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<string>): Subject {
@@ -122,28 +131,24 @@ function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<strin
   const pathname = useLocation({ select: (l) => l.pathname });
   const base = `/w/${encodeURIComponent(ws)}`;
   const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
-  if (params.key !== undefined && rest.startsWith('/e/')) {
-    return { kind: 'entity', key: params.key };
-  }
-  if (rest.startsWith('/file/')) {
-    return { kind: 'file', path: params._splat ?? '' };
-  }
-  if (rest === '/change') {
-    return { kind: 'change' };
-  }
-  if (rest === '/check') {
-    return { kind: 'check' };
-  }
-  return {
-    kind: 'system',
-    view:
-      search.view === 'read' ||
-      search.view === 'graph' ||
-      search.view === 'spec' ||
-      (search.view !== undefined && extraIds.has(search.view))
-        ? search.view
-        : 'overview',
-  };
+  const isView =
+    search.view === 'read' ||
+    search.view === 'graph' ||
+    search.view === 'spec' ||
+    (search.view !== undefined && extraIds.has(search.view));
+  return match({ rest, key: params.key })
+    .returnType<Subject>()
+    .with({ rest: P.string.startsWith('/e/'), key: P.string }, ({ key }) => ({
+      kind: 'entity',
+      key,
+    }))
+    .with({ rest: P.string.startsWith('/file/') }, () => ({
+      kind: 'file',
+      path: params._splat ?? '',
+    }))
+    .with({ rest: '/change' }, () => ({ kind: 'change' }))
+    .with({ rest: '/check' }, () => ({ kind: 'check' }))
+    .otherwise(() => ({ kind: 'system', view: (isView && search.view) || 'overview' }));
 }
 
 export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
@@ -235,8 +240,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     ws,
     sequence,
     current,
-    along:
-      pageKey !== undefined ? 'page' : mapView || documentView || specView ? 'place' : undefined,
+    along: alongOf(pageKey, mapView || documentView || specView),
     onPlace: show,
     openJump,
     toggleExplorer: single ? toggleExplorer : undefined,
@@ -396,9 +400,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
         id="page"
         data-scroll-restoration-id="page"
         tabIndex={-1}
-        onPointerDown={(e) => {
-          if (scroller !== null && e.target instanceof Element) {
-            anchor.current = anchorOf(e.target, scroller);
+        onPointerDown={(event) => {
+          if (scroller !== null && event.target instanceof Element) {
+            anchor.current = anchorOf(event.target, scroller);
           }
         }}
         className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
@@ -445,8 +449,8 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                     to: '/w/$ws',
                     params: { ws: next },
                     search: (prev) => {
-                      const { theme, marks } = shellSearch.parse(prev);
-                      return { theme, marks };
+                      const { theme, marks: keptMarks } = shellSearch.parse(prev);
+                      return { theme, marks: keptMarks };
                     },
                   })
                 }
@@ -468,9 +472,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
             <div
               style={{ height: `calc(100dvh - ${40 + PERSPECTIVES}px)` }}
               className="splits flex"
-              onPointerDownCapture={(e) => {
-                if (e.target instanceof Element && e.target.classList.contains('sash')) {
-                  e.preventDefault();
+              onPointerDownCapture={(event) => {
+                if (event.target instanceof Element && event.target.classList.contains('sash')) {
+                  event.preventDefault();
                 }
               }}
             >

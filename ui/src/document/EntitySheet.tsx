@@ -65,9 +65,9 @@ function ProseGroup({ label, text }: { label: string; text: string }) {
 function FieldTable({ rows }: { rows: FieldRow[] }) {
   return (
     <Rows>
-      {rows.map((r) => (
-        <Row key={r.field} label={fieldLabel(r.field)}>
-          <FieldValue field={r.field} value={r.value} />
+      {rows.map((row) => (
+        <Row key={row.field} label={fieldLabel(row.field)}>
+          <FieldValue field={row.field} value={row.value} />
         </Row>
       ))}
     </Rows>
@@ -101,8 +101,12 @@ export function EntitySheet({
       {entity.rationale !== undefined && !section?.drawsRationale && (
         <ProseGroup label="rationale" text={entity.rationale} />
       )}
-      {fields.prose.map((p) => (
-        <ProseGroup key={p.field} label={fieldLabel(p.field)} text={p.text} />
+      {fields.prose.map((proseItem) => (
+        <ProseGroup
+          key={proseItem.field}
+          label={fieldLabel(proseItem.field)}
+          text={proseItem.text}
+        />
       ))}
       {fields.table.length > 0 && (
         <div className="pt-6">

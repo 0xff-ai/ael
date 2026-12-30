@@ -12,6 +12,7 @@ import {
 } from '@phosphor-icons/react';
 import type { KeyboardEvent } from 'react';
 import { useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import { ownerOf } from '../ael/body';
 import { titleOf } from '../ael/title';
 import { Glide, KindIcon, kindLabel, layerText, useScope } from '../atoms';
@@ -88,17 +89,23 @@ function JumpPanel({
 
   // Base UI answers Enter with a synthetic click that carries no modifier keys, so the
   // page variant is taken here, before Base UI sees the key.
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void }) => {
-    if (e.key === 'Escape' && onDismiss !== undefined) {
-      e.preventBaseUIHandler();
+  const onKeyDown = (
+    event: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void },
+  ) => {
+    if (event.key === 'Escape' && onDismiss !== undefined) {
+      event.preventBaseUIHandler();
       onDismiss();
       return;
     }
-    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || highlighted.current === undefined) {
+    if (
+      event.key !== 'Enter' ||
+      !(event.metaKey || event.ctrlKey) ||
+      highlighted.current === undefined
+    ) {
       return;
     }
-    e.preventBaseUIHandler();
-    e.preventDefault();
+    event.preventBaseUIHandler();
+    event.preventDefault();
     onPick(highlighted.current, true);
   };
 
@@ -199,15 +206,15 @@ function Row({ item }: { item: JumpItem }) {
 }
 
 const itemId = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? item.key
-    : item.type === 'file'
-      ? `file:${item.path}`
-      : `rule:${item.rule}`;
+  match(item)
+    .with({ type: 'entity' }, ({ key }) => key)
+    .with({ type: 'file' }, ({ path }) => `file:${path}`)
+    .with({ type: 'rule' }, ({ rule }) => `rule:${rule}`)
+    .exhaustive();
 
 const itemText = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? titleOf(item.detail.entity).text
-    : item.type === 'file'
-      ? `/${item.path}`
-      : item.rule;
+  match(item)
+    .with({ type: 'entity' }, ({ detail }) => titleOf(detail.entity).text)
+    .with({ type: 'file' }, ({ path }) => `/${path}`)
+    .with({ type: 'rule' }, ({ rule }) => rule)
+    .exhaustive();

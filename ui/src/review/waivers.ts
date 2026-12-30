@@ -6,8 +6,8 @@ const scopeText = (scope: EntityRef[]) => scope.map(keyOf).join(' ');
 /** Whether the check reported this waiver of change `changeId` as suppressing nothing. */
 export const isUnused = (changeId: string, waiver: Waiver, unused: UnusedWaiver[]): boolean =>
   unused.some(
-    (u) =>
-      u.change_id === changeId &&
-      u.rule === waiver.rule &&
-      scopeText(u.scope) === scopeText(waiver.scope),
+    (unusedWaiver) =>
+      unusedWaiver.change_id === changeId &&
+      unusedWaiver.rule === waiver.rule &&
+      scopeText(unusedWaiver.scope) === scopeText(waiver.scope),
   );

@@ -25,13 +25,13 @@ import {
  */
 export type Placement = 'heading' | 'prose' | 'table' | 'section';
 
-type SpecOf<K extends EntityKind> = Extract<KindBody, { kind: K }>['spec'];
+type SpecOf<Kind extends EntityKind> = Extract<KindBody, { kind: Kind }>['spec'];
 
-/** A body field name of kind `K`. */
-export type FieldOf<K extends EntityKind> = Extract<keyof SpecOf<K>, string>;
+/** A body field name of kind `Kind`. */
+export type FieldOf<Kind extends EntityKind> = Extract<keyof SpecOf<Kind>, string>;
 
 type Placements = {
-  readonly [K in EntityKind]: { readonly [F in keyof SpecOf<K>]-?: Placement };
+  readonly [Kind in EntityKind]: { readonly [Field in keyof SpecOf<Kind>]-?: Placement };
 };
 
 /** The zod schema of each kind's body, the source of truth `PLACEMENT` is checked against. */
@@ -116,7 +116,7 @@ import { DENSITIES } from '../ael/search';
 export { DENSITIES, type Density };
 
 type DensityTable = {
-  readonly [K in EntityKind]: { readonly [F in keyof SpecOf<K>]-?: Density };
+  readonly [Kind in EntityKind]: { readonly [Field in keyof SpecOf<Kind>]-?: Density };
 };
 
 /**
@@ -210,12 +210,15 @@ interface SheetFields {
 }
 
 /** Absent, empty string, empty list and empty object are "no value"; `false` and `0` are values. */
-export const isEmptyValue = (v: unknown): boolean =>
-  v === undefined ||
-  v === null ||
-  v === '' ||
-  (Array.isArray(v) && v.length === 0) ||
-  (typeof v === 'object' && !Array.isArray(v) && v !== null && Object.keys(v).length === 0);
+export const isEmptyValue = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  value === '' ||
+  (Array.isArray(value) && value.length === 0) ||
+  (typeof value === 'object' &&
+    !Array.isArray(value) &&
+    value !== null &&
+    Object.keys(value).length === 0);
 
 /**
  * Puts each non-empty field in exactly one place. A field the section `owns` goes to the

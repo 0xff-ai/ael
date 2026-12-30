@@ -81,16 +81,16 @@ export function FileSubject({
           aria-label="Reading"
           value={[tab]}
           onValueChange={(value) => {
-            const next = TABS.find((t) => t === value[0]);
+            const next = TABS.find((option) => option === value[0]);
             if (next !== undefined) {
               choose(next);
             }
           }}
           className={`${SEGMENTS} mt-2 self-start`}
         >
-          {TABS.map((t) => (
-            <Toggle key={t} value={t} className={SEGMENT}>
-              {TAB_LABEL[t]}
+          {TABS.map((option) => (
+            <Toggle key={option} value={option} className={SEGMENT}>
+              {TAB_LABEL[option]}
             </Toggle>
           ))}
         </ToggleGroup>

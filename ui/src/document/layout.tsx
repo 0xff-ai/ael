@@ -35,13 +35,13 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 }
 
 /** React keys for a list whose items may repeat: the item's id, then `#2`, `#3` for repeats. */
-function keyed<T>(items: readonly T[], id: (item: T) => string): [string, T][] {
+function keyed<Item>(items: readonly Item[], id: (item: Item) => string): [string, Item][] {
   const seen = new Map<string, number>();
   return items.map((item) => {
-    const k = id(item);
-    const n = (seen.get(k) ?? 0) + 1;
-    seen.set(k, n);
-    return [n === 1 ? k : `${k}#${n}`, item];
+    const itemId = id(item);
+    const occurrence = (seen.get(itemId) ?? 0) + 1;
+    seen.set(itemId, occurrence);
+    return [occurrence === 1 ? itemId : `${itemId}#${occurrence}`, item];
   });
 }
 
@@ -58,19 +58,19 @@ export function RefList({
   if (!grouped) {
     return (
       <span className="flex flex-wrap gap-x-3 gap-y-1">
-        {keyed(keys, keyOf).map(([key, k]) => (
-          <Ref key={key} entityKey={k} tone={tone} />
+        {keyed(keys, keyOf).map(([key, entityKey]) => (
+          <Ref key={key} entityKey={entityKey} tone={tone} />
         ))}
       </span>
     );
   }
   const by = new Map<EntityKind, EntityKey[]>();
-  for (const k of keys) {
-    const list = by.get(k.kind);
+  for (const entityKey of keys) {
+    const list = by.get(entityKey.kind);
     if (list === undefined) {
-      by.set(k.kind, [k]);
+      by.set(entityKey.kind, [entityKey]);
     } else {
-      list.push(k);
+      list.push(entityKey);
     }
   }
   return (
@@ -83,8 +83,8 @@ export function RefList({
             {kindLabel(kind, list.length)}
           </span>
           <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">
-            {keyed(list, keyOf).map(([key, k]) => (
-              <Ref key={key} entityKey={k} tone={tone} />
+            {keyed(list, keyOf).map(([key, entityKey]) => (
+              <Ref key={key} entityKey={entityKey} tone={tone} />
             ))}
           </span>
         </div>
@@ -147,9 +147,9 @@ export function NamedRows({
 export function Statements({ items }: { items: readonly string[] }) {
   return (
     <ul className="flex list-[square] flex-col gap-1.5 pl-4 marker:text-tertiary">
-      {keyed(items, String).map(([key, s]) => (
+      {keyed(items, String).map(([key, statement]) => (
         <li key={key} className="t-body">
-          <Prose text={s} />
+          <Prose text={statement} />
         </li>
       ))}
     </ul>

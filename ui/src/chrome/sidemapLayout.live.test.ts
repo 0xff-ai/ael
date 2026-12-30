@@ -19,9 +19,9 @@ const WIDTH = 56;
 
 /** Sections as entity runs, as the shell hands them over. */
 const runs = (sections: readonly Section[]): ShowEntityDetail[][] =>
-  sections.flatMap((s) => {
-    const own = [...(s.lead === undefined ? [] : [s.lead]), ...s.items];
-    return [...(own.length > 0 ? [own] : []), ...runs(s.sections)];
+  sections.flatMap((section) => {
+    const own = [...(section.lead === undefined ? [] : [section.lead]), ...section.items];
+    return [...(own.length > 0 ? [own] : []), ...runs(section.sections)];
   });
 
 const groups = runs(orderDocument(self, 'layer'));
@@ -55,10 +55,10 @@ describe('sidemapLayout', () => {
   it('scales bars to the busiest entity: it fills the lane, a leaf still reads as a line', () => {
     const room = barRoom(WIDTH);
     expect(Math.max(...tall.rows.map((r) => r.bar))).toBe(room);
-    for (const r of tall.rows) {
-      expect(Number.isInteger(r.bar)).toBe(true);
-      expect(r.bar).toBeGreaterThanOrEqual(Math.round(SIDEMAP.floor * room));
-      expect(r.bar).toBeLessThanOrEqual(room);
+    for (const row of tall.rows) {
+      expect(Number.isInteger(row.bar)).toBe(true);
+      expect(row.bar).toBeGreaterThanOrEqual(Math.round(SIDEMAP.floor * room));
+      expect(row.bar).toBeLessThanOrEqual(room);
     }
   });
 });
@@ -82,13 +82,13 @@ describe('rowAt and viewportBand', () => {
     }
     expect(rowAt(tall, before.y + LADDER[0].row + LADDER[0].groupGap / 2)).toBeUndefined();
     // The band spans the first to the last row on screen.
-    const [a, , c] = tall.rows;
-    if (a === undefined || c === undefined) {
+    const [topRow, , bottomRow] = tall.rows;
+    if (topRow === undefined || bottomRow === undefined) {
       throw new Error('rows');
     }
-    expect(viewportBand(tall, new Set([a.key, c.key]))).toEqual({
-      top: a.y,
-      bottom: c.y + LADDER[0].row,
+    expect(viewportBand(tall, new Set([topRow.key, bottomRow.key]))).toEqual({
+      top: topRow.y,
+      bottom: bottomRow.y + LADDER[0].row,
     });
     expect(viewportBand(tall, new Set())).toBeUndefined();
   });
@@ -96,10 +96,10 @@ describe('rowAt and viewportBand', () => {
 
 describe('deviceRect', () => {
   it.each([1, 1.5, 2, 3])('lands rows on whole device pixels at dpr %s', (dpr) => {
-    for (const r of tall.rows) {
-      const rect = deviceRect(SIDEMAP.inset, r.y, SIDEMAP.lead, LADDER[0].row, dpr);
-      for (const v of rect) {
-        expect(Number.isInteger(v)).toBe(true);
+    for (const row of tall.rows) {
+      const rect = deviceRect(SIDEMAP.inset, row.y, SIDEMAP.lead, LADDER[0].row, dpr);
+      for (const rectValue of rect) {
+        expect(Number.isInteger(rectValue)).toBe(true);
       }
       expect(rect[2]).toBeGreaterThanOrEqual(1);
     }

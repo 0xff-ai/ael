@@ -20,9 +20,9 @@ export function HoldsIn({ regimes }: { regimes: readonly Regime[] | undefined })
             <Fragment key={field}>
               {j > 0 && ' and '}
               <Mono className="text-ink">{field}</Mono> is{' '}
-              {values.map((value, n) => (
+              {values.map((value, valueIndex) => (
                 <Fragment key={value}>
-                  {n > 0 && (n === values.length - 1 ? ' or ' : ', ')}
+                  {valueIndex > 0 && (valueIndex === values.length - 1 ? ' or ' : ', ')}
                   <Mono className="text-ink">{value}</Mono>
                 </Fragment>
               ))}

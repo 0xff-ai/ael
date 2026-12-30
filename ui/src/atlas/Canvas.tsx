@@ -24,6 +24,7 @@ import {
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { match, P } from 'ts-pattern';
 import type { Graph } from '../ael/graph';
 import type { EntityKind, Layer } from '../ael/keys';
 import { layerOf } from '../ael/keys';
@@ -87,14 +88,19 @@ const REVEAL = 24;
 const NO_INSET = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** `view` zoomed to `k` about the viewport point `at`. */
-const zoomAt = (view: View, k: number, at: Point, smooth: boolean): View => {
-  const next = clampK(k);
-  const r = next / view.k;
-  return { k: next, x: at.x - (at.x - view.x) * r, y: at.y - (at.y - view.y) * r, smooth };
+const zoomAt = (view: View, zoom: number, at: Point, smooth: boolean): View => {
+  const next = clampK(zoom);
+  const ratio = next / view.k;
+  return {
+    k: next,
+    x: at.x - (at.x - view.x) * ratio,
+    y: at.y - (at.y - view.y) * ratio,
+    smooth,
+  };
 };
 
 export function Canvas(props: CanvasProps) {
-  const { geometry: g, projection } = props.drawing;
+  const { geometry, projection } = props.drawing;
   const { onHover } = props;
   const inset = props.inset ?? NO_INSET;
   const viewport = useRef<HTMLDivElement>(null);
@@ -113,11 +119,11 @@ export function Canvas(props: CanvasProps) {
     return () => observer.disconnect();
   }, []);
 
-  const area = (s: { w: number; h: number }): Area => ({
+  const area = (viewportSize: { w: number; h: number }): Area => ({
     x: inset.left,
     y: inset.top,
-    w: Math.max(80, s.w - inset.left - inset.right),
-    h: Math.max(80, s.h - inset.top - inset.bottom),
+    w: Math.max(80, viewportSize.w - inset.left - inset.right),
+    h: Math.max(80, viewportSize.h - inset.top - inset.bottom),
   });
 
   const openFloor = props.controls === 'bottom' ? LEGIBLE_K : DESKTOP_FIT_K;
@@ -141,7 +147,7 @@ export function Canvas(props: CanvasProps) {
       return;
     }
     const last = opened.current;
-    const same = last !== null && last.g === g;
+    const same = last !== null && last.g === geometry;
     const unchanged =
       same &&
       last.w === size.w &&
@@ -155,7 +161,7 @@ export function Canvas(props: CanvasProps) {
       return;
     }
     opened.current = {
-      g,
+      g: geometry,
       w: size.w,
       h: size.h,
       top: inset.top,
@@ -167,7 +173,7 @@ export function Canvas(props: CanvasProps) {
     touched.current = false;
     setView({
       ...initialView(
-        g,
+        geometry,
         {
           x: inset.left,
           y: inset.top,
@@ -178,12 +184,12 @@ export function Canvas(props: CanvasProps) {
       ),
       smooth: false,
     });
-  }, [g, size, inset.top, inset.right, inset.bottom, inset.left, openFloor]);
+  }, [geometry, size, inset.top, inset.right, inset.bottom, inset.left, openFloor]);
 
   const centre = (): Point => ({ x: (size?.w ?? 0) / 2, y: (size?.h ?? 0) / 2 });
   const zoomBy = (factor: number) => {
     touched.current = true;
-    setView((v) => zoomAt(v, v.k * factor, centre(), true));
+    setView((previousView) => zoomAt(previousView, previousView.k * factor, centre(), true));
   };
 
   // Wheel zooms about the cursor; it must cancel the page's scroll, so it is not passive.
@@ -192,16 +198,21 @@ export function Canvas(props: CanvasProps) {
     if (el === null) {
       return;
     }
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
       const rect = el.getBoundingClientRect();
-      const unit = e.deltaMode === 1 ? 16 : 1;
+      const unit = event.deltaMode === 1 ? 16 : 1;
       // A trackpad pinch arrives as a ctrl-wheel with small deltas.
-      const rate = e.ctrlKey ? 0.01 : 0.0015;
-      const factor = Math.exp(-e.deltaY * unit * rate);
+      const rate = event.ctrlKey ? 0.01 : 0.0015;
+      const factor = Math.exp(-event.deltaY * unit * rate);
       touched.current = true;
-      setView((v) =>
-        zoomAt(v, v.k * factor, { x: e.clientX - rect.left, y: e.clientY - rect.top }, false),
+      setView((previousView) =>
+        zoomAt(
+          previousView,
+          previousView.k * factor,
+          { x: event.clientX - rect.left, y: event.clientY - rect.top },
+          false,
+        ),
       );
     };
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -222,17 +233,17 @@ export function Canvas(props: CanvasProps) {
   // (null), or the background (undefined). Focus pans a node into view during the press, so its
   // release can land beside it, and the click then reaches the viewport rather than the node.
   const pressedOn = useRef<string | null | undefined>(undefined);
-  const local = (e: PointerEvent): Point => {
+  const local = (event: PointerEvent): Point => {
     const rect = viewport.current?.getBoundingClientRect();
-    return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
   };
   const midpoint = (): { at: Point; span: number } => {
-    const ps = [...pointers.current.values()];
-    const a = ps[0] ?? { x: 0, y: 0 };
-    const b = ps[1] ?? a;
+    const points = [...pointers.current.values()];
+    const first = points[0] ?? { x: 0, y: 0 };
+    const second = points[1] ?? first;
     return {
-      at: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-      span: Math.hypot(a.x - b.x, a.y - b.y),
+      at: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+      span: Math.hypot(first.x - second.x, first.y - second.y),
     };
   };
   const begin = (pointerType: string) => {
@@ -245,43 +256,54 @@ export function Canvas(props: CanvasProps) {
       slop: pointerType === 'mouse' ? DRAG.mouse : DRAG.touch,
     };
   };
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) {
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
       return;
     }
-    const target = e.target instanceof Element ? e.target : null;
+    const target = event.target instanceof Element ? event.target : null;
     pressedOn.current =
       target?.closest('[data-atlas-node]') == null
         ? undefined
         : (target.closest<HTMLElement>('[data-atlas-key]')?.dataset.atlasKey ?? null);
-    pointers.current.set(e.pointerId, local(e));
+    pointers.current.set(event.pointerId, local(event));
     swallowClick.current = false;
-    begin(e.pointerType);
+    begin(event.pointerType);
   };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.has(e.pointerId)) {
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(event.pointerId)) {
       return;
     }
-    pointers.current.set(e.pointerId, local(e));
-    const s = gesture.current;
-    if (s === null) {
+    pointers.current.set(event.pointerId, local(event));
+    const activeGesture = gesture.current;
+    if (activeGesture === null) {
       return;
     }
     const { at, span } = midpoint();
-    if (!s.moved) {
-      if (Math.hypot(at.x - s.start.x, at.y - s.start.y) < s.slop && pointers.current.size < 2) {
+    if (!activeGesture.moved) {
+      if (
+        Math.hypot(at.x - activeGesture.start.x, at.y - activeGesture.start.y) <
+          activeGesture.slop &&
+        pointers.current.size < 2
+      ) {
         return;
       }
-      s.moved = true;
+      activeGesture.moved = true;
       touched.current = true;
-      viewport.current?.setPointerCapture(e.pointerId);
+      viewport.current?.setPointerCapture(event.pointerId);
     }
-    const k = pointers.current.size > 1 && s.span > 0 ? s.from.k * (span / s.span) : s.from.k;
-    const zoomed = zoomAt(s.from, k, s.start, false);
-    setView({ ...zoomed, x: zoomed.x + at.x - s.start.x, y: zoomed.y + at.y - s.start.y });
+    const zoom =
+      pointers.current.size > 1 && activeGesture.span > 0
+        ? activeGesture.from.k * (span / activeGesture.span)
+        : activeGesture.from.k;
+    const zoomed = zoomAt(activeGesture.from, zoom, activeGesture.start, false);
+    setView({
+      ...zoomed,
+      x: zoomed.x + at.x - activeGesture.start.x,
+      y: zoomed.y + at.y - activeGesture.start.y,
+    });
   };
-  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.delete(e.pointerId)) {
+  const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.delete(event.pointerId)) {
       return;
     }
     if (gesture.current?.moved === true) {
@@ -290,16 +312,16 @@ export function Canvas(props: CanvasProps) {
     if (pointers.current.size === 0) {
       gesture.current = null;
     } else {
-      begin(e.pointerType);
+      begin(event.pointerType);
     }
   };
-  const onClickCapture = (e: MouseEvent) => {
+  const onClickCapture = (event: MouseEvent) => {
     if (!swallowClick.current) {
       return;
     }
     swallowClick.current = false;
-    e.preventDefault();
-    e.stopPropagation();
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   /** Pans just enough to show `box` (drawing coordinates) clear of the floating chrome. */
@@ -310,11 +332,11 @@ export function Canvas(props: CanvasProps) {
       }
       const lo = { x: inset.left + REVEAL, y: inset.top + REVEAL };
       const hi = { x: size.w - inset.right - REVEAL, y: size.h - inset.bottom - REVEAL };
-      setView((v) => {
-        const left = v.x + box.x * v.k;
-        const top = v.y + box.y * v.k;
-        const right = left + box.w * v.k;
-        const bottom = top + box.h * v.k;
+      setView((previousView) => {
+        const left = previousView.x + box.x * previousView.k;
+        const top = previousView.y + box.y * previousView.k;
+        const right = left + box.w * previousView.k;
+        const bottom = top + box.h * previousView.k;
         let dx = 0;
         let dy = 0;
         if (left < lo.x) {
@@ -327,13 +349,15 @@ export function Canvas(props: CanvasProps) {
         } else if (bottom > hi.y) {
           dy = Math.max(hi.y - bottom, lo.y - top);
         }
-        return dx === 0 && dy === 0 ? v : { ...v, x: v.x + dx, y: v.y + dy, smooth: true };
+        return dx === 0 && dy === 0
+          ? previousView
+          : { ...previousView, x: previousView.x + dx, y: previousView.y + dy, smooth: true };
       });
     },
     [size, inset.left, inset.top, inset.right, inset.bottom],
   );
 
-  const placed = useMemo(() => new Map(g.nodes.map((n) => [n.key, n])), [g]);
+  const placed = useMemo(() => new Map(geometry.nodes.map((n) => [n.key, n])), [geometry]);
   // The selected node stays in view, also when its card narrows the clear area.
   const selectedBox = props.selected === undefined ? undefined : placed.get(props.selected);
   useEffect(() => {
@@ -343,45 +367,48 @@ export function Canvas(props: CanvasProps) {
   }, [selectedBox, reveal]);
   const atlasNodes = useMemo(() => {
     const out = new Map<string, AtlasNode>();
-    const walk = (n: AtlasNode) => {
-      out.set(n.key, n);
-      n.members.forEach(walk);
+    const walk = (node: AtlasNode) => {
+      out.set(node.key, node);
+      node.members.forEach(walk);
     };
     projection.nodes.forEach(walk);
     return out;
   }, [projection]);
 
   /** Arrow keys: the nearest node whose centre lies that way, favouring the straight line. */
-  const onNodeKey = (from: string) => (e: KeyboardEvent) => {
-    const dir = ARROWS[e.key];
+  const onNodeKey = (from: string) => (event: KeyboardEvent) => {
+    const dir = ARROWS[event.key];
     if (dir === undefined) {
       return;
     }
-    const a = placed.get(from);
-    if (a === undefined) {
+    const fromPlaced = placed.get(from);
+    if (fromPlaced === undefined) {
       return;
     }
-    const ca = centreOf(clickBox(a));
+    const fromCentre = centreOf(clickBox(fromPlaced));
     let best: { key: string; score: number } | undefined;
-    for (const n of g.nodes) {
-      if (n.key === from) {
+    for (const placedNode of geometry.nodes) {
+      if (placedNode.key === from) {
         continue;
       }
-      const cb = centreOf(clickBox(n));
-      const along = (cb.x - ca.x) * dir.x + (cb.y - ca.y) * dir.y;
+      const candidateCentre = centreOf(clickBox(placedNode));
+      const along =
+        (candidateCentre.x - fromCentre.x) * dir.x + (candidateCentre.y - fromCentre.y) * dir.y;
       if (along <= 1) {
         continue;
       }
-      const across = Math.abs((cb.x - ca.x) * dir.y - (cb.y - ca.y) * dir.x);
+      const across = Math.abs(
+        (candidateCentre.x - fromCentre.x) * dir.y - (candidateCentre.y - fromCentre.y) * dir.x,
+      );
       const score = along + across * 2;
       if (best === undefined || score < best.score) {
-        best = { key: n.key, score };
+        best = { key: placedNode.key, score };
       }
     }
     if (best === undefined) {
       return;
     }
-    e.preventDefault();
+    event.preventDefault();
     const el = viewport.current?.querySelector<HTMLElement>(
       `[data-atlas-key="${CSS.escape(best.key)}"]`,
     );
@@ -404,41 +431,41 @@ export function Canvas(props: CanvasProps) {
       return { forbidsByNode: forbids, litKeys: props.highlight.keys };
     }
     if (anchor === undefined || props.fixed === true) {
-      for (const e of projection.edges) {
-        if (e.rel === 'forbids' && props.highlight.edges.has(e.id)) {
-          forbids.set(e.dst, 'forbidden');
+      for (const edge of projection.edges) {
+        if (edge.rel === 'forbids' && props.highlight.edges.has(edge.id)) {
+          forbids.set(edge.dst, 'forbidden');
         }
       }
       return { forbidsByNode: forbids, litKeys: props.highlight.keys };
     }
     const usedByAnchor = new Set<string>();
     const activeKeys = new Set<string>([anchor]);
-    for (const e of projection.edges) {
-      if (!props.highlight.edges.has(e.id)) {
+    for (const edge of projection.edges) {
+      if (!props.highlight.edges.has(edge.id)) {
         continue;
       }
-      if (e.rel === 'forbids') {
-        if (e.src === anchor) {
-          activeKeys.add(e.dst);
+      if (edge.rel === 'forbids') {
+        if (edge.src === anchor) {
+          activeKeys.add(edge.dst);
         }
       } else {
-        activeKeys.add(e.src);
-        activeKeys.add(e.dst);
-        if (e.src === anchor) {
-          usedByAnchor.add(e.dst);
+        activeKeys.add(edge.src);
+        activeKeys.add(edge.dst);
+        if (edge.src === anchor) {
+          usedByAnchor.add(edge.dst);
         }
       }
     }
-    for (const e of projection.edges) {
-      if (e.rel !== 'forbids' || !props.highlight.edges.has(e.id)) {
+    for (const edge of projection.edges) {
+      if (edge.rel !== 'forbids' || !props.highlight.edges.has(edge.id)) {
         continue;
       }
-      if (e.src !== anchor) {
+      if (edge.src !== anchor) {
         continue;
       }
       // If `anchor` actively uses this container and forbids a collapsed child inside it,
       // mark it as `partial` so it stays a normal used card instead of contradicting its arrow.
-      forbids.set(e.dst, usedByAnchor.has(e.dst) ? 'partial' : 'forbidden');
+      forbids.set(edge.dst, usedByAnchor.has(edge.dst) ? 'partial' : 'forbidden');
     }
     return { forbidsByNode: forbids, litKeys: activeKeys };
   }, [
@@ -449,7 +476,10 @@ export function Canvas(props: CanvasProps) {
     props.fixed,
     anchor,
   ]);
-  const surfaces = useMemo(() => containerSurfaces(g.nodes, atlasNodes), [g.nodes, atlasNodes]);
+  const surfaces = useMemo(
+    () => containerSurfaces(geometry.nodes, atlasNodes),
+    [geometry.nodes, atlasNodes],
+  );
   const frameTitle =
     projection.level.kind === 'scope'
       ? nodeTitle(props.graph, projection.level.component)
@@ -467,10 +497,13 @@ export function Canvas(props: CanvasProps) {
         onClickCapture={onClickCapture}
         // A click on the background, or Esc, lets the selection go. A press that began on a node
         // clicks that node, wherever the release lands.
-        onClick={(e) => {
+        onClick={(event) => {
           const from = pressedOn.current;
           pressedOn.current = undefined;
-          if (e.target instanceof Element && e.target.closest('[data-atlas-node]') !== null) {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('[data-atlas-node]') !== null
+          ) {
             return;
           }
           if (from === undefined) {
@@ -481,8 +514,8 @@ export function Canvas(props: CanvasProps) {
               ?.click();
           }
         }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
             props.onSelect(undefined);
           }
         }}
@@ -493,32 +526,36 @@ export function Canvas(props: CanvasProps) {
           data-scale={view.k.toFixed(3)}
           className={`absolute top-0 left-0 origin-top-left ${view.smooth ? 'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out' : ''}`}
           style={{
-            width: g.width,
-            height: g.height,
+            width: geometry.width,
+            height: geometry.height,
             transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
           }}
         >
-          {g.frame !== undefined && (
+          {geometry.frame !== undefined && (
             <div
               aria-hidden
               className="pointer-events-none absolute border-[1.5px] border-ink"
-              style={place(g.frame)}
+              style={place(geometry.frame)}
             />
           )}
-          {g.nodes.map((n) => {
-            const surface = surfaces.get(n.key);
-            if (n.label === undefined || surface === undefined) {
+          {geometry.nodes.map((placedNode) => {
+            const surface = surfaces.get(placedNode.key);
+            if (placedNode.label === undefined || surface === undefined) {
               return null;
             }
             // The frame starts on its title's centre line: the title is notched into its top edge.
-            const line = n.label.h / 2;
+            const line = placedNode.label.h / 2;
             return (
               <div
-                key={n.key}
+                key={placedNode.key}
                 aria-hidden
-                className={`pointer-events-none absolute border ${LAYER_BORDER[layerOfNode(atlasNodes, n.key)]} ${frameDim(props, n.key, highlighting)}`}
+                className={`pointer-events-none absolute border ${LAYER_BORDER[layerOfNode(atlasNodes, placedNode.key)]} ${frameDim(props, placedNode.key, highlighting)}`}
                 style={{
-                  ...place({ ...n.box, y: n.box.y + line, h: n.box.h - line }),
+                  ...place({
+                    ...placedNode.box,
+                    y: placedNode.box.y + line,
+                    h: placedNode.box.h - line,
+                  }),
                   backgroundColor: `var(${surface.body})`,
                 }}
               />
@@ -530,40 +567,40 @@ export function Canvas(props: CanvasProps) {
             highlighting={highlighting}
             anchor={props.fixed === true ? undefined : anchor}
           />
-          {g.frame !== undefined && frameTitle !== undefined && (
+          {geometry.frame !== undefined && frameTitle !== undefined && (
             // Over the edges: those entering from above pass under the title.
             <span
               aria-hidden
               className={`pointer-events-none absolute bg-ground px-1 ${frameTitle.mono ? 't-mono' : 't-strong'}`}
               style={{
-                left: g.frame.x + 10,
-                top: g.frame.y + 6,
+                left: geometry.frame.x + 10,
+                top: geometry.frame.y + 6,
                 lineHeight: `${FRAME_HEAD - 12}px`,
               }}
             >
               {frameTitle.text}
             </span>
           )}
-          {g.nodes.map((n) => {
-            const node = atlasNodes.get(n.key);
-            const card = props.drawing.cards.get(n.key);
+          {geometry.nodes.map((placedNode) => {
+            const node = atlasNodes.get(placedNode.key);
+            const card = props.drawing.cards.get(placedNode.key);
             if (node === undefined || card === undefined) {
               return null;
             }
             return (
               <NodeView
-                key={n.key}
-                placed={n}
-                surface={surfaces.get(n.key)}
+                key={placedNode.key}
+                placed={placedNode}
+                surface={surfaces.get(placedNode.key)}
                 node={node}
                 card={card}
                 canvas={props}
                 highlighting={highlighting}
                 litKeys={litKeys}
-                forbidRole={forbidsByNode.get(n.key)}
+                forbidRole={forbidsByNode.get(placedNode.key)}
                 onHover={handleHover}
-                onKeyDown={onNodeKey(n.key)}
-                onFocus={() => reveal(clickBox(n))}
+                onKeyDown={onNodeKey(placedNode.key)}
+                onFocus={() => reveal(clickBox(placedNode))}
               />
             );
           })}
@@ -581,13 +618,13 @@ export function Canvas(props: CanvasProps) {
         onFit={() => {
           touched.current = true;
           if (size !== undefined) {
-            setView(fitView(g, area(size)));
+            setView(fitView(geometry, area(size)));
           }
         }}
         onReset={() => {
           touched.current = false;
           if (size !== undefined) {
-            setView(initialView(g, area(size), openFloor));
+            setView(initialView(geometry, area(size), openFloor));
           }
         }}
         zoom={view.k}
@@ -612,12 +649,12 @@ const ARROWS: Record<string, Point> = {
   ArrowUp: { x: 0, y: -1 },
 };
 
-const centreOf = (b: Box): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+const centreOf = (box: Box): Point => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
 
 /** What a node's link covers: an open container's header, else its card. */
-const clickBox = (n: PlacedNode): Box => n.label ?? n.box;
+const clickBox = (placedNode: PlacedNode): Box => placedNode.label ?? placedNode.box;
 
-const place = (b: Box) => ({ left: b.x, top: b.y, width: b.w, height: b.h });
+const place = (box: Box) => ({ left: box.x, top: box.y, width: box.w, height: box.h });
 
 const LAYER_BORDER: Record<Layer, string> = {
   intent: 'border-layer-intent',
@@ -653,15 +690,17 @@ function containerSurfaces(
 ): Map<string, Surface> {
   const out = new Map<string, Surface>();
   const depth = new Map<string, number>();
-  for (const n of nodes) {
-    const d = n.parent === undefined ? 0 : (depth.get(n.parent) ?? 0) + 1;
-    depth.set(n.key, d);
-    if (n.label === undefined) {
+  for (const placedNode of nodes) {
+    const nodeDepth = placedNode.parent === undefined ? 0 : (depth.get(placedNode.parent) ?? 0) + 1;
+    depth.set(placedNode.key, nodeDepth);
+    if (placedNode.label === undefined) {
       continue;
     }
-    const outer = (n.parent === undefined ? undefined : out.get(n.parent)?.body) ?? '--ael-ground';
-    const body = d % 2 === 0 ? PLATE[layerOfNode(atlas, n.key)] : '--ael-ground';
-    out.set(n.key, { body, outer });
+    const outer =
+      (placedNode.parent === undefined ? undefined : out.get(placedNode.parent)?.body) ??
+      '--ael-ground';
+    const body = nodeDepth % 2 === 0 ? PLATE[layerOfNode(atlas, placedNode.key)] : '--ael-ground';
+    out.set(placedNode.key, { body, outer });
   }
   return out;
 }
@@ -671,24 +710,30 @@ const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer 
 
 type ForbidRole = 'forbidden' | 'partial';
 
-const outOfSpot = (p: CanvasProps, key: string) =>
-  p.spotlight !== undefined && spotClass(p.spotlight, key) === 'out';
+/** The label word of a card that is forbidden, or that contains a forbidden component. */
+const FORBID_WORD: Record<ForbidRole, string> = {
+  forbidden: 'forbidden',
+  partial: 'contains forbidden component',
+};
+
+const outOfSpot = (canvasProps: CanvasProps, key: string) =>
+  canvasProps.spotlight !== undefined && spotClass(canvasProps.spotlight, key) === 'out';
 
 /** Faded softly: outside the focus while something is focused, or outside the spotlight. */
 function dim(
-  p: CanvasProps,
+  canvasProps: CanvasProps,
   key: string,
   highlighting: boolean,
   litKeys: ReadonlySet<string>,
 ): string {
   const outOfFocus = highlighting && !litKeys.has(key);
-  return outOfFocus || outOfSpot(p, key) ? 'opacity-20' : '';
+  return outOfFocus || outOfSpot(canvasProps, key) ? 'opacity-20' : '';
 }
 
 /** An open container's frame keeps its members' context: it fades less. */
-function frameDim(p: CanvasProps, key: string, highlighting: boolean): string {
-  const outOfFocus = highlighting && !p.highlight.keys.has(key);
-  return outOfFocus || outOfSpot(p, key) ? 'opacity-35' : '';
+function frameDim(canvasProps: CanvasProps, key: string, highlighting: boolean): string {
+  const outOfFocus = highlighting && !canvasProps.highlight.keys.has(key);
+  return outOfFocus || outOfSpot(canvasProps, key) ? 'opacity-35' : '';
 }
 
 // ---------------------------------------------------------------- nodes
@@ -700,18 +745,67 @@ const SPOT_FILL: Record<SpotClass, string> = {
   out: 'bg-ground text-ink',
 };
 
+/** A card's icon tint per spotlight class; the classes not listed keep the default tint. */
+const ICON_TONE: Partial<Record<SpotClass, string>> = {
+  root: 'text-on-invert',
+  kept: 'text-bar',
+};
+
+/** The label word a spotlight class adds to a card; `out` adds none. */
+const SPOT_WORD: Record<SpotClass, string | undefined> = {
+  root: 'spotlight root',
+  kept: 'kept',
+  related: 'related',
+  out: undefined,
+};
+
 export const TRUST_ICON: Record<TrustMark, ReactNode> = {
   privileged: <ShieldCheckIcon size={13} aria-hidden />,
   untrusted: <ShieldWarningIcon size={13} aria-hidden />,
   secret: <KeyIcon size={13} aria-hidden />,
 };
 
+/** A card's border class. A forbidden card, a stub, and a related card in a spotlight are dashed. */
+function cardBorder(
+  kind: EntityKind,
+  forbidden: boolean,
+  stub: boolean | undefined,
+  spot: SpotClass | undefined,
+): string {
+  return match({ forbidden, stub, spot })
+    .with({ forbidden: true }, () => 'border-dashed border-forbid')
+    .with({ stub: true }, () => 'border-dashed border-rail')
+    .with({ spot: 'related' }, () => `border-dashed ${LAYER_BORDER[layerOf(kind)]}`)
+    .otherwise(() => LAYER_BORDER[layerOf(kind)]);
+}
+
+/** A card's fill class: its spotlight class, else the forbidden, stub, or plain fill. */
+function cardFill(
+  spot: SpotClass | undefined,
+  forbidden: boolean,
+  stub: boolean | undefined,
+): string {
+  return match({ spot, forbidden, stub })
+    .with({ spot: P.string }, (card) => SPOT_FILL[card.spot])
+    .with({ forbidden: true }, () => 'bg-forbid-tint text-ink')
+    .with({ stub: true }, () => 'bg-ground text-secondary')
+    .otherwise(() => 'bg-ground text-ink');
+}
+
+/** A card's `data-lit` state: absent while nothing is highlighted, else lit or faded. */
+function litState(highlighting: boolean, lit: boolean): 'lit' | 'faded' | undefined {
+  if (!highlighting) {
+    return undefined;
+  }
+  return lit ? 'lit' : 'faded';
+}
+
 function NodeView({
   placed,
   surface,
   node,
   card,
-  canvas: p,
+  canvas: canvasProps,
   highlighting,
   litKeys,
   forbidRole,
@@ -739,28 +833,28 @@ function NodeView({
   const title = card.lines.join(' ');
   const container = placed.label !== undefined;
   const box = clickBox(placed);
-  const spot = p.spotlight === undefined ? undefined : spotClass(p.spotlight, key);
-  const marks = p.marks.get(key);
-  const trust = p.trust?.glyphs.get(key) ?? [];
-  const steps = p.steps ? p.highlight.steps.get(key) : undefined;
-  const essential = p.spotlight?.essential.has(key) ?? false;
-  const selected = p.selected === key;
+  const spot =
+    canvasProps.spotlight === undefined ? undefined : spotClass(canvasProps.spotlight, key);
+  const marks = canvasProps.marks.get(key);
+  const trust = canvasProps.trust?.glyphs.get(key) ?? [];
+  const steps = canvasProps.steps ? canvasProps.highlight.steps.get(key) : undefined;
+  const essential = canvasProps.spotlight?.essential.has(key) ?? false;
+  const selected = canvasProps.selected === key;
   const lit = highlighting && litKeys.has(key);
   const forbidden = forbidRole === 'forbidden';
   const inverse = spot === 'root' || spot === 'kept';
 
-  const faded = dim(p, key, highlighting, litKeys);
+  const faded = dim(canvasProps, key, highlighting, litKeys);
   // An open container's notches: its title and its controls, cut into the frame's top edge. Each
   // shows the surface outside above the edge and the body below it, unless Spotlight fills it.
   // A notch stays opaque when the container fades, so no edge shows through its title: its body
   // half takes the faded frame's colour, and only its ink fades.
   const filled = spot !== undefined && spot !== 'out';
-  const notch =
-    surface === undefined
-      ? ''
-      : `${filled ? SPOT_FILL[spot] : 'bg-(image:--notch) text-ink'} ${faded === '' ? '' : '*:opacity-20'}`;
+  const notchFill = filled ? SPOT_FILL[spot] : 'bg-(image:--notch) text-ink';
+  const notchInk = faded === '' ? '' : '*:opacity-20';
+  const notch = surface === undefined ? '' : `${notchFill} ${notchInk}`;
   const below =
-    surface === undefined || frameDim(p, key, highlighting) === ''
+    surface === undefined || frameDim(canvasProps, key, highlighting) === ''
       ? `var(${surface?.body})`
       : `color-mix(in oklab, var(${surface.body}) 35%, var(${surface.outer}))`;
   const notchStyle =
@@ -769,50 +863,34 @@ function NodeView({
       : ({
           '--notch': `linear-gradient(var(${surface.outer}) 50%, ${below} 50%)`,
         } as CSSProperties);
-  const border = container
-    ? ''
-    : forbidden
-      ? 'border-dashed border-forbid'
-      : node.stub
-        ? 'border-dashed border-rail'
-        : spot === 'related'
-          ? `border-dashed ${LAYER_BORDER[layerOf(kind)]}`
-          : LAYER_BORDER[layerOf(kind)];
-  const fill = container
-    ? ''
-    : spot !== undefined
-      ? SPOT_FILL[spot]
-      : forbidden
-        ? 'bg-forbid-tint text-ink'
-        : node.stub
-          ? 'bg-ground text-secondary'
-          : 'bg-ground text-ink';
-  const iconTone = spot === 'root' ? 'text-on-invert' : spot === 'kept' ? 'text-bar' : undefined;
+  const border = container ? '' : cardBorder(kind, forbidden, node.stub, spot);
+  const fill = container ? '' : cardFill(spot, forbidden, node.stub);
+  const iconTone = spot === undefined ? undefined : ICON_TONE[spot];
 
   const words = [
     card.owner === undefined ? title : `${card.owner} / ${title}`,
     kind,
     node.stub ? 'outside' : undefined,
     node.parts === undefined ? undefined : partsText(node.parts),
-    forbidden ? 'forbidden' : forbidRole === 'partial' ? 'contains forbidden component' : undefined,
-    spot === undefined || spot === 'out' ? undefined : spot === 'root' ? 'spotlight root' : spot,
+    forbidRole === undefined ? undefined : FORBID_WORD[forbidRole],
+    spot === undefined ? undefined : SPOT_WORD[spot],
     essential ? 'essential' : undefined,
     ...markWords(marks),
     ...trust,
     steps === undefined ? undefined : `step ${steps.join(', ')}`,
   ].filter((w) => w !== undefined);
 
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (p.onPick !== undefined) {
-      e.preventDefault();
-      p.onPick(key);
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (canvasProps.onPick !== undefined) {
+      event.preventDefault();
+      canvasProps.onPick(key);
       return;
     }
-    if (!(e.metaKey || e.ctrlKey)) {
-      p.onSelect(key);
+    if (!(event.metaKey || event.ctrlKey)) {
+      canvasProps.onSelect(key);
       return;
     }
-    e.preventDefault();
+    event.preventDefault();
     void navigate({
       to: '/w/$ws/e/$key',
       params: { ws, key },
@@ -900,7 +978,7 @@ function NodeView({
           aria-label={node.open === true ? `Collapse ${title}` : `Expand ${title}`}
           title={node.open === true ? `Collapse ${title}` : `Expand ${title}`}
           aria-expanded={node.open === true}
-          onClick={() => p.onToggle(key, node.open !== true)}
+          onClick={() => canvasProps.onToggle(key, node.open !== true)}
           className={button}
         >
           {node.open === true ? (
@@ -915,7 +993,7 @@ function NodeView({
           type="button"
           aria-label={`Inside ${title}`}
           title={`Inside ${title}`}
-          onClick={() => p.onDrill(key)}
+          onClick={() => canvasProps.onDrill(key)}
           className={button}
         >
           <CaretRightIcon size={14} aria-hidden />
@@ -928,17 +1006,17 @@ function NodeView({
       className={`absolute flex items-stretch ${container ? '' : 'border-[1.5px]'} ${border} ${fill} ${container ? '' : faded} ${selected && !container ? 'outline-[1.5px] outline-accent outline-offset-[3px]' : ''}`}
       style={container ? { ...place(box), ...notchStyle } : place(box)}
       data-atlas-node
-      data-lit={highlighting ? (lit ? 'lit' : 'faded') : undefined}
+      data-lit={litState(highlighting, lit)}
       data-forbid={forbidRole}
       data-spot={spot}
       // Hover is a mouse's: a touch screen focuses by tapping (the selection).
-      onPointerEnter={(e) => {
-        if (e.pointerType !== 'touch') {
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') {
           onHover(key);
         }
       }}
-      onPointerLeave={(e) => {
-        if (e.pointerType !== 'touch') {
+      onPointerLeave={(event) => {
+        if (event.pointerType !== 'touch') {
           onHover(undefined);
         }
       }}
@@ -995,12 +1073,12 @@ function NodeView({
         onBlur={() => onHover(undefined)}
         onKeyDown={onKeyDown}
         // A card drills into its interior on a double click (the map card has the button).
-        onDoubleClick={(e) => {
-          if (!node.interior || p.onPick !== undefined) {
+        onDoubleClick={(event) => {
+          if (!node.interior || canvasProps.onPick !== undefined) {
             return;
           }
-          e.preventDefault();
-          p.onDrill(key);
+          event.preventDefault();
+          canvasProps.onDrill(key);
         }}
         draggable={false}
         data-atlas-key={key}
@@ -1028,7 +1106,7 @@ function NodeView({
 function Corner({
   marks,
   trust,
-  place = 'right-2 bg-ground',
+  place: placement = 'right-2 bg-ground',
 }: {
   marks?: NodeMarks;
   trust: readonly TrustMark[];
@@ -1043,7 +1121,7 @@ function Corner({
   }
   return (
     <span
-      className={`pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink ${place}`}
+      className={`pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink ${placement}`}
     >
       <Glyphs marks={marks} trust={trust} />
     </span>
@@ -1062,8 +1140,8 @@ export function Glyphs({ marks, trust }: { marks?: NodeMarks; trust: readonly Tr
         <span className="t-mono-s bg-invert px-0.5 text-on-invert">{DIFF_LETTER[marks.diff]}</span>
       )}
       {marks?.pinned === true && <PushPinSimpleIcon size={12} />}
-      {trust.map((t) => (
-        <span key={t}>{TRUST_ICON[t]}</span>
+      {trust.map((trustMark) => (
+        <span key={trustMark}>{TRUST_ICON[trustMark]}</span>
       ))}
     </span>
   );
@@ -1122,14 +1200,19 @@ interface DrawnEdge {
 /** Whether orthogonal polyline `pts` crosses the interior of any box in `obstacles`. */
 function hitsObstacle(pts: readonly Point[], obstacles: readonly Box[]): boolean {
   for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1] as Point;
-    const b = pts[i] as Point;
-    const minX = Math.min(a.x, b.x);
-    const maxX = Math.max(a.x, b.x);
-    const minY = Math.min(a.y, b.y);
-    const maxY = Math.max(a.y, b.y);
-    for (const o of obstacles) {
-      if (maxX > o.x + 2 && minX < o.x + o.w - 2 && maxY > o.y + 2 && minY < o.y + o.h - 2) {
+    const segmentStart = pts[i - 1] as Point;
+    const segmentEnd = pts[i] as Point;
+    const minX = Math.min(segmentStart.x, segmentEnd.x);
+    const maxX = Math.max(segmentStart.x, segmentEnd.x);
+    const minY = Math.min(segmentStart.y, segmentEnd.y);
+    const maxY = Math.max(segmentStart.y, segmentEnd.y);
+    for (const obstacle of obstacles) {
+      if (
+        maxX > obstacle.x + 2 &&
+        minX < obstacle.x + obstacle.w - 2 &&
+        maxY > obstacle.y + 2 &&
+        minY < obstacle.y + obstacle.h - 2
+      ) {
         return true;
       }
     }
@@ -1137,27 +1220,26 @@ function hitsObstacle(pts: readonly Point[], obstacles: readonly Box[]): boolean
   return false;
 }
 
-/** A gentle peripheral Bezier curve between `a` and `b` that bows clear of intermediate boxes. */
+/** A gentle peripheral Bezier curve between `srcBox` and `dstBox` that bows clear of intermediate boxes. */
 function bypassCurve(
-  a: Box,
-  b: Box,
+  srcBox: Box,
+  dstBox: Box,
   obstacles: readonly Box[],
   preferSide?: 'left' | 'right',
 ): { start: Point; c1: Point; c2: Point; end: Point } {
-  const minY = Math.min(a.y, b.y);
-  const maxY = Math.max(a.y + a.h, b.y + b.h);
+  const minY = Math.min(srcBox.y, dstBox.y);
+  const maxY = Math.max(srcBox.y + srcBox.h, dstBox.y + dstBox.h);
   const between = obstacles.filter((o) => o.y + o.h > minY && o.y < maxY);
-  const minLeft = between.reduce((m, o) => Math.min(m, o.x), Math.min(a.x, b.x));
-  const maxRight = between.reduce((m, o) => Math.max(m, o.x + o.w), Math.max(a.x + a.w, b.x + b.w));
-  const midX = (a.x + a.w / 2 + b.x + b.w / 2) / 2;
+  const minLeft = between.reduce((m, o) => Math.min(m, o.x), Math.min(srcBox.x, dstBox.x));
+  const maxRight = between.reduce(
+    (m, o) => Math.max(m, o.x + o.w),
+    Math.max(srcBox.x + srcBox.w, dstBox.x + dstBox.w),
+  );
+  const midX = (srcBox.x + srcBox.w / 2 + dstBox.x + dstBox.w / 2) / 2;
   const goRight =
-    preferSide === 'right'
-      ? true
-      : preferSide === 'left'
-        ? false
-        : maxRight - midX <= midX - minLeft;
-  const start = { x: goRight ? a.x + a.w : a.x, y: a.y + a.h / 2 };
-  const end = { x: goRight ? b.x + b.w : b.x, y: b.y + b.h / 2 };
+    preferSide === undefined ? maxRight - midX <= midX - minLeft : preferSide === 'right';
+  const start = { x: goRight ? srcBox.x + srcBox.w : srcBox.x, y: srcBox.y + srcBox.h / 2 };
+  const end = { x: goRight ? dstBox.x + dstBox.w : dstBox.x, y: dstBox.y + dstBox.h / 2 };
   // Longer spans bow further out so nested arcs stay concentric instead of crossing.
   const span = Math.abs(end.y - start.y);
   const pad = 18 + Math.min(44, span * 0.09);
@@ -1175,39 +1257,45 @@ function bypassCurve(
  * while a node is lit, its own edges: `uses` routed orthogonally (or curved on the right flank
  * when blocked), and outgoing pure `forbids` drawn as hatched coral curves on the left flank.
  */
-function drawnEdges(p: EdgeLayerProps): DrawnEdge[] {
-  const routes = new Map(p.drawing.geometry.edges.map((e) => [e.id, e.points]));
-  const resting = new Set(p.edges.map((e) => e.id));
-  const allLeafBoxes = p.drawing.geometry.nodes.filter((n) => n.label === undefined);
+function drawnEdges(edgeProps: EdgeLayerProps): DrawnEdge[] {
+  const routes = new Map(edgeProps.drawing.geometry.edges.map((edge) => [edge.id, edge.points]));
+  const resting = new Set(edgeProps.edges.map((edge) => edge.id));
+  const allLeafBoxes = edgeProps.drawing.geometry.nodes.filter((n) => n.label === undefined);
   const usedByAnchor = new Set<string>();
-  if (p.anchor !== undefined) {
-    for (const e of p.drawing.projection.edges) {
-      if (e.rel !== 'forbids' && e.src === p.anchor && p.highlight.edges.has(e.id)) {
-        usedByAnchor.add(e.dst);
+  if (edgeProps.anchor !== undefined) {
+    for (const edge of edgeProps.drawing.projection.edges) {
+      if (
+        edge.rel !== 'forbids' &&
+        edge.src === edgeProps.anchor &&
+        edgeProps.highlight.edges.has(edge.id)
+      ) {
+        usedByAnchor.add(edge.dst);
       }
     }
   }
   const out: DrawnEdge[] = [];
-  for (const e of p.drawing.projection.edges) {
-    const lit = p.highlight.edges.has(e.id);
-    const route = routes.get(e.id);
-    if (e.rel === 'forbids') {
+  for (const edge of edgeProps.drawing.projection.edges) {
+    const lit = edgeProps.highlight.edges.has(edge.id);
+    const route = routes.get(edge.id);
+    if (edge.rel === 'forbids') {
       const showLitForbid =
-        lit && (p.anchor === undefined || (e.src === p.anchor && !usedByAnchor.has(e.dst)));
-      if (!showLitForbid && !resting.has(e.id)) {
+        lit &&
+        (edgeProps.anchor === undefined ||
+          (edge.src === edgeProps.anchor && !usedByAnchor.has(edge.dst)));
+      if (!showLitForbid && !resting.has(edge.id)) {
         continue;
       }
-      const a = p.placed.get(e.src);
-      const b = p.placed.get(e.dst);
-      if (a === undefined || b === undefined) {
+      const srcPlaced = edgeProps.placed.get(edge.src);
+      const dstPlaced = edgeProps.placed.get(edge.dst);
+      if (srcPlaced === undefined || dstPlaced === undefined) {
         continue;
       }
       const obstacles = allLeafBoxes
-        .filter((n) => n.key !== e.src && n.key !== e.dst)
+        .filter((n) => n.key !== edge.src && n.key !== edge.dst)
         .map((n) => n.box);
-      const curve = bypassCurve(clickBox(a), clickBox(b), obstacles, 'left');
+      const curve = bypassCurve(clickBox(srcPlaced), clickBox(dstPlaced), obstacles, 'left');
       out.push({
-        edge: e,
+        edge,
         points: [curve.start, curve.end],
         curve,
         lit: showLitForbid,
@@ -1217,27 +1305,27 @@ function drawnEdges(p: EdgeLayerProps): DrawnEdge[] {
     }
     if (lit) {
       if (route !== undefined && route.length >= 2) {
-        out.push({ edge: e, points: route, lit, bypass: false });
+        out.push({ edge, points: route, lit, bypass: false });
       } else {
-        const a = p.placed.get(e.src);
-        const b = p.placed.get(e.dst);
-        if (a === undefined || b === undefined) {
+        const srcPlaced = edgeProps.placed.get(edge.src);
+        const dstPlaced = edgeProps.placed.get(edge.dst);
+        if (srcPlaced === undefined || dstPlaced === undefined) {
           continue;
         }
-        const pts = elbow(clickBox(a), clickBox(b));
+        const pts = elbow(clickBox(srcPlaced), clickBox(dstPlaced));
         const obstacles = allLeafBoxes
-          .filter((n) => n.key !== e.src && n.key !== e.dst)
+          .filter((n) => n.key !== edge.src && n.key !== edge.dst)
           .map((n) => n.box);
         if (hitsObstacle(pts, obstacles)) {
-          const curve = bypassCurve(clickBox(a), clickBox(b), obstacles, 'right');
-          out.push({ edge: e, points: [curve.start, curve.end], curve, lit, bypass: true });
+          const curve = bypassCurve(clickBox(srcPlaced), clickBox(dstPlaced), obstacles, 'right');
+          out.push({ edge, points: [curve.start, curve.end], curve, lit, bypass: true });
         } else if (pts.length >= 2) {
-          out.push({ edge: e, points: pts, lit, bypass: true });
+          out.push({ edge, points: pts, lit, bypass: true });
         }
       }
-    } else if (resting.has(e.id)) {
+    } else if (resting.has(edge.id)) {
       if (route !== undefined && route.length >= 2) {
-        out.push({ edge: e, points: route, lit, bypass: false });
+        out.push({ edge, points: route, lit, bypass: false });
       }
     }
   }
@@ -1245,49 +1333,65 @@ function drawnEdges(p: EdgeLayerProps): DrawnEdge[] {
   return out.sort((a, b) => Number(a.lit) - Number(b.lit));
 }
 
-function Edges(p: EdgeLayerProps) {
-  const edges = drawnEdges(p);
+interface EdgeState {
+  rel: AtlasRel;
+  crossing: boolean;
+  lit: boolean;
+  bypass: boolean;
+  incoming: boolean;
+}
+
+/** An edge's paint: the first row that matches. A forbid is coral; any other edge is ink or rail. */
+const edgePaint = (edge: EdgeState): EdgePaint =>
+  match(edge)
+    .returnType<EdgePaint>()
+    .with({ rel: 'forbids', crossing: false, lit: false }, () => 'forbidQuiet')
+    .with({ rel: 'forbids' }, () => 'forbid')
+    .with({ crossing: true }, () => 'ink')
+    .with({ lit: false }, () => 'railQuiet')
+    .with({ bypass: true }, () => 'inkSoft')
+    .with({ incoming: true }, () => 'inkMuted')
+    .otherwise(() => 'ink');
+
+/** An edge's stroke width: the first row that matches. */
+const edgeWidth = (edge: EdgeState): number =>
+  match(edge)
+    .with({ crossing: true }, () => STROKE * 2)
+    .with({ lit: false }, () => STROKE)
+    .with({ bypass: true }, () => STROKE * 1.1)
+    .with({ incoming: true }, () => STROKE * 1.2)
+    .otherwise(() => STROKE * 1.5);
+
+function Edges(edgeProps: EdgeLayerProps) {
+  const edges = drawnEdges(edgeProps);
   return (
     <svg
       aria-hidden
-      width={p.drawing.geometry.width}
-      height={p.drawing.geometry.height}
+      width={edgeProps.drawing.geometry.width}
+      height={edgeProps.drawing.geometry.height}
       className="pointer-events-none absolute top-0 left-0 overflow-visible"
     >
-      {edges.map(({ edge: e, points, curve, lit, bypass }) => {
-        const crossing = p.trust?.crossings.has(e.id) ?? false;
+      {edges.map(({ edge, points, curve, lit, bypass }) => {
+        const crossing = edgeProps.trust?.crossings.has(edge.id) ?? false;
         const faded =
-          (p.highlighting && !lit) || outOfSpot(p, e.src) || outOfSpot(p, e.dst)
+          (edgeProps.highlighting && !lit) ||
+          outOfSpot(edgeProps, edge.src) ||
+          outOfSpot(edgeProps, edge.dst)
             ? 'opacity-15'
             : '';
-        const outgoing = p.anchor !== undefined && e.src === p.anchor;
-        const incoming = p.anchor !== undefined && e.dst === p.anchor && !outgoing;
-        const paint: EdgePaint =
-          e.rel === 'forbids'
-            ? lit || crossing
-              ? 'forbid'
-              : 'forbidQuiet'
-            : crossing
-              ? 'ink'
-              : lit
-                ? bypass
-                  ? 'inkSoft'
-                  : incoming
-                    ? 'inkMuted'
-                    : 'ink'
-                : 'railQuiet';
-        const width = crossing
-          ? STROKE * 2
-          : lit
-            ? bypass
-              ? STROKE * 1.1
-              : incoming
-                ? STROKE * 1.2
-                : STROKE * 1.5
-            : STROKE;
+        const outgoing = edgeProps.anchor !== undefined && edge.src === edgeProps.anchor;
+        const incoming =
+          edgeProps.anchor !== undefined && edge.dst === edgeProps.anchor && !outgoing;
+        const state = { rel: edge.rel, crossing, lit, bypass, incoming };
         return (
-          <g key={e.id} className={faded} data-rel={e.rel} data-lit={lit ? '' : undefined}>
-            <EdgeLine points={points} curve={curve} rel={e.rel} paint={paint} width={width} />
+          <g key={edge.id} className={faded} data-rel={edge.rel} data-lit={lit ? '' : undefined}>
+            <EdgeLine
+              points={points}
+              curve={curve}
+              rel={edge.rel}
+              paint={edgePaint(state)}
+              width={edgeWidth(state)}
+            />
           </g>
         );
       })}
@@ -1300,32 +1404,32 @@ const LABEL = { h: 16, char: 6.2, pad: 8 } as const;
 const SELF_EVIDENT_RELS: ReadonlySet<AtlasRel> = new Set(['uses', 'forbids']);
 
 /** Labels on non-obvious lit edges (scoped interiors), set in proportional `t-note` clear of nodes. */
-function EdgeLabels(p: EdgeLayerProps) {
-  if (!p.highlighting) {
+function EdgeLabels(edgeProps: EdgeLayerProps) {
+  if (!edgeProps.highlighting) {
     return null;
   }
-  const lit = drawnEdges(p).filter(
+  const lit = drawnEdges(edgeProps).filter(
     (d) => d.lit && d.curve === undefined && !SELF_EVIDENT_RELS.has(d.edge.rel),
   );
   if (lit.length === 0) {
     return null;
   }
-  const obstacles = p.drawing.geometry.nodes.map(clickBox);
+  const obstacles = edgeProps.drawing.geometry.nodes.map(clickBox);
   const taken: Box[] = [];
   const out: ReactNode[] = [];
   for (const { edge, points } of lit) {
     const text = REL_LABEL[edge.rel];
-    const w = text.length * LABEL.char + LABEL.pad;
+    const labelWidth = text.length * LABEL.char + LABEL.pad;
     const run = longestRun(points);
     if (run === undefined) {
       continue;
     }
-    const [a, b] = run;
+    const [start, end] = run;
     let spot: Box | undefined;
-    for (const t of [0.5, 0.3, 0.7, 0.2, 0.8]) {
-      const cx = a.x + (b.x - a.x) * t;
-      const cy = a.y + (b.y - a.y) * t;
-      const box = { x: cx - w / 2, y: cy - LABEL.h / 2, w, h: LABEL.h };
+    for (const fraction of [0.5, 0.3, 0.7, 0.2, 0.8]) {
+      const cx = start.x + (end.x - start.x) * fraction;
+      const cy = start.y + (end.y - start.y) * fraction;
+      const box = { x: cx - labelWidth / 2, y: cy - LABEL.h / 2, w: labelWidth, h: LABEL.h };
       if (!obstacles.some((o) => overlaps(o, box)) && !taken.some((o) => overlaps(o, box))) {
         spot = box;
         break;
@@ -1350,19 +1454,23 @@ function EdgeLabels(p: EdgeLayerProps) {
   return <>{out}</>;
 }
 
-const overlaps = (a: Box, b: Box) =>
-  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const overlaps = (first: Box, second: Box) =>
+  first.x < second.x + second.w &&
+  second.x < first.x + first.w &&
+  first.y < second.y + second.h &&
+  second.y < first.y + first.h;
 
 function longestRun(points: readonly Point[]): [Point, Point] | undefined {
   let best: [Point, Point] | undefined;
   let len = -1;
   for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1] as Point;
-    const b = points[i] as Point;
-    const l = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-    if (l > len) {
-      len = l;
-      best = [a, b];
+    const segmentStart = points[i - 1] as Point;
+    const segmentEnd = points[i] as Point;
+    const segmentLength =
+      Math.abs(segmentStart.x - segmentEnd.x) + Math.abs(segmentStart.y - segmentEnd.y);
+    if (segmentLength > len) {
+      len = segmentLength;
+      best = [segmentStart, segmentEnd];
     }
   }
   return best;
@@ -1378,27 +1486,27 @@ function roundedOrthoPath(points: readonly Point[], radius = 6): string {
     const second = points[1] as Point;
     return `M ${first.x} ${first.y} L ${second.x} ${second.y}`;
   }
-  let d = `M ${first.x} ${first.y}`;
+  let path = `M ${first.x} ${first.y}`;
   for (let i = 1; i < points.length - 1; i++) {
     const prev = points[i - 1] as Point;
     const curr = points[i] as Point;
     const next = points[i + 1] as Point;
-    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
-    const r = Math.min(radius, d1 / 2, d2 / 2);
-    if (r < 0.5) {
-      d += ` L ${curr.x} ${curr.y}`;
+    const inLength = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const outLength = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const cornerRadius = Math.min(radius, inLength / 2, outLength / 2);
+    if (cornerRadius < 0.5) {
+      path += ` L ${curr.x} ${curr.y}`;
       continue;
     }
-    const bx = curr.x - ((curr.x - prev.x) / d1) * r;
-    const by = curr.y - ((curr.y - prev.y) / d1) * r;
-    const ax = curr.x + ((next.x - curr.x) / d2) * r;
-    const ay = curr.y + ((next.y - curr.y) / d2) * r;
-    d += ` L ${bx} ${by} Q ${curr.x} ${curr.y} ${ax} ${ay}`;
+    const beforeX = curr.x - ((curr.x - prev.x) / inLength) * cornerRadius;
+    const beforeY = curr.y - ((curr.y - prev.y) / inLength) * cornerRadius;
+    const afterX = curr.x + ((next.x - curr.x) / outLength) * cornerRadius;
+    const afterY = curr.y + ((next.y - curr.y) / outLength) * cornerRadius;
+    path += ` L ${beforeX} ${beforeY} Q ${curr.x} ${curr.y} ${afterX} ${afterY}`;
   }
   const last = points[points.length - 1] as Point;
-  d += ` L ${last.x} ${last.y}`;
-  return d;
+  path += ` L ${last.x} ${last.y}`;
+  return path;
 }
 
 const STROKE_CLASS = {
@@ -1437,11 +1545,11 @@ export function EdgeLine({
   const [atSrc, atDst] = ENDS[rel];
   const hatched = rel === 'forbids';
   if (curve !== undefined) {
-    const d = `M ${curve.start.x} ${curve.start.y} C ${curve.c1.x} ${curve.c1.y} ${curve.c2.x} ${curve.c2.y} ${curve.end.x} ${curve.end.y}`;
+    const path = `M ${curve.start.x} ${curve.start.y} C ${curve.c1.x} ${curve.c1.y} ${curve.c2.x} ${curve.c2.y} ${curve.end.x} ${curve.end.y}`;
     return (
       <>
         <path
-          d={d}
+          d={path}
           className={`fill-none ${STROKE_CLASS[paint]}`}
           strokeWidth={hatched ? Math.max(1, width * 0.85) : width}
           strokeDasharray={hatched ? '4 3' : DASH[rel]}
@@ -1449,7 +1557,7 @@ export function EdgeLine({
         />
         {hatched && (
           <path
-            d={d}
+            d={path}
             className={`fill-none ${STROKE_CLASS[paint]}`}
             strokeWidth={Math.max(5.5, width * 4.5)}
             strokeDasharray="1.25 6.75"
@@ -1471,11 +1579,11 @@ export function EdgeLine({
   if (first === undefined || second === undefined || last === undefined || before === undefined) {
     return null;
   }
-  const d = roundedOrthoPath(points, 6);
+  const path = roundedOrthoPath(points, 6);
   return (
     <>
       <path
-        d={d}
+        d={path}
         className={`fill-none ${STROKE_CLASS[paint]}`}
         strokeWidth={hatched ? Math.max(1, width * 0.85) : width}
         strokeDasharray={hatched ? '4 3' : DASH[rel]}
@@ -1484,7 +1592,7 @@ export function EdgeLine({
       />
       {hatched && (
         <path
-          d={d}
+          d={path}
           className={`fill-none ${STROKE_CLASS[paint]}`}
           strokeWidth={Math.max(5.5, width * 4.5)}
           strokeDasharray="1.25 6.75"
@@ -1513,8 +1621,9 @@ function End({
   const len = Math.hypot(tip.x - from.x, tip.y - from.y) || 1;
   const ux = (tip.x - from.x) / len;
   const uy = (tip.y - from.y) / len;
-  // Back along the segment by `b`, then across it by `a`.
-  const at = (b: number, a: number) => `${tip.x - ux * b - uy * a},${tip.y - uy * b + ux * a}`;
+  // Back along the segment by `back`, then across it by `across`.
+  const at = (back: number, across: number) =>
+    `${tip.x - ux * back - uy * across},${tip.y - uy * back + ux * across}`;
   const stroke = STROKE_CLASS[paint];
   switch (mark) {
     case 'arrow':
@@ -1550,14 +1659,19 @@ function End({
       );
     case 'prohibit': {
       // The prohibit sign at the end it may not reach: a ring on the line, slashed.
-      const r = 4.5;
-      const cx = tip.x - ux * (r + 1.5);
-      const cy = tip.y - uy * (r + 1.5);
-      const d = r * Math.SQRT1_2;
+      const ringRadius = 4.5;
+      const cx = tip.x - ux * (ringRadius + 1.5);
+      const cy = tip.y - uy * (ringRadius + 1.5);
+      const slashOffset = ringRadius * Math.SQRT1_2;
       return (
         <g className={stroke} strokeWidth={STROKE}>
-          <circle cx={cx} cy={cy} r={r} className="fill-ground" />
-          <line x1={cx - d} y1={cy + d} x2={cx + d} y2={cy - d} />
+          <circle cx={cx} cy={cy} r={ringRadius} className="fill-ground" />
+          <line
+            x1={cx - slashOffset}
+            y1={cy + slashOffset}
+            x2={cx + slashOffset}
+            y2={cy - slashOffset}
+          />
         </g>
       );
     }
@@ -1572,7 +1686,7 @@ function ZoomControls({
   onFit,
   onReset,
   zoom,
-  place,
+  place: placement,
 }: {
   onIn: () => void;
   onOut: () => void;
@@ -1588,7 +1702,7 @@ function ZoomControls({
       role="toolbar"
       aria-label="Zoom"
       className="absolute flex items-center border border-resting bg-raised/95"
-      style={place}
+      style={placement}
     >
       <button
         type="button"

@@ -66,7 +66,7 @@ interface FlowLineInput {
 /** Step prose without the ordinal authors often type ("1. parse" -> "parse"): rows are numbered. */
 export const stepText = (action: string): string => action.replace(/^\s*\d+[.)]\s+/, '');
 
-const number = (i: number) => String(i + 1).padStart(2, '0');
+const number = (index: number) => String(index + 1).padStart(2, '0');
 
 export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure): FlowLineGeometry {
   const width = FLOW_WIDTH;
@@ -88,14 +88,14 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
   const labels: Label[] = [];
   const rects: Rect[] = [];
   const strokes: Stroke[] = [];
-  const refsRow = (keys: readonly EntityKey[], x: number, y: number) => {
+  const refsRow = (keys: readonly EntityKey[], x: number, rowY: number) => {
     const widths = keys.map((k) => refWidth(k, graph, measure));
-    const { points, bottom } = flowRow(widths, x, y, width, INLINE_GAP, REF_H, HEAD_GAP);
-    keys.forEach((key, i) => {
-      const p = points[i];
-      if (p !== undefined) {
+    const { points, bottom } = flowRow(widths, x, rowY, width, INLINE_GAP, REF_H, HEAD_GAP);
+    keys.forEach((key, index) => {
+      const point = points[index];
+      if (point !== undefined) {
         labels.push({
-          box: { x: p.x, y: p.y, w: widths[i] ?? 0, h: REF_H },
+          box: { x: point.x, y: point.y, w: widths[index] ?? 0, h: REF_H },
           content: { kind: 'ref', key },
         });
       }
@@ -110,9 +110,9 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
       const { condition } = trigger;
       y = refsRow([triggerSource(trigger)], column, y) + HEAD_GAP;
       if (condition !== undefined) {
-        const p = paragraph(condition, 'body', column, y, width - column, measure);
-        labels.push(p);
-        y = p.box.y + p.box.h + HEAD_GAP;
+        const conditionLabel = paragraph(condition, 'body', column, y, width - column, measure);
+        labels.push(conditionLabel);
+        y = conditionLabel.box.y + conditionLabel.box.h + HEAD_GAP;
       }
     }
   }
@@ -126,34 +126,34 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
 
   const out: FlowRow[] = [];
   const markerYs: number[] = [];
-  steps.forEach((s, step) => {
+  steps.forEach((flowStep, step) => {
     labels.push(textLabel(number(step), 'mono-s', NUMBER_X, y, measure, { h: ROW_H }));
     const content: Label =
-      s.run === undefined
-        ? paragraph(stepText(s.action ?? ''), 'body', column, y, width - column, measure)
+      flowStep.run === undefined
+        ? paragraph(stepText(flowStep.action ?? ''), 'body', column, y, width - column, measure)
         : {
-            box: { x: column, y, w: refWidth(s.run, graph, measure), h: REF_H },
-            content: { kind: 'ref', key: s.run },
+            box: { x: column, y, w: refWidth(flowStep.run, graph, measure), h: REF_H },
+            content: { kind: 'ref', key: flowStep.run },
           };
     labels.push(content);
     const cy = y + ROW_H / 2;
     markerYs.push(cy);
     rects.push(
-      s.run === undefined
+      flowStep.run === undefined
         ? { box: square({ x: LINE_X, y: cy }, MARKER), fill: 'ground', outline: 'rail' }
-        : { box: square({ x: LINE_X, y: cy }, MARKER), fill: layerOf(s.run.kind) },
+        : { box: square({ x: LINE_X, y: cy }, MARKER), fill: layerOf(flowStep.run.kind) },
     );
     out.push({ step, y, content });
     y += Math.max(ROW_H, content.box.h);
 
-    if (s.run !== undefined && s.action !== undefined) {
+    if (flowStep.run !== undefined && flowStep.action !== undefined) {
       y += ERROR_GAP;
-      const actionLabel = paragraph(s.action, 'note', column, y, width - column, measure);
+      const actionLabel = paragraph(flowStep.action, 'note', column, y, width - column, measure);
       labels.push(actionLabel);
       y += actionLabel.box.h;
     }
 
-    if (s.on_error !== undefined) {
+    if (flowStep.on_error !== undefined) {
       y += ERROR_GAP;
       const ey = y + ROW_H / 2;
       const marker = square({ x: NUMBER_X + BRANCH_MARKER / 2, y: ey }, BRANCH_MARKER);
@@ -164,7 +164,7 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
       rects.push({ box: marker, fill: 'ground', outline: 'rail' });
       const caps = textLabel('On error', 'caps', column, y, measure, { h: ROW_H });
       labels.push(caps);
-      y = refsRow([s.on_error], caps.box.x + caps.box.w + GAP, y);
+      y = refsRow([flowStep.on_error], caps.box.x + caps.box.w + GAP, y);
     }
     y += STEP_GAP;
   });

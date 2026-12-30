@@ -30,7 +30,7 @@ interface DocSectionProps {
 /** Element id of a section heading, for jumps. */
 const sectionId = (id: string): string => `sec-${id}`;
 
-const level = (depth: number): 2 | 3 | 4 => (depth === 0 ? 2 : depth === 1 ? 3 : 4);
+const level = (depth: number): 2 | 3 | 4 => ([2, 3] as const)[depth] ?? 4;
 
 /** A jump to a section leaves the breadcrumb and a little air above it. */
 const JUMP_MARGIN = 'scroll-mt-[calc(var(--page-top)+56px)]';
@@ -57,16 +57,33 @@ function Dots({ section, tag }: { section: Section; tag?: string }) {
 }
 
 function Heading({ section, depth, tag }: { section: Section; depth: number; tag?: string }) {
-  const H = depth === 0 ? 'h2' : depth === 1 ? 'h3' : 'h4';
+  const HeadingTag = `h${level(depth)}` as const;
   const kind = section.kind !== undefined;
   return (
-    <H className={kind ? 'flex items-baseline gap-3' : 'flex items-baseline gap-2.5'}>
+    <HeadingTag className={kind ? 'flex items-baseline gap-3' : 'flex items-baseline gap-2.5'}>
       <Title
         section={section}
         className={depth === 0 && !kind ? 't-caps text-ink' : 't-subtitle'}
       />
       {kind && <Dots section={section} tag={tag} />}
-    </H>
+    </HeadingTag>
+  );
+}
+
+/** The heading row of a section: its title row, or for a lead its entity at heading size. */
+function sectionHeading(
+  section: Section,
+  depth: number,
+  tag: string | undefined,
+  renderItem: DocSectionProps['renderItem'],
+): ReactNode {
+  if (section.lead === undefined) {
+    return <Heading section={section} depth={depth} tag={tag} />;
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      {renderItem(section.lead, { lead: level(depth), showKind: true })}
+    </div>
   );
 }
 
@@ -94,32 +111,26 @@ export function DocSection({
   const [top, below] = AIR_CAPS[Math.min(depth, 2)] ?? ['pt-6', 'gap-3'];
   const items = section.items.length > 0 && (
     <Glide fill="bg-panel" className="flex flex-col gap-5">
-      {section.items.map((d) => (
-        <div key={keyOf(d.entity.key)}>
-          {renderItem(d, {
-            showKind: section.kind !== d.entity.key.kind,
+      {section.items.map((detail) => (
+        <div key={keyOf(detail.entity.key)}>
+          {renderItem(detail, {
+            showKind: section.kind !== detail.entity.key.kind,
           })}
         </div>
       ))}
     </Glide>
   );
-  const subsections = section.sections.map((s, i) => (
+  const subsections = section.sections.map((subsection, i) => (
     <DocSection
-      key={s.id}
-      section={s}
+      key={subsection.id}
+      section={subsection}
       tag={layerOnRule && i === 0 ? section.title : undefined}
       depth={depth + 1}
       item={item}
       renderItem={renderItem}
     />
   ));
-  const heading = layerOnRule ? null : section.lead === undefined ? (
-    <Heading section={section} depth={depth} tag={tag} />
-  ) : (
-    <div className="flex flex-col gap-1">
-      {renderItem(section.lead, { lead: level(depth), showKind: true })}
-    </div>
-  );
+  const heading = layerOnRule ? null : sectionHeading(section, depth, tag, renderItem);
 
   // A lead (component order) owns what follows it: its hosted passages and nested leads sit
   // indented on a rail that drops from its icon, closer together than leads are to each other.

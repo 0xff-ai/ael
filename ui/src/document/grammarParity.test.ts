@@ -6,18 +6,10 @@ import { tokenizeAel } from './aelHighlight';
 const repoRoot = join(import.meta.dirname, '../../..');
 const schemaRoot = join(repoRoot, 'schema');
 
-function namespaceForSchemaFile(relPath: string): string {
-  if (relPath.startsWith('ael/change/')) {
-    return 'change';
-  }
-  if (relPath.startsWith('ael/impl/')) {
-    return 'impl';
-  }
-  if (relPath.startsWith('packs/security/')) {
-    return 'security';
-  }
-  return 'ael';
-}
+const NAMESPACE_DIRS = ['ael/change/', 'ael/impl/', 'packs/security/'];
+
+const namespaceForSchemaFile = (relPath: string): string =>
+  NAMESPACE_DIRS.find((dir) => relPath.startsWith(dir))?.split('/')[1] ?? 'ael';
 
 function isHighlighted(sample: string, tokenContent: string): boolean {
   const tokens = tokenizeAel(sample)[0] ?? [];
@@ -41,8 +33,8 @@ describe('AEL TextMate grammar schema coverage', () => {
       }
       const ns = namespaceForSchemaFile(rel);
       const src = readFileSync(join(schemaRoot, rel), 'utf8');
-      for (const m of src.matchAll(/^schema ([A-Z][A-Za-z0-9_]*)\b/gm)) {
-        const name = m[1] as string;
+      for (const match of src.matchAll(/^schema ([A-Z][A-Za-z0-9_]*)\b/gm)) {
+        const name = match[1] as string;
         const qualified = `${ns}.${name}`;
         if (!isHighlighted(`${qualified} {}`, name)) {
           missing.push(qualified);
@@ -57,8 +49,8 @@ describe('AEL TextMate grammar schema coverage', () => {
     const refSrc = readFileSync(join(schemaRoot, 'ael/ref/ref.k'), 'utf8');
     const missing: string[] = [];
 
-    for (const m of refSrc.matchAll(/^([A-Z][A-Za-z0-9_]*)\s*=\s*lambda\b/gm)) {
-      const name = m[1] as string;
+    for (const match of refSrc.matchAll(/^([A-Z][A-Za-z0-9_]*)\s*=\s*lambda\b/gm)) {
+      const name = match[1] as string;
       if (!isHighlighted(`ref.${name}("x")`, name)) {
         missing.push(`ref.${name}`);
       }

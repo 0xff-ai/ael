@@ -10,6 +10,8 @@
 // Every edge between drawn nodes is kept (a hover lights them all); `route` marks the resting
 // skeleton the layout routes and draws: `uses` reduced transitively (a use another chain of uses
 // already implies is left to the hover), interfaces' edges, and never a forbids.
+
+import { match, P } from 'ts-pattern';
 import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import type { EntityKey, EntityKind } from '../ael/keys';
@@ -98,7 +100,7 @@ export interface Projection {
   standsFor: ReadonlyMap<string, string>;
 }
 
-const k = (d: ShowEntityDetail): string => keyOf(d.entity.key);
+const detailKey = (detail: ShowEntityDetail): string => keyOf(detail.entity.key);
 
 /** The component owning an operation or state (`owner` edge), if any. */
 function ownerOf(graph: Graph, key: string): string | undefined {
@@ -125,9 +127,9 @@ function descendants(graph: Graph, component: string): string[] {
       continue;
     }
     for (const child of graph.children(key)) {
-      const ck = k(child);
-      if (!out.includes(ck)) {
-        out.push(ck);
+      const childKey = detailKey(child);
+      if (!out.includes(childKey)) {
+        out.push(childKey);
       }
     }
   }
@@ -141,22 +143,22 @@ const OWNED: ReadonlySet<EntityKind> = new Set(['operation', 'state']);
 export function interiorOf(graph: Graph, component: string): string[] {
   const inside = new Set(descendants(graph, component));
   const owned = graph.all
-    .filter((d) => OWNED.has(d.entity.key.kind))
-    .filter((d) => {
-      const owner = ownerOf(graph, k(d));
+    .filter((detail) => OWNED.has(detail.entity.key.kind))
+    .filter((detail) => {
+      const owner = ownerOf(graph, detailKey(detail));
       return owner !== undefined && inside.has(owner);
     })
-    .map(k);
-  const ports = [...inside].flatMap((c) =>
-    graph.outgoing(c, 'implements').map((e) => keyOf(e.dst)),
+    .map(detailKey);
+  const ports = [...inside].flatMap((componentKey) =>
+    graph.outgoing(componentKey, 'implements').map((edge) => keyOf(edge.dst)),
   );
   const set = new Set([...owned, ...ports]);
-  return graph.all.map(k).filter((key) => set.has(key));
+  return graph.all.map(detailKey).filter((key) => set.has(key));
 }
 
 function railOf(graph: Graph): RailGroup[] {
-  return RAIL_KINDS.map((kind) => ({ kind, keys: graph.byKind(kind).map(k) })).filter(
-    (g) => g.keys.length > 0,
+  return RAIL_KINDS.map((kind) => ({ kind, keys: graph.byKind(kind).map(detailKey) })).filter(
+    (group) => group.keys.length > 0,
   );
 }
 
@@ -180,17 +182,17 @@ function pushEdge(out: Map<string, AtlasEdge>, edge: Omit<AtlasEdge, 'id' | 'rou
 function reduceUses(edges: AtlasEdge[]): AtlasEdge[] {
   const kept = new Set(
     edges
-      .filter((e) => e.rel === 'uses')
-      .map((e) => e.id)
+      .filter((edge) => edge.rel === 'uses')
+      .map((edge) => edge.id)
       .sort(),
   );
-  const uses = edges.filter((e) => e.rel === 'uses');
-  const next = Map.groupBy(uses, (e) => e.src);
+  const uses = edges.filter((edge) => edge.rel === 'uses');
+  const next = Map.groupBy(uses, (edge) => edge.src);
   const reaches = (from: string, to: string, skip: string): boolean => {
     const seen = new Set([from]);
     const stack = (next.get(from) ?? [])
-      .filter((e) => e.id !== skip && kept.has(e.id))
-      .map((e) => e.dst);
+      .filter((edge) => edge.id !== skip && kept.has(edge.id))
+      .map((edge) => edge.dst);
     while (stack.length > 0) {
       const at = stack.pop() as string;
       if (at === to) {
@@ -200,26 +202,28 @@ function reduceUses(edges: AtlasEdge[]): AtlasEdge[] {
         continue;
       }
       seen.add(at);
-      for (const e of next.get(at) ?? []) {
-        if (kept.has(e.id)) {
-          stack.push(e.dst);
+      for (const edge of next.get(at) ?? []) {
+        if (kept.has(edge.id)) {
+          stack.push(edge.dst);
         }
       }
     }
     return false;
   };
   for (const id of [...kept]) {
-    const e = uses.find((u) => u.id === id);
-    if (e !== undefined && reaches(e.src, e.dst, id)) {
+    const edge = uses.find((use) => use.id === id);
+    if (edge !== undefined && reaches(edge.src, edge.dst, id)) {
       kept.delete(id);
     }
   }
-  return edges.map((e) => (e.rel === 'uses' && !kept.has(e.id) ? { ...e, route: false } : e));
+  return edges.map((edge) =>
+    edge.rel === 'uses' && !kept.has(edge.id) ? { ...edge, route: false } : edge,
+  );
 }
 
 /** Internal components: external dependencies have no parent and inflate the primary-root share. */
-const isExternal = (d: ShowEntityDetail): boolean => {
-  const raw = d.entity.body as ShowEntityDetail['entity']['body'] | undefined;
+const isExternal = (detail: ShowEntityDetail): boolean => {
+  const raw = detail.entity.body as ShowEntityDetail['entity']['body'] | undefined;
   if (raw === undefined) {
     return false;
   }
@@ -236,8 +240,27 @@ const LEGIBLE_NODES = 30;
 export const containersOf = (graph: Graph): string[] =>
   graph
     .byKind('component')
-    .filter((d) => graph.children(d.entity.key).length > 0)
-    .map(k);
+    .filter((detail) => graph.children(detail.entity.key).length > 0)
+    .map(detailKey);
+
+/** Every container while the whole system stays legible, else the roots that hold most of it. */
+function openedByDefault(
+  graph: Graph,
+  containers: readonly string[],
+  roots: ReturnType<typeof rootsOf>,
+): Set<string> {
+  if (countDrawn(graph, roots, new Set(containers)) <= LEGIBLE_NODES) {
+    return new Set(containers);
+  }
+  const internal = graph.byKind('component').filter((detail) => !isExternal(detail)).length;
+  const least = Math.max(PRIMARY.least, internal * PRIMARY.share);
+  return new Set(
+    roots
+      .filter((detail) => graph.children(detail.entity.key).length > 0)
+      .map(detailKey)
+      .filter((root) => descendants(graph, root).length >= least),
+  );
+}
 
 /**
  * The system level the URL asks for: `open` a key list, `all` or `none`. Absent: every container
@@ -250,37 +273,18 @@ export function systemView(
   ports: boolean | undefined,
 ): SystemView {
   const containers = containersOf(graph);
-  const components = graph.byKind('component');
   const roots = rootsOf(graph);
-  let opened: Set<string>;
-  if (open === 'all') {
-    opened = new Set(containers);
-  } else if (open === 'none') {
-    opened = new Set();
-  } else if (open !== undefined) {
-    const named = new Set(open.split(','));
-    opened = new Set(containers.filter((c) => named.has(c)));
-  } else if (countDrawn(graph, roots, new Set(containers)) <= LEGIBLE_NODES) {
-    // The whole system reads at once: nothing to close.
-    opened = new Set(containers);
-  } else {
-    const internal = components.filter((d) => !isExternal(d)).length;
-    const least = Math.max(PRIMARY.least, internal * PRIMARY.share);
-    opened = new Set(
-      roots
-        .filter((d) => graph.children(d.entity.key).length > 0)
-        .map(k)
-        .filter((r) => descendants(graph, r).length >= least),
-    );
-  }
-  if (ports !== undefined) {
-    return { open: opened, ports };
-  }
-  if (open === 'all') {
-    return { open: opened, ports: true };
-  }
-  const drawn = countDrawn(graph, roots, opened);
-  return { open: opened, ports: drawn + graph.byKind('interface').length <= LEGIBLE_NODES };
+  const opened = match(open)
+    .with('all', () => new Set(containers))
+    .with('none', () => new Set<string>())
+    .with(P.string, (keys) => {
+      const named = new Set(keys.split(','));
+      return new Set(containers.filter((container) => named.has(container)));
+    })
+    .otherwise(() => openedByDefault(graph, containers, roots));
+  const legible = () =>
+    countDrawn(graph, roots, opened) + graph.byKind('interface').length <= LEGIBLE_NODES;
+  return { open: opened, ports: ports ?? (open === 'all' || legible()) };
 }
 
 /**
@@ -289,7 +293,7 @@ export function systemView(
  */
 export function openParam(graph: Graph, opened: ReadonlySet<string>): string | undefined {
   const fallback = systemView(graph, undefined, false).open;
-  const same = opened.size === fallback.size && [...opened].every((k) => fallback.has(k));
+  const same = opened.size === fallback.size && [...opened].every((key) => fallback.has(key));
   if (same) {
     return undefined;
   }
@@ -299,9 +303,9 @@ export function openParam(graph: Graph, opened: ReadonlySet<string>): string | u
 /** Components at the top level: those whose parent is missing from the graph, or none. */
 function rootsOf(graph: Graph): ShowEntityDetail[] {
   const components = graph.byKind('component');
-  const keys = new Set(components.map(k));
-  return components.filter((d) => {
-    const parent = parentOf(graph, k(d));
+  const keys = new Set(components.map(detailKey));
+  return components.filter((detail) => {
+    const parent = parentOf(graph, detailKey(detail));
     return parent === undefined || !keys.has(parent);
   });
 }
@@ -312,21 +316,26 @@ function countDrawn(
   open: ReadonlySet<string>,
 ): number {
   return nodes.reduce(
-    (n, d) => n + 1 + (open.has(k(d)) ? countDrawn(graph, graph.children(d.entity.key), open) : 0),
+    (count, detail) =>
+      count +
+      1 +
+      (open.has(detailKey(detail))
+        ? countDrawn(graph, graph.children(detail.entity.key), open)
+        : 0),
     0,
   );
 }
 
 function systemLevel(graph: Graph, view: SystemView): Projection {
   const components = graph.byKind('component');
-  const componentKeys = new Set(components.map(k));
-  const node = (d: ShowEntityDetail): AtlasNode => {
-    const key = k(d);
-    const children = graph.children(d.entity.key);
+  const componentKeys = new Set(components.map(detailKey));
+  const node = (detail: ShowEntityDetail): AtlasNode => {
+    const key = detailKey(detail);
+    const children = graph.children(detail.entity.key);
     const open = children.length > 0 && view.open.has(key);
     return {
       key,
-      entity: d.entity.key,
+      entity: detail.entity.key,
       members: open ? children.map(node) : [],
       stub: false,
       interior: interiorOf(graph, key).length > 0,
@@ -338,41 +347,41 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
   const nodes = [...rootsOf(graph).map(node), ...(view.ports ? interfaces.map(node) : [])];
 
   const standsFor = new Map<string, string>();
-  const drawn = (n: AtlasNode) => {
-    standsFor.set(n.key, n.key);
-    n.members.forEach(drawn);
+  const drawn = (atlasNode: AtlasNode) => {
+    standsFor.set(atlasNode.key, atlasNode.key);
+    atlasNode.members.forEach(drawn);
     // A closed container stands for every component inside it.
-    if (n.parts !== undefined) {
-      for (const inner of descendants(graph, n.key).slice(1)) {
-        standsFor.set(inner, n.key);
+    if (atlasNode.parts !== undefined) {
+      for (const inner of descendants(graph, atlasNode.key).slice(1)) {
+        standsFor.set(inner, atlasNode.key);
       }
     }
   };
   nodes.forEach(drawn);
   // Owned entities roll up to their component, or to the card it is closed into.
-  for (const d of graph.all) {
-    if (!OWNED.has(d.entity.key.kind)) {
+  for (const detail of graph.all) {
+    if (!OWNED.has(detail.entity.key.kind)) {
       continue;
     }
-    const owner = ownerOf(graph, k(d));
+    const owner = ownerOf(graph, detailKey(detail));
     const at = owner === undefined ? undefined : standsFor.get(owner);
     if (at !== undefined) {
-      standsFor.set(k(d), at);
+      standsFor.set(detailKey(detail), at);
     }
   }
   // Interfaces left out stand as what implements them.
   if (!view.ports) {
-    for (const d of interfaces) {
-      const impl = graph.incoming(k(d), 'implements')[0];
+    for (const detail of interfaces) {
+      const impl = graph.incoming(detailKey(detail), 'implements')[0];
       const at = impl === undefined ? undefined : standsFor.get(keyOf(impl.src));
       if (at !== undefined) {
-        standsFor.set(k(d), at);
+        standsFor.set(detailKey(detail), at);
       }
     }
   }
   const rail = railOf(graph);
-  for (const g of rail) {
-    for (const key of g.keys) {
+  for (const railGroup of rail) {
+    for (const key of railGroup.keys) {
       standsFor.set(key, key);
     }
   }
@@ -401,49 +410,52 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
     }
     pushEdge(edges, edge);
   };
-  for (const c of components) {
-    const src = standsFor.get(k(c));
+  for (const detail of components) {
+    const src = standsFor.get(detailKey(detail));
     if (src === undefined) {
       continue;
     }
-    for (const e of graph.outgoing(k(c), 'uses')) {
-      if (e.dst.kind === 'interface') {
+    for (const edge of graph.outgoing(detailKey(detail), 'uses')) {
+      if (edge.dst.kind === 'interface') {
         // Without ports an interface stands as its implementer, which this use does not reach.
         if (view.ports) {
-          push({ src, dst: keyOf(e.dst), rel: 'uses_interface', upper: src });
+          push({ src, dst: keyOf(edge.dst), rel: 'uses_interface', upper: src });
         }
         continue;
       }
-      const dst = roll(keyOf(e.dst));
+      const dst = roll(keyOf(edge.dst));
       if (dst !== undefined) {
         push({ src, dst, rel: 'uses', upper: src });
       }
     }
     if (view.ports) {
-      for (const e of graph.outgoing(k(c), 'implements')) {
-        const dst = keyOf(e.dst);
+      for (const edge of graph.outgoing(detailKey(detail), 'implements')) {
+        const dst = keyOf(edge.dst);
         push({ src, dst, rel: 'implements', upper: dst });
       }
     }
-    for (const e of graph.outgoing(k(c), 'forbids')) {
-      const dst = roll(keyOf(e.dst));
+    for (const edge of graph.outgoing(detailKey(detail), 'forbids')) {
+      const dst = roll(keyOf(edge.dst));
       if (dst !== undefined) {
         push({ src, dst, rel: 'forbids' });
       }
     }
   }
   const known = (key: string) => standsFor.get(key) === key;
-  const kept = reduceUses([...edges.values()].filter((e) => known(e.src) && known(e.dst)));
+  const kept = reduceUses([...edges.values()].filter((edge) => known(edge.src) && known(edge.dst)));
   // A closed card wears what its parts use and forbid, counted once per drawn node.
   const rolledOf = (key: string) => ({
-    uses: new Set(kept.filter((e) => e.src === key && e.rel === 'uses').map((e) => e.dst)).size,
-    forbids: new Set(kept.filter((e) => e.src === key && e.rel === 'forbids').map((e) => e.dst))
-      .size,
+    uses: new Set(
+      kept.filter((edge) => edge.src === key && edge.rel === 'uses').map((edge) => edge.dst),
+    ).size,
+    forbids: new Set(
+      kept.filter((edge) => edge.src === key && edge.rel === 'forbids').map((edge) => edge.dst),
+    ).size,
   });
-  const withRolled = (n: AtlasNode): AtlasNode => ({
-    ...n,
-    members: n.members.map(withRolled),
-    ...(n.parts !== undefined ? { rolled: rolledOf(n.key) } : {}),
+  const withRolled = (atlasNode: AtlasNode): AtlasNode => ({
+    ...atlasNode,
+    members: atlasNode.members.map(withRolled),
+    ...(atlasNode.parts !== undefined ? { rolled: rolledOf(atlasNode.key) } : {}),
   });
   return {
     level: { kind: 'system' },
@@ -473,11 +485,11 @@ function scopedLevel(graph: Graph, component: string): Projection {
       stubs.add(key);
     }
   };
-  for (const d of graph.byKind('operation')) {
-    const op = k(d);
+  for (const detail of graph.byKind('operation')) {
+    const op = detailKey(detail);
     for (const [rel, as] of OPERATION_RELS) {
-      for (const e of graph.outgoing(op, rel)) {
-        const dst = keyOf(e.dst);
+      for (const edge of graph.outgoing(op, rel)) {
+        const dst = keyOf(edge.dst);
         if (!interiorSet.has(op) && !interiorSet.has(dst)) {
           continue;
         }
@@ -489,34 +501,34 @@ function scopedLevel(graph: Graph, component: string): Projection {
     }
   }
   const node = (key: string, stub: boolean): AtlasNode | undefined => {
-    const d = graph.get(key);
-    if (d === undefined) {
+    const detail = graph.get(key);
+    if (detail === undefined) {
       return undefined;
     }
     const owner = stub ? undefined : ownerOf(graph, key);
     return {
       key,
-      entity: d.entity.key,
+      entity: detail.entity.key,
       members: [],
       stub,
       interior: false,
       ...(owner !== undefined && owner !== component && inside.has(owner) ? { owner } : {}),
     };
   };
-  const order = new Map(graph.all.map((d, i) => [k(d), i]));
+  const order = new Map(graph.all.map((detail, i) => [detailKey(detail), i]));
   const byGraph = (a: string, b: string) => (order.get(a) ?? 0) - (order.get(b) ?? 0);
   const nodes = [
     ...interior.map((key) => node(key, false)),
     ...[...stubs].sort(byGraph).map((key) => node(key, true)),
-  ].filter((n) => n !== undefined);
+  ].filter((atlasNode) => atlasNode !== undefined);
 
   const standsFor = new Map<string, string>();
-  for (const n of nodes) {
-    standsFor.set(n.key, n.key);
+  for (const atlasNode of nodes) {
+    standsFor.set(atlasNode.key, atlasNode.key);
   }
   const rail = railOf(graph);
-  for (const g of rail) {
-    for (const key of g.keys) {
+  for (const railGroup of rail) {
+    for (const key of railGroup.keys) {
       standsFor.set(key, key);
     }
   }
@@ -543,8 +555,8 @@ export function levelOf(graph: Graph, scope: string | undefined): AtlasLevel {
   if (scope === undefined) {
     return { kind: 'system' };
   }
-  const d = graph.get(scope);
-  return d?.entity.key.kind === 'component' && interiorOf(graph, scope).length > 0
+  const detail = graph.get(scope);
+  return detail?.entity.key.kind === 'component' && interiorOf(graph, scope).length > 0
     ? { kind: 'scope', component: scope }
     : { kind: 'system' };
 }

@@ -128,14 +128,23 @@ function Tree({ ws, paths, statuses, findings, current, onFollow }: TreeProps) {
         return;
       }
       const path = selected.length === 1 ? selected[0] : undefined;
-      const { ws, current, onFollow, navigate } = latest.current;
-      if (path === undefined || path === current || model.getItem(path)?.isDirectory() !== false) {
+      const {
+        ws: latestWs,
+        current: latestCurrent,
+        onFollow: latestOnFollow,
+        navigate: latestNavigate,
+      } = latest.current;
+      if (
+        path === undefined ||
+        path === latestCurrent ||
+        model.getItem(path)?.isDirectory() !== false
+      ) {
         return;
       }
-      onFollow?.();
-      void navigate({
+      latestOnFollow?.();
+      void latestNavigate({
         to: '/w/$ws/file/$',
-        params: { ws, _splat: path },
+        params: { ws: latestWs, _splat: path },
         search: (prev) => carried(shellSearch.parse(prev)),
       });
     },

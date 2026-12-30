@@ -33,7 +33,7 @@ const graph = buildGraph({
   matches: [detail],
 });
 
-const renderCard = (d: ShowEntityDetail) =>
+const renderCard = (entityDetail: ShowEntityDetail) =>
   textOf(
     renderToStaticMarkup(
       createElement(
@@ -44,7 +44,7 @@ const renderCard = (d: ShowEntityDetail) =>
           graph,
           links: 'inert',
           // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
-          children: createElement(GroundingCard, { detail: d, pinned: false }),
+          children: createElement(GroundingCard, { detail: entityDetail, pinned: false }),
         }),
       ),
     ),
@@ -124,14 +124,14 @@ it('marks only forbids edges as forbidden and excludes forbids_per decisions fro
     query: 'all',
     matches: [vdbe, wal, rationale],
   });
-  const renderHtml = (d: ShowEntityDetail) =>
+  const renderHtml = (entityDetail: ShowEntityDetail) =>
     renderToStaticMarkup(
       createElement(WorkspaceScope, {
         ws: 'self',
         graph: fullGraph,
         links: 'inert',
         // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
-        children: createElement(GroundingCard, { detail: d, pinned: false }),
+        children: createElement(GroundingCard, { detail: entityDetail, pinned: false }),
       }),
     );
 

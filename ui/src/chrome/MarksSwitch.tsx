@@ -38,27 +38,27 @@ export function MarksSwitch({
       <ToggleGroup
         aria-label="Marks"
         multiple
-        value={availableMarks.filter((m) => marks.on.has(m))}
+        value={availableMarks.filter((mark) => marks.on.has(mark))}
         onValueChange={(value) => {
-          for (const m of availableMarks) {
-            const next = value.includes(m);
-            if (next !== marks.on.has(m)) {
-              marks.onToggle(m, next);
+          for (const mark of availableMarks) {
+            const next = value.includes(mark);
+            if (next !== marks.on.has(mark)) {
+              marks.onToggle(mark, next);
             }
           }
         }}
         className={`flex items-center gap-px border p-px ${onBar ? 'border-on-bar-secondary' : 'border-resting'}`}
       >
-        {availableMarks.map((m) => {
-          const MarkIcon = MARK_ICON[m];
+        {availableMarks.map((mark) => {
+          const MarkIcon = MARK_ICON[mark];
           return (
             <Toggle
-              key={m}
-              value={m}
+              key={mark}
+              value={mark}
               className={`t-label inline-flex h-[22px] items-center gap-1 px-1.5 focus-inset data-pressed:bg-yellow data-pressed:text-bar pointer-coarse:h-9 pointer-coarse:px-2.5 ${stacked ? 'flex-auto justify-center' : ''} ${onBar ? 'hover:text-on-bar' : 'text-secondary hover:text-ink'}`}
             >
               <MarkIcon size={12} aria-hidden className="shrink-0" />
-              {MARK_LABEL[m]}
+              {MARK_LABEL[mark]}
             </Toggle>
           );
         })}

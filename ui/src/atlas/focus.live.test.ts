@@ -57,15 +57,15 @@ describe('highlightOf', () => {
   });
 
   it('lights a drawn node’s own edges, their other ends and the rail entries bearing on it', () => {
-    const p = system('self');
-    const h = highlightOf(fixtureGraph('self'), p, 'component.ael_engine');
-    const own = p.edges.filter(
-      (e) => e.src === 'component.ael_engine' || e.dst === 'component.ael_engine',
+    const projection = system('self');
+    const h = highlightOf(fixtureGraph('self'), projection, 'component.ael_engine');
+    const own = projection.edges.filter(
+      (edge) => edge.src === 'component.ael_engine' || edge.dst === 'component.ael_engine',
     );
     expect(own.length).toBeGreaterThan(0);
-    expect([...h.edges].sort()).toEqual(own.map((e) => e.id).sort());
-    for (const e of own) {
-      expect(h.keys.has(e.src) && h.keys.has(e.dst)).toBe(true);
+    expect([...h.edges].sort()).toEqual(own.map((edge) => edge.id).sort());
+    for (const edge of own) {
+      expect(h.keys.has(edge.src) && h.keys.has(edge.dst)).toBe(true);
     }
 
     const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'component.aof');
@@ -81,39 +81,39 @@ describe('highlightOf', () => {
 });
 
 describe('spotlightOf', () => {
-  const p = system('self');
+  const projection = system('self');
   const root = 'operation.run_check';
   const sets = {
     full: [root, 'state.engine_session', 'component.ael_model', 'invariant.x'],
     essential: [root],
   };
-  const spot = spotlightOf(p, root, { ...sets, scope: 'essential' });
+  const spot = spotlightOf(projection, root, { ...sets, scope: 'essential' });
 
   it('classes the root, full-only entities and what the envelope never reached', () => {
     // The root’s node reads as the root even when it also stands for kept entities.
     expect(spotClass(spot, 'component.ael_engine')).toBe('root');
     expect(spotClass(spot, 'component.ael_model')).toBe('related');
-    const full = spotlightOf(p, root, { ...sets, scope: 'full' });
+    const full = spotlightOf(projection, root, { ...sets, scope: 'full' });
     expect(spotClass(full, 'component.ael_model')).toBe('kept');
     expect(spotClass(spot, 'component.ael_cli')).toBe('out');
     expect([...spot.essential]).toEqual(['component.ael_engine']);
   });
 
   it('keeps a node any of whose entities are in scope', () => {
-    const s = spotlightOf(p, 'component.ael_cli', {
+    const spotlight = spotlightOf(projection, 'component.ael_cli', {
       full: ['component.ael_cli', 'operation.run_check', 'component.ael_engine'],
       essential: ['component.ael_cli', 'operation.run_check'],
       scope: 'essential',
     });
-    expect(spotClass(s, 'component.ael_engine')).toBe('kept');
+    expect(spotClass(spotlight, 'component.ael_engine')).toBe('kept');
   });
 });
 
 describe('rollMarks', () => {
-  const p = system('self');
+  const projection = system('self');
 
   it('sums findings and keeps a node’s own change over a member’s', () => {
-    const marks = rollMarks(p, {
+    const marks = rollMarks(projection, {
       on: new Set(['health', 'diff']),
       health: new Map([
         ['operation.run_check', 2],
@@ -132,7 +132,7 @@ describe('rollMarks', () => {
   });
 
   it('shows a member’s change on its component, and marks nothing when no mark is on', () => {
-    const marks = rollMarks(p, {
+    const marks = rollMarks(projection, {
       on: new Set(['diff', 'pinned']),
       diff: new Map([['operation.run_check', 'added']]),
       pinned: new Map([['operation.run_check', new Set(['signature' as const])]]),
@@ -142,7 +142,7 @@ describe('rollMarks', () => {
       diff: 'amended',
       pinned: true,
     });
-    expect(rollMarks(p, { on: new Set() }).size).toBe(0);
+    expect(rollMarks(projection, { on: new Set() }).size).toBe(0);
   });
 
   it('gives each mark that is on its own words, and none to a node without marks', () => {
@@ -157,12 +157,12 @@ describe('rollMarks', () => {
 
 describe('visibleEdges', () => {
   it('hides forbids without the boundaries overlay, and nothing else', () => {
-    const p = system('self');
-    const shown = visibleEdges(p.edges, new Set());
+    const projection = system('self');
+    const shown = visibleEdges(projection.edges, new Set());
 
-    expect(shown.some((e) => e.rel === 'forbids')).toBe(false);
-    expect(shown.length).toBe(p.edges.filter((e) => e.rel !== 'forbids').length);
-    expect(visibleEdges(p.edges, new Set(['boundaries']))).toEqual(p.edges);
+    expect(shown.some((edge) => edge.rel === 'forbids')).toBe(false);
+    expect(shown.length).toBe(projection.edges.filter((edge) => edge.rel !== 'forbids').length);
+    expect(visibleEdges(projection.edges, new Set(['boundaries']))).toEqual(projection.edges);
   });
 });
 
@@ -177,13 +177,16 @@ describe('trust', () => {
 
   it('flags drawn edges between different privilege levels', () => {
     const graph = fixtureGraph('kubernetes');
-    const p = project(graph, { kind: 'system' });
-    const crossing = trustCrossings(graph, p.edges);
+    const projection = project(graph, { kind: 'system' });
+    const crossing = trustCrossings(graph, projection.edges);
     for (const id of crossing) {
-      const e = p.edges.find((x) => x.id === id);
-      const a = graph.get(e?.src ?? '')?.security_binding?.privilege;
-      const b = graph.get(e?.dst ?? '')?.security_binding?.privilege;
-      expect(a !== undefined && b !== undefined && a !== b, id).toBe(true);
+      const edge = projection.edges.find((x) => x.id === id);
+      const srcPrivilege = graph.get(edge?.src ?? '')?.security_binding?.privilege;
+      const dstPrivilege = graph.get(edge?.dst ?? '')?.security_binding?.privilege;
+      expect(
+        srcPrivilege !== undefined && dstPrivilege !== undefined && srcPrivilege !== dstPrivilege,
+        id,
+      ).toBe(true);
     }
     expect([...crossing]).toContain('component.kubelet uses component.container_runtime');
   });

@@ -88,8 +88,8 @@ function wantStatus(report: Json, status: string): string[] {
   return report.status === status ? [] : [`check.status is ${report.status}, want ${status}`];
 }
 
-const wantRules = (o: Captures, wanted: readonly string[]): string[] =>
-  missing('check.diagnostics', rules(o.check), wanted);
+const wantRules = (captures: Captures, wanted: readonly string[]): string[] =>
+  missing('check.diagnostics', rules(captures.check), wanted);
 
 const KEY_WRITE_CMD = 'operation.key_write_cmd';
 
@@ -145,7 +145,7 @@ const SCENARIOS: Scenario[] = [
     name: 'forbidden-dep',
     intent: 'networking gains a uses edge to keyspace, which it forbids',
     steps: [networkingUsesKeyspace, check],
-    expect: (o) => wantRules(o, ['arch/forbidden-dep']),
+    expect: (captures) => wantRules(captures, ['arch/forbidden-dep']),
   },
   {
     name: 'undeclared-call',
@@ -159,7 +159,7 @@ const SCENARIOS: Scenario[] = [
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['arch/undeclared-call']),
+    expect: (captures) => wantRules(captures, ['arch/undeclared-call']),
   },
   {
     name: 'state-access',
@@ -190,7 +190,7 @@ ael.Operation("client_kill") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['arch/state-access']),
+    expect: (captures) => wantRules(captures, ['arch/state-access']),
   },
   {
     name: 'orphan-requirement',
@@ -203,9 +203,9 @@ ael.Operation("client_kill") {
       },
       check,
     ],
-    expect: (o) => [
-      ...wantRules(o, ['lint/orphan-requirement']),
-      ...wantStatus(o.check, 'evaluated'),
+    expect: (captures) => [
+      ...wantRules(captures, ['lint/orphan-requirement']),
+      ...wantStatus(captures.check, 'evaluated'),
     ],
   },
   {
@@ -245,25 +245,25 @@ change.Change("split_io") {
       check,
       history('component.rdb'),
     ],
-    expect: (o) => [
+    expect: (captures) => [
       ...missing(
         'check.waived',
-        (o.check.waived ?? []).map((w: Json) => w.diagnostic.rule),
+        (captures.check.waived ?? []).map((w: Json) => w.diagnostic.rule),
         ['arch/forbidden-dep'],
       ),
       ...missing(
         'check.unused_waivers',
-        (o.check.unused_waivers ?? []).map((w: Json) => String(w.rule)),
+        (captures.check.unused_waivers ?? []).map((w: Json) => String(w.rule)),
         ['lint/orphan-requirement'],
       ),
       ...missing(
         'check.active_changes',
-        (o.check.active_changes ?? []).map((c: Json) => c.id),
+        (captures.check.active_changes ?? []).map((c: Json) => c.id),
         ['change.split_io'],
       ),
       ...missing(
         'history.active_changes',
-        (o['history-component.rdb'].active_changes ?? []).map((c: Json) => c.id),
+        (captures['history-component.rdb'].active_changes ?? []).map((c: Json) => c.id),
         ['change.split_io'],
       ),
     ],
@@ -293,7 +293,7 @@ change.Change("deprecate_keyspace") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['arch/deprecated-caller']),
+    expect: (captures) => wantRules(captures, ['arch/deprecated-caller']),
   },
   {
     name: 'readonly-spec',
@@ -302,7 +302,7 @@ change.Change("deprecate_keyspace") {
       { op: 'replace', file: '.ael/arch.k', from: 'mechanism = "wire"', to: 'mechanism = "api"' },
       readonlyCheck,
     ],
-    expect: (o) => wantRules(o, ['spec/readonly']),
+    expect: (captures) => wantRules(captures, ['spec/readonly']),
   },
   {
     name: 'readonly-blocked',
@@ -313,9 +313,9 @@ change.Change("deprecate_keyspace") {
       // Restored so the closing graph capture can load the spec.
       { op: 'replace', file: '.ael/kcl.mod', from: '[package\n', to: '[package]\n' },
     ],
-    expect: (o) => [
-      ...wantStatus(o.check, 'readonly_spec_blocked'),
-      ...wantRules(o, ['spec/readonly']),
+    expect: (captures) => [
+      ...wantStatus(captures.check, 'readonly_spec_blocked'),
+      ...wantRules(captures, ['spec/readonly']),
     ],
   },
   {
@@ -349,16 +349,16 @@ change.Change("deprecate_keyspace") {
       { op: 'capture', name: 'diff-commits', args: ['diff', '--base', 'HEAD~1', 'HEAD', '--json'] },
       check,
     ],
-    expect: (o) =>
-      ['diff-worktree', 'diff-commits'].flatMap((d) => [
+    expect: (captures) =>
+      ['diff-worktree', 'diff-commits'].flatMap((captureName) => [
         ...missing(
-          `${d}.changes`,
-          o[d].changes.map((c: Json) => c.change),
+          `${captureName}.changes`,
+          captures[captureName].changes.map((c: Json) => c.change),
           ['added', 'removed', 'renamed_entity', 'amended'],
         ),
         ...missing(
-          `${d}.breaking_changes`,
-          (o[d].breaking_changes ?? []).map((b: Json) => b.kind),
+          `${captureName}.breaking_changes`,
+          (captures[captureName].breaking_changes ?? []).map((b: Json) => b.kind),
           ['entity_removed', 'field_changed'],
         ),
       ]),
@@ -389,7 +389,7 @@ change.Change("deprecate_keyspace") {
       ),
       check,
     ],
-    expect: (o) => wantRules(o, ['security/taint']),
+    expect: (captures) => wantRules(captures, ['security/taint']),
   },
   {
     name: 'drift',
@@ -408,10 +408,14 @@ change.Change("deprecate_keyspace") {
       check,
       context(KEY_WRITE_CMD),
     ],
-    expect: (o) => {
-      const anchors = o[`context-${KEY_WRITE_CMD}`].resolved_anchors ?? [];
+    expect: (captures) => {
+      const anchors = captures[`context-${KEY_WRITE_CMD}`].resolved_anchors ?? [];
       return [
-        ...wantRules(o, ['bind/unbound-file', 'bind/broken-anchor', 'drift/signature-changed']),
+        ...wantRules(captures, [
+          'bind/unbound-file',
+          'bind/broken-anchor',
+          'drift/signature-changed',
+        ]),
         ...(anchors.some((a: Json) => a.dirty) ? [] : ['context has no dirty resolved anchor']),
         ...(anchors.some((a: Json) => !a.dirty) ? [] : ['context has no clean resolved anchor']),
       ];
@@ -433,8 +437,8 @@ change.Change("deprecate_keyspace") {
       { op: 'commit', message: 'take command flags' },
       { op: 'capture', name: 'diff-commits', args: ['diff', '--base', 'HEAD~1', 'HEAD', '--json'] },
     ],
-    expect: (o) => {
-      const diff = o['diff-commits'];
+    expect: (captures) => {
+      const diff = captures['diff-commits'];
       return [
         ...(diff.changes.length === 0 ? [] : [`diff.changes not empty: ${diff.changes.length}`]),
         ...missing(
@@ -472,13 +476,13 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    expect: (o) => {
-      const flow = o.graph.matches.find(
+    expect: (captures) => {
+      const flow = captures.graph.matches.find(
         (d: Json) => d.entity.key.kind === 'flow' && d.entity.key.id === 'bgsave_snapshot',
       );
       const steps: Json[] = flow?.entity.body.Flow.steps ?? [];
       return [
-        ...wantStatus(o.check, 'evaluated'),
+        ...wantStatus(captures.check, 'evaluated'),
         ...(steps.some((s) => typeof s === 'object' && s !== null && 'on_error' in s && s.on_error)
           ? []
           : ['flow.bgsave_snapshot has no on_error step']),
@@ -530,9 +534,9 @@ ael.Flow("bgsave_snapshot") {
       check,
     ],
     // Only the new symbol should be missing from `.ael/ael.pins`.
-    expect: (o) => [
-      ...wantRules(o, ['pin/needs-update']),
-      ...(o.check.diagnostics ?? [])
+    expect: (captures) => [
+      ...wantRules(captures, ['pin/needs-update']),
+      ...(captures.check.diagnostics ?? [])
         .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('notify'))
         .map((d: Json) => `pinned anchor flagged: ${d.message}`),
     ],
@@ -562,7 +566,7 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['drift/verifier-modified']),
+    expect: (captures) => wantRules(captures, ['drift/verifier-modified']),
   },
   {
     name: 'duplicate-id',
@@ -575,7 +579,7 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['spec/duplicate-id']),
+    expect: (captures) => wantRules(captures, ['spec/duplicate-id']),
   },
   {
     name: 'invalid-bind',
@@ -588,7 +592,7 @@ ael.Flow("bgsave_snapshot") {
       ),
       check,
     ],
-    expect: (o) => wantRules(o, ['spec/invalid-bind']),
+    expect: (captures) => wantRules(captures, ['spec/invalid-bind']),
   },
   {
     name: 'invalid-waiver',
@@ -617,7 +621,7 @@ change.Change("rework_keyspace") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['spec/invalid-waiver']),
+    expect: (captures) => wantRules(captures, ['spec/invalid-waiver']),
   },
 ];
 
@@ -734,15 +738,15 @@ function emitted(out: Captures): string {
 }
 
 /** Never rejects: a failed edit, git call or predicate becomes a failure line for this scenario. */
-async function runScenario(s: Scenario, outRoot: string): Promise<Outcome> {
+async function runScenario(scenario: Scenario, outRoot: string): Promise<Outcome> {
   const root = scratchWorkspace();
-  const outDir = join(outRoot, s.name);
+  const outDir = join(outRoot, scenario.name);
   mkdirSync(outDir, { recursive: true });
   const out: Captures = {};
   const failures: string[] = [];
   try {
     let commits = 1;
-    for (const step of [...s.steps, graph]) {
+    for (const step of [...scenario.steps, graph]) {
       if (step.op === 'commit') {
         git(root, ['add', '-A'], commits);
         git(root, ['commit', '-qm', step.message], commits++);
@@ -776,14 +780,14 @@ async function runScenario(s: Scenario, outRoot: string): Promise<Outcome> {
       }
     }
     if (failures.length === 0) {
-      failures.push(...s.expect(out));
+      failures.push(...scenario.expect(out));
     }
   } catch (err) {
     failures.push(`threw: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     rmSync(dirname(root), { recursive: true, force: true });
   }
-  return { name: s.name, failures, emitted: emitted(out) };
+  return { name: scenario.name, failures, emitted: emitted(out) };
 }
 
 export async function runAllScenarios(outRoot: string): Promise<Outcome[]> {
@@ -796,9 +800,11 @@ export async function runAllScenarios(outRoot: string): Promise<Outcome[]> {
     const chunk = SCENARIOS.slice(i, i + CONCURRENCY);
     outcomes.push(...(await Promise.all(chunk.map((s) => runScenario(s, outRoot)))));
   }
-  const failed = outcomes.filter((o) => o.failures.length > 0);
+  const failed = outcomes.filter((outcome) => outcome.failures.length > 0);
   if (failed.length > 0) {
-    const details = failed.map((o) => `  ${o.name}: ${o.failures.join('; ')}`).join('\n');
+    const details = failed
+      .map((outcome) => `  ${outcome.name}: ${outcome.failures.join('; ')}`)
+      .join('\n');
     throw new Error(`${failed.length}/${outcomes.length} scenarios failed:\n${details}`);
   }
   return outcomes;
@@ -816,8 +822,8 @@ if (
   const outRoot = explicitOut ?? mkdtempSync(join(tmpdir(), 'ael-scenarios-'));
   try {
     const outcomes = await runAllScenarios(outRoot);
-    for (const o of outcomes) {
-      console.log(`ok   ${o.name.padEnd(22)} ${o.emitted}`);
+    for (const outcome of outcomes) {
+      console.log(`ok   ${outcome.name.padEnd(22)} ${outcome.emitted}`);
     }
     console.log(
       `\n${outcomes.length}/${outcomes.length} scenarios produced their expected engine state`,

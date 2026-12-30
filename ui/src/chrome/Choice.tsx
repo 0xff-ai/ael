@@ -38,9 +38,9 @@ export function Choice({
       <Select.Root
         value={value}
         items={items.map((i) => ({ value: i.value, label: i.label }))}
-        onValueChange={(v) => {
-          if (typeof v === 'string' && v !== value) {
-            onChange(v);
+        onValueChange={(nextValue) => {
+          if (typeof nextValue === 'string' && nextValue !== value) {
+            onChange(nextValue);
           }
         }}
       >
@@ -62,18 +62,18 @@ export function Choice({
             <Select.Popup className={`${POPUP} max-w-[min(480px,calc(100vw-16px))]`}>
               <Glide source="highlighted" fill="bg-selection">
                 <Select.List>
-                  {items.map((i) => (
-                    <Select.Item key={i.value} value={i.value} className={ITEM}>
+                  {items.map((item) => (
+                    <Select.Item key={item.value} value={item.value} className={ITEM}>
                       <Select.ItemIndicator>
                         <CheckIcon size={12} aria-hidden />
                       </Select.ItemIndicator>
                       <span className="col-start-2 flex min-w-0 items-baseline gap-2">
                         {/* The note gives way first; a label truncates only past the full width. */}
                         <Select.ItemText className="t-body max-w-full shrink-0 truncate">
-                          {i.label}
+                          {item.label}
                         </Select.ItemText>
-                        {i.note !== undefined && (
-                          <span className="t-note min-w-0 truncate">{i.note}</span>
+                        {item.note !== undefined && (
+                          <span className="t-note min-w-0 truncate">{item.note}</span>
                         )}
                       </span>
                     </Select.Item>

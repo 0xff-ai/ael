@@ -94,10 +94,10 @@ export function layoutStateRail(
   measure: Measure,
 ): StateRailGeometry {
   const states = (spec.phases ?? []).map((p) => p.name);
-  const transitions = (spec.transitions ?? []).map((t) => ({
-    ...t,
-    from: t.from.name,
-    to: t.to.name,
+  const transitions = (spec.transitions ?? []).map((transition) => ({
+    ...transition,
+    from: transition.from.name,
+    to: transition.to.name,
   }));
   const touched = new Set(transitions.flatMap((t) => [t.from, t.to]));
   const line = [
@@ -106,26 +106,28 @@ export function layoutStateRail(
   ];
   const offStates = states.filter((s) => !touched.has(s));
   const at = new Map(line.map((s, i) => [s, i]));
-  const indexOf = (s: string): number => at.get(s) ?? 0;
+  const indexOf = (stateName: string): number => at.get(stateName) ?? 0;
   const initial = states[0];
 
   const nameW = line.map((s) => textWidth(s, 'strong', measure));
   const stub = nameW.map((w) => Math.max(MIN_STUB, w / 2 + STUB_PAD));
-  const half = (i: number) => (line[i] === initial ? INITIAL : STATION) / 2;
+  const half = (stationIndex: number) => (line[stationIndex] === initial ? INITIAL : STATION) / 2;
 
   const rowWidth = (widths: number[]) =>
     widths.reduce((a, b) => a + b, 0) + GAP * Math.max(0, widths.length - 1);
-  const returnLabelWidths = (t: Pick<Transition, 'via' | 'condition'>) => [
-    ...t.via.map((k) => refWidth(k, graph, measure)),
-    ...(t.condition === undefined ? [] : [textWidth(t.condition, 'note', measure)]),
+  const returnLabelWidths = (transition: Pick<Transition, 'via' | 'condition'>) => [
+    ...transition.via.map((k) => refWidth(k, graph, measure)),
+    ...(transition.condition === undefined
+      ? []
+      : [textWidth(transition.condition, 'note', measure)]),
   ];
 
   // Forward transitions grouped by segment (i -> i+1); everything else is a return path.
   const forward = line.map(() => [] as number[]);
   const returns: ReturnPath[] = [];
-  transitions.forEach((t, index) => {
-    const from = indexOf(t.from);
-    const to = indexOf(t.to);
+  transitions.forEach((transition, index) => {
+    const from = indexOf(transition.from);
+    const to = indexOf(transition.to);
     if (to === from + 1) {
       forward[from]?.push(index);
     } else {
@@ -134,17 +136,17 @@ export function layoutStateRail(
   });
   // Self-loops span only their own station's left and right stubs, so widen the stub to fit
   // their label instead of trying to widen an adjacent inter-station segment.
-  for (const r of returns) {
-    if (r.from !== r.to) {
+  for (const returnPath of returns) {
+    if (returnPath.from !== returnPath.to) {
       continue;
     }
-    const t = transitions[r.index];
-    if (t === undefined) {
+    const transition = transitions[returnPath.index];
+    if (transition === undefined) {
       continue;
     }
-    const need = rowWidth(returnLabelWidths(t));
+    const need = rowWidth(returnLabelWidths(transition));
     if (need > 0) {
-      stub[r.from] = Math.max(stub[r.from] ?? 0, Math.ceil(need / 2) + GAP);
+      stub[returnPath.from] = Math.max(stub[returnPath.from] ?? 0, Math.ceil(need / 2) + GAP);
     }
   }
   // Outermost span lowest: shorter spans nearer the track.
@@ -155,8 +157,8 @@ export function layoutStateRail(
         Math.min(a.from, a.to) - Math.min(b.from, b.to) ||
         a.index - b.index,
     )
-    .forEach((r, level) => {
-      r.level = level;
+    .forEach((returnPath, level) => {
+      returnPath.level = level;
     });
 
   // Ports: a return path leaves from the right of its source and arrives at the left of its
@@ -168,13 +170,14 @@ export function layoutStateRail(
   for (const [i] of line.entries()) {
     for (const side of ['left', 'right'] as const) {
       const here = returns.filter((r) => (side === 'right' ? r.from : r.to) === i);
-      const away = (r: ReturnPath) => (side === 'right' ? r.to > r.from : r.from < r.to);
+      const away = (returnPath: ReturnPath) =>
+        side === 'right' ? returnPath.to > returnPath.from : returnPath.from < returnPath.to;
       const ordered = [
         ...here.filter((r) => !away(r)).sort((a, b) => a.level - b.level),
         ...here.filter(away).sort((a, b) => b.level - a.level),
       ];
-      ordered.forEach((r, rank) => {
-        ports.set(`${r.index}:${side}`, rank);
+      ordered.forEach((returnPath, rank) => {
+        ports.set(`${returnPath.index}:${side}`, rank);
       });
       const count = portCount[i];
       if (count !== undefined) {
@@ -182,25 +185,28 @@ export function layoutStateRail(
       }
     }
   }
-  const portOffset = (i: number, rank: number) => (stub[i] ?? 0) + PORT_STEP * rank;
+  const portOffset = (stationIndex: number, rank: number) =>
+    (stub[stationIndex] ?? 0) + PORT_STEP * rank;
   /** How far a station's furniture (name, ports) reaches to one side. */
-  const reach = (i: number, side: Side) => {
-    const n = portCount[i]?.[side] ?? 0;
-    return n > 0 ? portOffset(i, n - 1) : (nameW[i] ?? 0) / 2;
+  const reach = (stationIndex: number, side: Side) => {
+    const portsOnSide = portCount[stationIndex]?.[side] ?? 0;
+    return portsOnSide > 0
+      ? portOffset(stationIndex, portsOnSide - 1)
+      : (nameW[stationIndex] ?? 0) / 2;
   };
 
   const refsOn = (seg: number) => (forward[seg] ?? []).flatMap((ti) => transitions[ti]?.via ?? []);
   const conditionsOn = (seg: number) =>
     (forward[seg] ?? []).flatMap((ti) => {
-      const g = transitions[ti]?.condition;
-      return g === undefined ? [] : [g];
+      const condition = transitions[ti]?.condition;
+      return condition === undefined ? [] : [condition];
     });
 
-  const baseSpacing = line.slice(0, -1).map((_, i) => {
-    const refs = refsOn(i).map((k) => refWidth(k, graph, measure));
-    const condition = rowWidth(conditionsOn(i).map((g) => textWidth(g, 'note', measure)));
-    const left = reach(i, 'right');
-    const right = reach(i + 1, 'left');
+  const baseSpacing = line.slice(0, -1).map((_, segment) => {
+    const refs = refsOn(segment).map((k) => refWidth(k, graph, measure));
+    const condition = rowWidth(conditionsOn(segment).map((g) => textWidth(g, 'note', measure)));
+    const left = reach(segment, 'right');
+    const right = reach(segment + 1, 'left');
     return Math.ceil(
       Math.max(
         MIN_SPACING,
@@ -231,22 +237,23 @@ export function layoutStateRail(
       xs.push(x);
       x += (baseSpacing[i] ?? 0) + (extra[i] ?? 0);
     }
-    const xOf = (i: number) => xs[i] ?? 0;
-    const portX = (r: ReturnPath, side: Side) => {
-      const i = side === 'right' ? r.from : r.to;
-      const rank = ports.get(`${r.index}:${side}`) ?? 0;
-      return xOf(i) + (side === 'right' ? 1 : -1) * portOffset(i, rank);
+    const xOf = (stationIndex: number) => xs[stationIndex] ?? 0;
+    const portX = (returnPath: ReturnPath, side: Side) => {
+      const stationIndex = side === 'right' ? returnPath.from : returnPath.to;
+      const rank = ports.get(`${returnPath.index}:${side}`) ?? 0;
+      return xOf(stationIndex) + (side === 'right' ? 1 : -1) * portOffset(stationIndex, rank);
     };
 
     // Vertical zones from the tallest ref stack down.
-    const stackH = (n: number) => n * REF_H + Math.max(0, n - 1) * REF_STACK_GAP;
+    const stackH = (refCount: number) =>
+      refCount * REF_H + Math.max(0, refCount - 1) * REF_STACK_GAP;
     const tallest = Math.max(0, ...line.slice(0, -1).map((_, i) => refsOn(i).length));
-    const T = Math.max(
+    const trackY = Math.max(
       tallest > 0 ? stackH(tallest) + REF_CLEAR : 0,
       offStates.length > 0 ? 16 + REF_CLEAR : 0,
       INITIAL / 2,
     );
-    const runY = (r: ReturnPath) => T + RETURN_DY + RETURN_STEP * r.level;
+    const runY = (returnPath: ReturnPath) => trackY + RETURN_DY + RETURN_STEP * returnPath.level;
 
     const labels: Label[] = [];
     const stations: Station[] = [];
@@ -264,17 +271,28 @@ export function layoutStateRail(
     );
     if (line.length > 0) {
       strokes.push([
-        { x: Math.min(...lefts), y: T },
-        { x: Math.max(...rights), y: T },
+        { x: Math.min(...lefts), y: trackY },
+        { x: Math.max(...rights), y: trackY },
       ]);
     }
 
-    for (const [i, s] of line.entries()) {
-      const size = s === initial ? INITIAL : STATION;
-      rects.push({ box: square({ x: xOf(i), y: T }, size), fill: 'ink' });
-      const name = textLabel(s, 'strong', xOf(i) - (nameW[i] ?? 0) / 2, T + NAMES_DY, measure);
+    for (const [i, stateName] of line.entries()) {
+      const stationSize = stateName === initial ? INITIAL : STATION;
+      rects.push({ box: square({ x: xOf(i), y: trackY }, stationSize), fill: 'ink' });
+      const name = textLabel(
+        stateName,
+        'strong',
+        xOf(i) - (nameW[i] ?? 0) / 2,
+        trackY + NAMES_DY,
+        measure,
+      );
       labels.push(name);
-      stations.push({ state: s, name: name.box, x: xOf(i), initial: s === initial });
+      stations.push({
+        state: stateName,
+        name: name.box,
+        x: xOf(i),
+        initial: stateName === initial,
+      });
     }
 
     for (const [seg, members] of forward.entries()) {
@@ -283,16 +301,16 @@ export function layoutStateRail(
       }
       const mid = (xOf(seg) + xOf(seg + 1)) / 2;
       const count = refsOn(seg).length;
-      let y = T - REF_CLEAR - stackH(count);
+      let y = trackY - REF_CLEAR - stackH(count);
       const conditions = conditionsOn(seg);
       const conditionW = conditions.map((g) => textWidth(g, 'note', measure));
       let gx = mid - rowWidth(conditionW) / 2;
       for (const ti of members) {
-        const t = transitions[ti];
-        if (t === undefined) {
+        const transition = transitions[ti];
+        if (transition === undefined) {
           continue;
         }
-        const refs = t.via.map((key) => {
+        const refs = transition.via.map((key) => {
           const w = refWidth(key, graph, measure);
           const label: Label = {
             box: { x: mid - w / 2, y, w, h: REF_H },
@@ -302,8 +320,10 @@ export function layoutStateRail(
           return label;
         });
         let condition: Label | undefined;
-        if (t.condition !== undefined) {
-          condition = textLabel(t.condition, 'note', gx, T + NAMES_DY, measure, { h: ROW_H });
+        if (transition.condition !== undefined) {
+          condition = textLabel(transition.condition, 'note', gx, trackY + NAMES_DY, measure, {
+            h: ROW_H,
+          });
           gx += condition.box.w + GAP;
         }
         labels.push(...refs, ...(condition === undefined ? [] : [condition]));
@@ -311,8 +331,8 @@ export function layoutStateRail(
           index: ti,
           route: 'forward',
           path: [
-            { x: xOf(seg), y: T },
-            { x: xOf(seg + 1), y: T },
+            { x: xOf(seg), y: trackY },
+            { x: xOf(seg + 1), y: trackY },
           ],
           refs,
           ...(condition === undefined ? {} : { condition }),
@@ -322,40 +342,41 @@ export function layoutStateRail(
     }
 
     let deficit: { segment: number; by: number } | null = null;
-    for (const r of returns) {
-      const t = transitions[r.index];
-      if (t === undefined) {
+    for (const returnPath of returns) {
+      const transition = transitions[returnPath.index];
+      if (transition === undefined) {
         continue;
       }
-      const exit = portX(r, 'right');
-      const entry = portX(r, 'left');
-      const y = runY(r);
+      const exit = portX(returnPath, 'right');
+      const entry = portX(returnPath, 'left');
+      const y = runY(returnPath);
       const path: Stroke = [
-        { x: exit, y: T },
+        { x: exit, y: trackY },
         { x: exit, y },
         { x: entry, y },
-        { x: entry, y: T },
+        { x: entry, y: trackY },
       ];
       strokes.push(path);
-      arrivals.add(r.to);
+      arrivals.add(returnPath.to);
 
       // The label line (refs, then the condition) sits in a stretch of the run that no deeper
       // path's vertical passes through.
-      const widths = returnLabelWidths(t);
+      const widths = returnLabelWidths(transition);
       const need = rowWidth(widths);
-      const a = Math.min(exit, entry);
-      const b = Math.max(exit, entry);
+      const runLeft = Math.min(exit, entry);
+      const runRight = Math.max(exit, entry);
       const verticals = returns
-        .filter((o) => o.level > r.level)
+        .filter((o) => o.level > returnPath.level)
         .flatMap((o) => [portX(o, 'right'), portX(o, 'left')])
-        .filter((v) => v > a && v < b)
+        .filter((v) => v > runLeft && v < runRight)
         .sort((p, q) => p - q);
-      const free = gaps(a, b, verticals);
-      const centre = (a + b) / 2;
+      const free = gaps(runLeft, runRight, verticals);
+      const centre = (runLeft + runRight) / 2;
       const fitting = free
         .filter(([lo, hi]) => hi - lo >= need)
         .sort((p, q) => distance(p, centre) - distance(q, centre))[0];
-      const chosen = fitting ?? free.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0] ?? [a, b];
+      const chosen = fitting ??
+        free.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0] ?? [runLeft, runRight];
       if (fitting === undefined && deficit === null && line.length > 1) {
         const midpoint = (chosen[0] + chosen[1]) / 2;
         const segment = Math.min(
@@ -370,21 +391,21 @@ export function layoutStateRail(
       const start = Math.max(chosen[0], Math.min(centre - need / 2, chosen[1] - need));
       const top = y - RETURN_LABEL_RISE - ROW_H;
       let lx = start;
-      const refs = t.via.map((key, k) => {
-        const w = widths[k] ?? 0;
+      const refs = transition.via.map((key, refIndex) => {
+        const w = widths[refIndex] ?? 0;
         const label: Label = { box: { x: lx, y: top, w, h: REF_H }, content: { kind: 'ref', key } };
         lx += w + GAP;
         return label;
       });
       const condition =
-        t.condition === undefined
+        transition.condition === undefined
           ? undefined
-          : textLabel(t.condition, 'note', lx, top, measure, { h: ROW_H });
+          : textLabel(transition.condition, 'note', lx, top, measure, { h: ROW_H });
       labels.push(...refs, ...(condition === undefined ? [] : [condition]));
       out.push({
-        index: r.index,
+        index: returnPath.index,
         route: 'return',
-        level: r.level,
+        level: returnPath.level,
         path,
         refs,
         ...(condition === undefined ? {} : { condition }),
@@ -392,7 +413,7 @@ export function layoutStateRail(
     }
 
     for (const i of arrivals) {
-      strokes.push(chevron({ x: xOf(i) - half(i) - CHEVRON_CLEAR, y: T }, 'right'));
+      strokes.push(chevron({ x: xOf(i) - half(i) - CHEVRON_CLEAR, y: trackY }, 'right'));
     }
 
     // Off the line, right of everything on it.
@@ -400,17 +421,17 @@ export function layoutStateRail(
     if (offStates.length > 0) {
       const lineRight = Math.max(MARGIN, ...rights, ...labels.map((l) => l.box.x + l.box.w));
       const left = line.length > 0 ? lineRight + OFF_GAP : MARGIN;
-      labels.push(textLabel(OFF_LABEL, 'caps', left, T - REF_CLEAR - 16, measure));
+      labels.push(textLabel(OFF_LABEL, 'caps', left, trackY - REF_CLEAR - 16, measure));
       let ox = left;
-      for (const s of offStates) {
-        const w = textWidth(s, 'strong', measure);
+      for (const stateName of offStates) {
+        const w = textWidth(stateName, 'strong', measure);
         const cx = ox + Math.max(STATION, w) / 2;
-        rects.push({ box: square({ x: cx, y: T }, STATION), fill: 'none', outline: 'rail' });
-        const name = textLabel(s, 'strong', cx - w / 2, T + NAMES_DY, measure, {
+        rects.push({ box: square({ x: cx, y: trackY }, STATION), fill: 'none', outline: 'rail' });
+        const name = textLabel(stateName, 'strong', cx - w / 2, trackY + NAMES_DY, measure, {
           tone: 'secondary',
         });
         labels.push(name);
-        offLine.push({ state: s, name: name.box, x: cx, initial: s === initial });
+        offLine.push({ state: stateName, name: name.box, x: cx, initial: stateName === initial });
         ox += Math.max(STATION, w) + OFF_GAP;
       }
     }
@@ -422,7 +443,7 @@ export function layoutStateRail(
         strokes,
         rects,
         labels,
-        track: T,
+        track: trackY,
         stations,
         offLine,
         transitions: out,
@@ -432,20 +453,20 @@ export function layoutStateRail(
   }
 }
 
-/** The open stretches of [a, b] at least GAP away from its ends and from every vertical. */
-function gaps(a: number, b: number, verticals: number[]): [number, number][] {
+/** The open stretches of [start, end] at least GAP away from its ends and from every vertical. */
+function gaps(start: number, end: number, verticals: number[]): [number, number][] {
   const out: [number, number][] = [];
-  let lo = a + GAP;
-  for (const v of verticals) {
-    if (v - GAP > lo) {
-      out.push([lo, v - GAP]);
+  let lo = start + GAP;
+  for (const vertical of verticals) {
+    if (vertical - GAP > lo) {
+      out.push([lo, vertical - GAP]);
     }
-    lo = Math.max(lo, v + GAP);
+    lo = Math.max(lo, vertical + GAP);
   }
-  if (b - GAP > lo) {
-    out.push([lo, b - GAP]);
+  if (end - GAP > lo) {
+    out.push([lo, end - GAP]);
   }
   return out;
 }
 
-const distance = ([lo, hi]: [number, number], x: number) => (x < lo ? lo - x : x > hi ? x - hi : 0);
+const distance = ([lo, hi]: [number, number], x: number): number => Math.max(lo - x, 0, x - hi);

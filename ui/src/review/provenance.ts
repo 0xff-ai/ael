@@ -35,12 +35,12 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
  * so it never shifts with the reader's zone or locale.
  */
 export function shortDate(date: string, thisYear: number): string {
-  const [y, m, d] = date.split('-').map(Number);
-  if (y === undefined || m === undefined || d === undefined) {
+  const [year, month, day] = date.split('-').map(Number);
+  if (year === undefined || month === undefined || day === undefined) {
     return date;
   }
-  const md = `${MONTHS[m - 1] ?? m} ${d}`;
-  return y === thisYear ? md : `${md}, ${y}`;
+  const monthDay = `${MONTHS[month - 1] ?? month} ${day}`;
+  return year === thisYear ? monthDay : `${monthDay}, ${year}`;
 }
 
 interface HistorySummary {
@@ -54,17 +54,17 @@ interface HistorySummary {
 export function historySummary(rows: readonly ProvenanceRow[]): HistorySummary {
   const first = rows[0];
   const tally = new Map<ProvenanceEvent, number>();
-  for (const r of rows) {
-    tally.set(r.commit.event, (tally.get(r.commit.event) ?? 0) + 1);
+  for (const row of rows) {
+    tally.set(row.commit.event, (tally.get(row.commit.event) ?? 0) + 1);
   }
   return {
     latest: first && {
       date: first.date === '' ? undefined : first.date,
       author: first.commit.author === '' ? undefined : first.commit.author,
     },
-    events: EVENTS.flatMap((e) => {
-      const n = tally.get(e);
-      return n === undefined ? [] : [[e, n] as [ProvenanceEvent, number]];
+    events: EVENTS.flatMap((event) => {
+      const count = tally.get(event);
+      return count === undefined ? [] : [[event, count] as [ProvenanceEvent, number]];
     }),
   };
 }

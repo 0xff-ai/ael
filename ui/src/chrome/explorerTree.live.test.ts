@@ -7,9 +7,12 @@ import { explorerKeys, explorerTree, openFor } from './explorerTree';
 
 /** Every entity node whose own key reappears anywhere beneath it. */
 function selfChildren(nodes: readonly ExplorerNode[]): string[] {
-  return nodes.flatMap((n) => [
-    ...(n.type === 'entity' && explorerKeys(n.children).includes(n.key) ? [n.key] : []),
-    ...selfChildren(n.children),
+  return nodes.flatMap((explorerNode) => [
+    ...(explorerNode.type === 'entity' &&
+    explorerKeys(explorerNode.children).includes(explorerNode.key)
+      ? [explorerNode.key]
+      : []),
+    ...selfChildren(explorerNode.children),
   ]);
 }
 

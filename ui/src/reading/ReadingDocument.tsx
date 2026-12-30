@@ -38,16 +38,16 @@ function findingsByEntity(check: CheckReport | undefined): Map<string, AgentDiag
   if (check === undefined) {
     return by;
   }
-  for (const d of check.diagnostics) {
-    if (d.entity === null) {
+  for (const diagnostic of check.diagnostics) {
+    if (diagnostic.entity === null) {
       continue;
     }
-    const key = keyOf(d.entity);
+    const key = keyOf(diagnostic.entity);
     const list = by.get(key);
     if (list === undefined) {
-      by.set(key, [d]);
+      by.set(key, [diagnostic]);
     } else {
-      list.push(d);
+      list.push(diagnostic);
     }
   }
   return by;
@@ -62,7 +62,7 @@ type DocPassageProps = Omit<PassageProps, 'onOpen'> & {
  * One passage of the document. Memoized on its own props, so a new place or a new inspector
  * target re-renders the two passages it concerns, not every one.
  */
-const DocPassage = memo(function DocPassage({ entityKey, onOpen, ...props }: DocPassageProps) {
+const DocPassage = memo(function BoundDocPassage({ entityKey, onOpen, ...props }: DocPassageProps) {
   return <Passage {...props} onOpen={(target) => onOpen?.(entityKey, target)} />;
 });
 
@@ -87,16 +87,16 @@ export function ReadingDocument({
     <PassageWindowProvider value={win}>
       <ExpansionMemoryProvider value={memory}>
         <div ref={host} className="flex flex-col">
-          {sections.map((s) => (
+          {sections.map((section) => (
             <DocSection
-              key={s.id}
-              section={s}
+              key={section.id}
+              section={section}
               item={item}
-              renderItem={(d, ctx) => {
-                const key = keyOf(d.entity.key);
+              renderItem={(detail, ctx) => {
+                const key = keyOf(detail.entity.key);
                 return (
                   <Windowed
-                    detail={d}
+                    detail={detail}
                     graph={graph}
                     incoming={incoming}
                     density={density}
@@ -105,7 +105,7 @@ export function ReadingDocument({
                   >
                     <DocPassage
                       entityKey={key}
-                      detail={d}
+                      detail={detail}
                       graph={graph}
                       density={density}
                       item={item}

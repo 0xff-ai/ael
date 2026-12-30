@@ -94,11 +94,11 @@ export const unparse = (blocks: readonly MarkdownBlock[]): string =>
 /** Blocks split at `##` headings, the heading itself left out. */
 export function markdownSections(blocks: readonly MarkdownBlock[]): MarkdownSection[] {
   const sections: MarkdownSection[] = [{ title: null, blocks: [] }];
-  for (const b of blocks) {
-    if (b.kind === 'heading' && b.level === 2) {
-      sections.push({ title: b.text, blocks: [] });
+  for (const block of blocks) {
+    if (block.kind === 'heading' && block.level === 2) {
+      sections.push({ title: block.text, blocks: [] });
     } else {
-      sections.at(-1)?.blocks.push(b);
+      sections.at(-1)?.blocks.push(block);
     }
   }
   return sections.filter((s) => s.title !== null || s.blocks.some((b) => b.kind !== 'blank'));
@@ -180,27 +180,27 @@ export function parseSpans(text: string): Span[] {
 /** The raw text of spans: the line they came from. */
 export const unparseSpans = (spans: readonly Span[]): string => spans.map(unparseSpan).join('');
 
-function unparseSpan(s: Span): string {
-  switch (s.kind) {
+function unparseSpan(span: Span): string {
+  switch (span.kind) {
     case 'text':
-      return s.text;
+      return span.text;
     case 'code':
-      return `\`${s.text}\``;
+      return `\`${span.text}\``;
     case 'strong':
-      return `**${s.text}**`;
+      return `**${span.text}**`;
     case 'em':
-      return `_${s.text}_`;
+      return `_${span.text}_`;
     case 'badge':
-      return s.coded === true ? `\`${s.text}\`` : s.text;
+      return span.coded === true ? `\`${span.text}\`` : span.text;
   }
 }
 
 /** `path:12-40` or `path:12`: a code location as the CLI prints it. */
 export function locationOf(text: string): { file: string; start: number; end: number } | null {
-  const m = /^([^\s:`]+):(\d+)(?:-(\d+))?$/.exec(text);
-  if (m === null) {
+  const match = /^([^\s:`]+):(\d+)(?:-(\d+))?$/.exec(text);
+  if (match === null) {
     return null;
   }
-  const start = Number(m[2]);
-  return { file: m[1] ?? '', start, end: m[3] === undefined ? start : Number(m[3]) };
+  const start = Number(match[2]);
+  return { file: match[1] ?? '', start, end: match[3] === undefined ? start : Number(match[3]) };
 }

@@ -15,10 +15,10 @@ const MAX_LINES = 24;
 const ITALIC = 1;
 const BOLD = 2;
 
-export const tokenStyle = (t: ThemedToken): CSSProperties => ({
-  color: t.color,
-  fontStyle: (t.fontStyle ?? 0) & ITALIC ? 'italic' : undefined,
-  fontWeight: (t.fontStyle ?? 0) & BOLD ? 600 : undefined,
+export const tokenStyle = (token: ThemedToken): CSSProperties => ({
+  color: token.color,
+  fontStyle: (token.fontStyle ?? 0) & ITALIC ? 'italic' : undefined,
+  fontWeight: (token.fontStyle ?? 0) & BOLD ? 600 : undefined,
 });
 
 /** Tokens for `code`, or undefined while loading; stale results for other code are dropped. */
@@ -67,13 +67,13 @@ export function SourceLines({ file, start, lines }: SourceLinesProps) {
     <figure className="flex min-w-0 flex-col gap-1.5">
       <pre className="overflow-x-auto">
         <code className="grid grid-cols-[auto_1fr] items-baseline gap-x-4">
-          {numbered.map(({ n, text }) => (
-            <Fragment key={n}>
-              <span className="t-mono-s select-none text-right">{n}</span>
+          {numbered.map(({ n: lineNumber, text }) => (
+            <Fragment key={lineNumber}>
+              <span className="t-mono-s select-none text-right">{lineNumber}</span>
               <span className="t-mono min-h-5 whitespace-pre">
-                {tokens?.[n - start]?.map((t) => (
-                  <span key={t.offset} style={tokenStyle(t)}>
-                    {t.content}
+                {tokens?.[lineNumber - start]?.map((token) => (
+                  <span key={token.offset} style={tokenStyle(token)}>
+                    {token.content}
                   </span>
                 )) ?? text}
               </span>

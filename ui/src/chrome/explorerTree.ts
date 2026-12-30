@@ -34,9 +34,9 @@ export interface ExplorerEntity {
   children: ExplorerNode[];
 }
 
-const leaf = (d: ShowEntityDetail): ExplorerEntity => {
-  const key = keyOf(d.entity.key);
-  return { type: 'entity', id: `e.${key}`, key, detail: d, children: [] };
+const leaf = (detail: ShowEntityDetail): ExplorerEntity => {
+  const key = keyOf(detail.entity.key);
+  return { type: 'entity', id: `e.${key}`, key, detail, children: [] };
 };
 
 /** Groups consecutive same-kind child nodes under quiet non-folding kind headings. */
@@ -78,32 +78,41 @@ function groupByKind(parentId: string, nodes: ExplorerNode[]): ExplorerNode[] {
   return out;
 }
 
-function fromSection(s: Section, nested: boolean): ExplorerNode {
-  const rawChildren = [...s.items.map(leaf), ...s.sections.map((sub) => fromSection(sub, true))];
-  if (s.lead !== undefined) {
-    const children = rawChildren.length > 0 ? groupByKind(s.id, rawChildren) : rawChildren;
-    return { type: 'entity', id: s.id, key: keyOf(s.lead.entity.key), detail: s.lead, children };
+function fromSection(section: Section, nested: boolean): ExplorerNode {
+  const rawChildren = [
+    ...section.items.map(leaf),
+    ...section.sections.map((sub) => fromSection(sub, true)),
+  ];
+  if (section.lead !== undefined) {
+    const children = rawChildren.length > 0 ? groupByKind(section.id, rawChildren) : rawChildren;
+    return {
+      type: 'entity',
+      id: section.id,
+      key: keyOf(section.lead.entity.key),
+      detail: section.lead,
+      children,
+    };
   }
   return {
     type: 'group',
-    id: s.id,
-    title: s.title,
-    layer: !nested ? s.layer : undefined,
+    id: section.id,
+    title: section.title,
+    layer: !nested ? section.layer : undefined,
     nested,
-    path: s.file !== undefined && s.file !== null,
+    path: section.file !== undefined && section.file !== null,
     children: rawChildren,
   };
 }
 
 export function explorerTree(sections: readonly Section[]): ExplorerNode[] {
-  return sections.map((s) => fromSection(s, false));
+  return sections.map((section) => fromSection(section, false));
 }
 
 /** Every entity key in row order (a node before its children). */
 export function explorerKeys(nodes: readonly ExplorerNode[]): string[] {
-  return nodes.flatMap((n) => [
-    ...(n.type === 'entity' ? [n.key] : []),
-    ...explorerKeys(n.children),
+  return nodes.flatMap((node) => [
+    ...(node.type === 'entity' ? [node.key] : []),
+    ...explorerKeys(node.children),
   ]);
 }
 
@@ -112,18 +121,18 @@ export function explorerKeys(nodes: readonly ExplorerNode[]): string[] {
  * and, when it has rows of its own (a component), itself. Empty when no node holds `key`.
  */
 export function openFor(nodes: readonly ExplorerNode[], key: string): string[] {
-  for (const n of nodes) {
-    const folds = n.type === 'entity' || !n.nested;
-    if (n.type === 'entity' && n.key === key) {
-      return n.children.length > 0 ? [n.id] : [];
+  for (const node of nodes) {
+    const folds = node.type === 'entity' || !node.nested;
+    if (node.type === 'entity' && node.key === key) {
+      return node.children.length > 0 ? [node.id] : [];
     }
-    const inner = openFor(n.children, key);
-    if (inner.length > 0 || holds(n.children, key)) {
-      return folds ? [n.id, ...inner] : inner;
+    const inner = openFor(node.children, key);
+    if (inner.length > 0 || holds(node.children, key)) {
+      return folds ? [node.id, ...inner] : inner;
     }
   }
   return [];
 }
 
 const holds = (nodes: readonly ExplorerNode[], key: string): boolean =>
-  nodes.some((n) => (n.type === 'entity' && n.key === key) || holds(n.children, key));
+  nodes.some((node) => (node.type === 'entity' && node.key === key) || holds(node.children, key));

@@ -175,8 +175,9 @@ export function withOverlay(search: ShellSearch, overlay: Overlay, on: boolean):
     set.delete(overlay);
   }
   const next = OVERLAYS.filter((o) => set.has(o));
-  const same = next.length === DEFAULT_OVERLAYS.size && next.every((o) => DEFAULT_OVERLAYS.has(o));
-  return { ...search, overlays: same ? undefined : next.length === 0 ? 'none' : next.join(',') };
+  const isDefault =
+    next.length === DEFAULT_OVERLAYS.size && next.every((o) => DEFAULT_OVERLAYS.has(o));
+  return { ...search, overlays: isDefault ? undefined : next.join(',') || 'none' };
 }
 
 export {

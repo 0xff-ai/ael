@@ -1,7 +1,7 @@
 // What the grounding derives from an entity's engine data: incoming references grouped by the
 // relation they arrive through, the decisions that affect it, and its code anchors.
 import type { EntityKey } from '../ael/keys';
-import { byKey, keyOf } from '../ael/keys';
+import { byKey, compareCodeUnits, keyOf } from '../ael/keys';
 import type {
   AnchorPinKind,
   CodeRef,
@@ -57,7 +57,7 @@ const relRank = (rel: string): number =>
   isCore(rel) ? CORE_EDGE_RELS.indexOf(rel) : CORE_EDGE_RELS.length;
 
 const distinctSources = (edges: Edge[]): EntityKey[] => {
-  const seen = new Map(edges.map((e) => [keyOf(e.src), e.src]));
+  const seen = new Map(edges.map((edge) => [keyOf(edge.src), edge.src]));
   return [...seen.values()].sort(byKey);
 };
 
@@ -67,17 +67,17 @@ const distinctSources = (edges: Edge[]): EntityKey[] => {
  */
 export function referencedBy(incoming: Edge[]): RelationGroup[] {
   const byRel = Map.groupBy(
-    incoming.filter((e) => e.rel !== 'affects'),
-    (e) => e.rel,
+    incoming.filter((edge) => edge.rel !== 'affects'),
+    (edge) => edge.rel,
   );
   return [...byRel]
-    .sort(([a], [b]) => relRank(a) - relRank(b) || (a < b ? -1 : a > b ? 1 : 0))
+    .sort(([a], [b]) => relRank(a) - relRank(b) || compareCodeUnits(a, b))
     .map(([rel, edges]) => ({ rel, phrase: relationPhrase(rel), refs: distinctSources(edges) }));
 }
 
 /** The entity's decisions: those whose `affects` names it. */
 export const affectedBy = (incoming: Edge[]): EntityKey[] =>
-  distinctSources(incoming.filter((e) => e.rel === 'affects'));
+  distinctSources(incoming.filter((edge) => edge.rel === 'affects'));
 
 /** A binding target as the engine prints it: the name or the path. */
 export function refText(ref: CodeRef | VerifierRef): string {
@@ -120,7 +120,8 @@ export function verifierFile(
   }
   const own = keyOf(entity);
   return envelope?.resolved_anchors.find(
-    (a) => keyOf(a.entity) === own && a.kind === 'verifier' && a.anchor === verifier.name,
+    (anchor) =>
+      keyOf(anchor.entity) === own && anchor.kind === 'verifier' && anchor.anchor === verifier.name,
   )?.file;
 }
 
@@ -131,12 +132,16 @@ export function codeAnchors(
 ): CodeAnchor[] {
   const own = keyOf(entity);
   const resolved =
-    envelope?.resolved_anchors.filter((a) => keyOf(a.entity) === own && a.kind === 'code') ?? [];
+    envelope?.resolved_anchors.filter(
+      (anchor) => keyOf(anchor.entity) === own && anchor.kind === 'code',
+    ) ?? [];
   const unresolved =
-    envelope?.unresolved_anchors.filter((a) => keyOf(a.entity) === own && a.kind === 'code') ?? [];
+    envelope?.unresolved_anchors.filter(
+      (anchor) => keyOf(anchor.entity) === own && anchor.kind === 'code',
+    ) ?? [];
   const symbols = code.flatMap((ref) => (ref.kind === 'symbol' ? [refText(ref)] : []));
   return symbols.map((symbol): CodeAnchor => {
-    const hit = resolved.find((a) => a.anchor === symbol);
+    const hit = resolved.find((anchor) => anchor.anchor === symbol);
     if (hit !== undefined) {
       return {
         state: hit.dirty ? 'dirty' : 'clean',
@@ -147,7 +152,7 @@ export function codeAnchors(
         ...(hit.pinned === undefined ? {} : { pinned: hit.pinned }),
       };
     }
-    if (unresolved.some((a) => a.anchor === symbol)) {
+    if (unresolved.some((anchor) => anchor.anchor === symbol)) {
       return { state: 'unresolved', symbol };
     }
     return { state: 'declared', symbol };

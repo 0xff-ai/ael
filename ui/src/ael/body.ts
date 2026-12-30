@@ -1,5 +1,6 @@
 // Reading an entity's body and a flow step, without zod: the atlas and the front page's map use
 // these, and importing them from `schema.ts` would load the schemas. `schema.ts` re-exports them.
+
 import type {
   AssumptionSpec,
   ComponentSpec,
@@ -30,36 +31,25 @@ export type KindBody =
   | { kind: 'tradeoff'; spec: TradeoffSpec }
   | { kind: 'assumption'; spec: AssumptionSpec };
 
+type TagOf<Body> = Body extends unknown ? keyof Body : never;
+
+const KIND_OF_TAG: Record<TagOf<EntityBody>, KindBody['kind']> = {
+  Requirement: 'requirement',
+  Invariant: 'invariant',
+  Component: 'component',
+  Interface: 'interface',
+  State: 'state',
+  Operation: 'operation',
+  Flow: 'flow',
+  Decision: 'decision',
+  Tradeoff: 'tradeoff',
+  Assumption: 'assumption',
+};
+
 /** Unwraps the externally tagged body. The engine guarantees the tag matches `key.kind`. */
 export function bodyOf(body: EntityBody): KindBody {
-  if ('Requirement' in body) {
-    return { kind: 'requirement', spec: body.Requirement };
-  }
-  if ('Invariant' in body) {
-    return { kind: 'invariant', spec: body.Invariant };
-  }
-  if ('Component' in body) {
-    return { kind: 'component', spec: body.Component };
-  }
-  if ('Interface' in body) {
-    return { kind: 'interface', spec: body.Interface };
-  }
-  if ('State' in body) {
-    return { kind: 'state', spec: body.State };
-  }
-  if ('Operation' in body) {
-    return { kind: 'operation', spec: body.Operation };
-  }
-  if ('Flow' in body) {
-    return { kind: 'flow', spec: body.Flow };
-  }
-  if ('Decision' in body) {
-    return { kind: 'decision', spec: body.Decision };
-  }
-  if ('Tradeoff' in body) {
-    return { kind: 'tradeoff', spec: body.Tradeoff };
-  }
-  return { kind: 'assumption', spec: body.Assumption };
+  const [tag, spec] = Object.entries(body)[0] as [TagOf<EntityBody>, unknown];
+  return { kind: KIND_OF_TAG[tag], spec } as KindBody;
 }
 
 /** The regimes a guarantee is limited to, any one being enough. Empty when it always holds. */
@@ -75,8 +65,8 @@ export function ownerOf(body: EntityBody): EntityRef | undefined {
 }
 
 /** Each answered guarantee with its field name, in the order of the KCL schema. */
-export const guaranteeAnswers = (g: StateGuarantees): (readonly [string, string])[] => [
-  ['durability', g.durability],
-  ['isolation', g.isolation],
-  ...(g.freshness === undefined ? [] : [['freshness', g.freshness] as const]),
+export const guaranteeAnswers = (guarantees: StateGuarantees): (readonly [string, string])[] => [
+  ['durability', guarantees.durability],
+  ['isolation', guarantees.isolation],
+  ...(guarantees.freshness === undefined ? [] : [['freshness', guarantees.freshness] as const]),
 ];

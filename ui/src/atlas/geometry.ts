@@ -44,13 +44,13 @@ const CARD = {
 function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
   let seen: string | undefined;
   const walk = (list: readonly AtlasNode[]): boolean => {
-    for (const n of list) {
+    for (const node of list) {
       if (seen === undefined) {
-        seen = n.entity.kind;
-      } else if (n.entity.kind !== seen) {
+        seen = node.entity.kind;
+      } else if (node.entity.kind !== seen) {
         return true;
       }
-      if (walk(n.members)) {
+      if (walk(node.members)) {
         return true;
       }
     }
@@ -61,8 +61,8 @@ function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
 
 /** A node's title as drawn: the entity's title, or its key when it is not in the graph. */
 export function nodeTitle(graph: Graph, key: string): { text: string; mono: boolean } {
-  const d = graph.get(key);
-  return d === undefined ? { text: key, mono: true } : titleOf(d.entity);
+  const detail = graph.get(key);
+  return detail === undefined ? { text: key, mono: true } : titleOf(detail.entity);
 }
 
 /** What a card shows, laid out: its title's lines, optional owner, and kind label on mixed maps. */
@@ -108,8 +108,8 @@ function factsWidth(node: AtlasNode, measure: Measure): number {
   if (node.parts === undefined) {
     return 0;
   }
-  const badge = (n: number) =>
-    n > 0 ? BADGE.space + BADGE.glyph + BADGE.gap + measure(String(n), 'mono') : 0;
+  const badge = (count: number) =>
+    count > 0 ? BADGE.space + BADGE.glyph + BADGE.gap + measure(String(count), 'mono') : 0;
   return (
     measure(partsText(node.parts), 'mono') +
     badge(node.rolled?.uses ?? 0) +
@@ -121,8 +121,12 @@ function factsWidth(node: AtlasNode, measure: Measure): number {
  * Buttons on a card or header: expand or collapse a container, and on an open container's
  * header, drill into its interior (a card drills from the map card, or a double click).
  */
-const buttonsOf = (node: AtlasNode): number =>
-  node.open === true ? 1 + (node.interior ? 1 : 0) : node.parts !== undefined ? 1 : 0;
+const buttonsOf = (node: AtlasNode): number => {
+  if (node.open === true) {
+    return 1 + (node.interior ? 1 : 0);
+  }
+  return node.parts !== undefined ? 1 : 0;
+};
 
 function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean): Card {
   const title = nodeTitle(graph, node.key);
@@ -193,27 +197,27 @@ export interface AtlasDrawing {
 }
 
 export async function atlasDrawing(
-  p: Projection,
+  projection: Projection,
   graph: Graph,
   measure: Measure,
 ): Promise<AtlasDrawing> {
   const cards = new Map<string, Card>();
-  const mixed = hasMixedKinds(p.nodes);
-  const nodes = p.nodes.map((n) => box(graph, n, measure, cards, mixed));
+  const mixed = hasMixedKinds(projection.nodes);
+  const nodes = projection.nodes.map((n) => box(graph, n, measure, cards, mixed));
   const geometry = await layoutAtlas({
     nodes,
     // The resting skeleton is laid out; the rest is drawn only while an end is lit.
-    links: p.edges
-      .filter((e) => e.route)
-      .map((e) => ({
-        id: e.id,
-        src: e.src,
-        dst: e.dst,
-        ...(e.upper === undefined ? {} : { upper: e.upper }),
+    links: projection.edges
+      .filter((edge) => edge.route)
+      .map((edge) => ({
+        id: edge.id,
+        src: edge.src,
+        dst: edge.dst,
+        ...(edge.upper === undefined ? {} : { upper: edge.upper }),
       })),
-    frame: p.level.kind === 'scope',
+    frame: projection.level.kind === 'scope',
   });
-  return { projection: p, geometry, cards };
+  return { projection, geometry, cards };
 }
 
 /**
@@ -229,9 +233,9 @@ export function useAtlasDrawing(projection: Projection, graph: Graph): AtlasDraw
       return;
     }
     let live = true;
-    void atlasDrawing(projection, graph, measure).then((d) => {
+    void atlasDrawing(projection, graph, measure).then((nextDrawing) => {
       if (live) {
-        setDrawing(d);
+        setDrawing(nextDrawing);
       }
     });
     return () => {

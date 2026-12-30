@@ -7,8 +7,9 @@
   "linter": {
     "rules": {
       "preset": "recommended",
-      "suspicious": { "noExplicitAny": "error" },
+      "suspicious": { "noExplicitAny": "error", "noShadow": "error" },
       "style": {
+        "noNestedTernary": "error",
         "noNonNullAssertion": "error",
         "useBlockStatements": "error",
         "useConsistentArrayType": { "level": "error", "options": { "syntax": "shorthand" } },

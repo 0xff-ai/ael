@@ -51,17 +51,25 @@ export const atSpec = (search: ShellSearch, key: string): ShellSearch => ({
 /** Where an entity link in chrome or `.ael` source lands: the System Map, the `.ael` source, or the document. */
 export type Place = 'map' | 'document' | 'spec';
 
+const PLACE_OF_VIEW: ReadonlyMap<string | undefined, Place> = new Map([
+  ['graph', 'map'],
+  ['spec', 'spec'],
+  ['read', 'document'],
+]);
+
 /** The place corresponding to a built-in `?view=` parameter, or `undefined` for non-place views. */
 export const placeForView = (view: string | undefined): Place | undefined =>
-  view === 'graph' ? 'map' : view === 'spec' ? 'spec' : view === 'read' ? 'document' : undefined;
+  PLACE_OF_VIEW.get(view);
+
+const MOVE_TO: Record<Place, (search: ShellSearch, key: string) => ShellSearch> = {
+  map: atMap,
+  document: atDocument,
+  spec: atSpec,
+};
 
 /** The search state for focusing `key` at `place`. */
 export const atPlace = (search: ShellSearch, place: Place, key: string): ShellSearch =>
-  place === 'map'
-    ? atMap(search, key)
-    : place === 'spec'
-      ? atSpec(search, key)
-      : atDocument(search, key);
+  MOVE_TO[place](search, key);
 
 /** Navigate to `key` in-place when `place` (or `atCustomPlace`) is active, else open its entity page. */
 export function navigateToEntity(

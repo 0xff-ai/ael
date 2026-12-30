@@ -10,7 +10,7 @@ import aelGrammar from '../../../editors/textmate/ael.tmLanguage.json';
 import { parseKey } from '../ael/keys';
 import { isGlobPattern } from '../ael/paths';
 
-const C = {
+const AEL_COLOR_VARS = {
   ink: 'var(--ael-ink)',
   secondary: 'var(--ael-secondary)',
   tertiary: 'var(--ael-tertiary)',
@@ -26,76 +26,97 @@ const C = {
 const AEL_THEME: ThemeRegistration = {
   name: 'ael',
   type: 'light',
-  fg: C.secondary,
+  fg: AEL_COLOR_VARS.secondary,
   bg: 'var(--ael-ground)',
   settings: [
     {
       scope: 'comment.line.number-sign.ael',
-      settings: { foreground: C.tertiary, fontStyle: 'italic' },
+      settings: { foreground: AEL_COLOR_VARS.tertiary, fontStyle: 'italic' },
     },
     {
       scope: [
         'string.quoted.docstring.multi.ael',
         'string.quoted.docstring.multi.ael constant.character.escape.ael',
       ],
-      settings: { foreground: C.secondary, fontStyle: 'italic' },
+      settings: { foreground: AEL_COLOR_VARS.secondary, fontStyle: 'italic' },
     },
-    { scope: 'keyword.control.ael', settings: { foreground: C.secondary, fontStyle: 'bold' } },
-    { scope: 'keyword.control.forbid.ael', settings: { foreground: C.forbid, fontStyle: 'bold' } },
+    {
+      scope: 'keyword.control.ael',
+      settings: { foreground: AEL_COLOR_VARS.secondary, fontStyle: 'bold' },
+    },
+    {
+      scope: 'keyword.control.forbid.ael',
+      settings: { foreground: AEL_COLOR_VARS.forbid, fontStyle: 'bold' },
+    },
     {
       scope: ['support.namespace.ael', 'punctuation.accessor.ael', 'punctuation.separator.ael'],
-      settings: { foreground: C.tertiary },
+      settings: { foreground: AEL_COLOR_VARS.tertiary },
     },
     {
       scope: ['support.namespace.bind.ael', 'entity.name.type.anchor.ael'],
-      settings: { foreground: C.binding },
+      settings: { foreground: AEL_COLOR_VARS.binding },
     },
-    { scope: 'entity.name.type.bind.ael', settings: { foreground: C.binding, fontStyle: 'bold' } },
+    {
+      scope: 'entity.name.type.bind.ael',
+      settings: { foreground: AEL_COLOR_VARS.binding, fontStyle: 'bold' },
+    },
     {
       scope: ['entity.name.type.context.ael', 'entity.name.type.change.ael'],
-      settings: { foreground: C.ink, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.ink, fontStyle: 'bold' },
     },
-    { scope: 'entity.name.type.intent.ael', settings: { foreground: C.intent, fontStyle: 'bold' } },
+    {
+      scope: 'entity.name.type.intent.ael',
+      settings: { foreground: AEL_COLOR_VARS.intent, fontStyle: 'bold' },
+    },
     {
       scope: ['entity.name.type.architecture.ael', 'entity.name.type.extension.ael'],
-      settings: { foreground: C.architecture, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.architecture, fontStyle: 'bold' },
     },
     {
       scope: 'entity.name.type.behavior.ael',
-      settings: { foreground: C.behavior, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.behavior, fontStyle: 'bold' },
     },
     {
       scope: 'entity.name.type.reasoning.ael',
-      settings: { foreground: C.reasoning, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.reasoning, fontStyle: 'bold' },
     },
-    { scope: 'entity.name.type.ref.intent.ael', settings: { foreground: C.intent } },
-    { scope: 'entity.name.type.ref.architecture.ael', settings: { foreground: C.architecture } },
-    { scope: 'entity.name.type.ref.behavior.ael', settings: { foreground: C.behavior } },
-    { scope: 'entity.name.type.ref.reasoning.ael', settings: { foreground: C.reasoning } },
+    { scope: 'entity.name.type.ref.intent.ael', settings: { foreground: AEL_COLOR_VARS.intent } },
+    {
+      scope: 'entity.name.type.ref.architecture.ael',
+      settings: { foreground: AEL_COLOR_VARS.architecture },
+    },
+    {
+      scope: 'entity.name.type.ref.behavior.ael',
+      settings: { foreground: AEL_COLOR_VARS.behavior },
+    },
+    {
+      scope: 'entity.name.type.ref.reasoning.ael',
+      settings: { foreground: AEL_COLOR_VARS.reasoning },
+    },
     {
       scope: 'variable.other.ref.intent.ael',
-      settings: { foreground: C.intent, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.intent, fontStyle: 'bold' },
     },
     {
       scope: 'variable.other.ref.architecture.ael',
-      settings: { foreground: C.architecture, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.architecture, fontStyle: 'bold' },
     },
     {
       scope: 'variable.other.ref.behavior.ael',
-      settings: { foreground: C.behavior, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.behavior, fontStyle: 'bold' },
     },
     {
       scope: 'variable.other.ref.reasoning.ael',
-      settings: { foreground: C.reasoning, fontStyle: 'bold' },
+      settings: { foreground: AEL_COLOR_VARS.reasoning, fontStyle: 'bold' },
     },
-    { scope: 'variable.other.property.ael', settings: { foreground: C.field } },
+    { scope: 'variable.other.property.ael', settings: { foreground: AEL_COLOR_VARS.field } },
     {
       scope: ['string.quoted.double.ael', 'string.quoted.single.ael'],
-      settings: { foreground: C.ink },
+      settings: { foreground: AEL_COLOR_VARS.ink },
     },
     {
       scope: ['constant.language.ael', 'constant.numeric.ael'],
-      settings: { foreground: C.architecture },
+      settings: { foreground: AEL_COLOR_VARS.architecture },
     },
   ],
 };
@@ -142,18 +163,20 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     const tokens = tokenized[i] ?? [];
     const links = new Map<number, AelLink>();
     const code = tokens
-      .map((t) =>
-        ((t.fontStyle ?? 0) & ITALIC_FONT_STYLE) !== 0 ? ' '.repeat(t.content.length) : t.content,
+      .map((token) =>
+        ((token.fontStyle ?? 0) & ITALIC_FONT_STYLE) !== 0
+          ? ' '.repeat(token.content.length)
+          : token.content,
       )
       .join('');
     if (code.trim() === '') {
       return { blockStart: false, forbid: false, links };
     }
 
-    for (const m of code.matchAll(REF)) {
+    for (const match of code.matchAll(REF)) {
       // An `ael.Extern` is an entity of kind `component`.
-      const kind = m[1] === 'Extern' ? 'component' : m[1]?.toLowerCase();
-      const quoted = m[2];
+      const kind = match[1] === 'Extern' ? 'component' : match[1]?.toLowerCase();
+      const quoted = match[2];
       if (quoted === undefined) {
         continue;
       }
@@ -162,12 +185,12 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       if (parseKey(key) === null) {
         continue;
       }
-      links.set((m.index ?? 0) + m[0].length - quoted.length, { kind: 'entity', key });
+      links.set((match.index ?? 0) + match[0].length - quoted.length, { kind: 'entity', key });
     }
 
-    for (const m of code.matchAll(IMPL_PATH)) {
-      const targetKind = m[1];
-      const quoted = m[2];
+    for (const match of code.matchAll(IMPL_PATH)) {
+      const targetKind = match[1];
+      const quoted = match[2];
       if (quoted === undefined) {
         continue;
       }
@@ -177,7 +200,7 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       if (targetKind === 'Glob' && isGlobPattern(path)) {
         continue;
       }
-      links.set((m.index ?? 0) + m[0].length - quoted.length, { kind: 'file', path });
+      links.set((match.index ?? 0) + match[0].length - quoted.length, { kind: 'file', path });
     }
 
     const isDecl = TOP_DECL.test(code);
@@ -189,11 +212,11 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.(?:Component|Extern)\(/.test(code));
     if (opensForbids || forbidsDepth > 0) {
       let delta = 0;
-      for (const t of tokens) {
-        if (t.color !== C.tertiary || t.fontStyle) {
+      for (const token of tokens) {
+        if (token.color !== AEL_COLOR_VARS.tertiary || token.fontStyle) {
           continue;
         }
-        for (const ch of t.content) {
+        for (const ch of token.content) {
           if (ch === '[' || ch === '(' || ch === '{') {
             delta++;
           } else if (ch === ']' || ch === ')' || ch === '}') {
@@ -221,7 +244,7 @@ export function tokenizeAel(code: string): ThemedToken[][] {
       // TextMate's binary tokenizer coalesces adjacent tokens with identical styles (e.g. `ref.`
       // or `)],`). Keep punctuation and namespace identifiers separate for structural wrapping.
       const parts =
-        raw.color === C.tertiary && fontStyle === undefined && raw.content.length > 1
+        raw.color === AEL_COLOR_VARS.tertiary && fontStyle === undefined && raw.content.length > 1
           ? (raw.content.match(PUNCT_RUN) ?? [raw.content])
           : [raw.content];
       for (const content of parts) {
@@ -261,25 +284,48 @@ const CLAUSE_FIELDS = new Set([
 
 /** Leading ASCII space count of `text` (for clean hanging-indent soft wraps). */
 export function leadingSpaces(text: string): number {
-  let n = 0;
-  while (n < text.length && text[n] === ' ') {
-    n++;
+  let spaceCount = 0;
+  while (spaceCount < text.length && text[spaceCount] === ' ') {
+    spaceCount++;
   }
-  return n;
+  return spaceCount;
 }
 
 /** Index of the `}` that closes the `{` at `open`, or `-1` if `open` is `-1` or nothing closes it. */
 function matchingBrace(tokens: readonly ThemedToken[], open: number): number {
   let depth = 0;
   for (let i = Math.max(open, 0); i < tokens.length; i++) {
-    const c = tokens[i]?.content;
-    if (c === '{') {
+    const content = tokens[i]?.content;
+    if (content === '{') {
       depth++;
-    } else if (c === '}' && --depth === 0) {
+    } else if (content === '}' && --depth === 0) {
       return i;
     }
   }
   return -1;
+}
+
+const NESTING = new Map([
+  ['(', 1],
+  ['[', 1],
+  ['{', 1],
+  [')', -1],
+  [']', -1],
+  ['}', -1],
+]);
+
+/** Indexes in `[from, to)` of the commas that no bracket opened in that range encloses. */
+function topLevelCommas(tokens: readonly ThemedToken[], from: number, to: number): number[] {
+  const commas: number[] = [];
+  let depth = 0;
+  for (let i = from; i < to; i++) {
+    const content = tokens[i]?.content ?? '';
+    depth += NESTING.get(content) ?? 0;
+    if (content === ',' && depth === 0) {
+      commas.push(i);
+    }
+  }
+  return commas;
 }
 
 export function structuralBreaks(
@@ -291,11 +337,11 @@ export function structuralBreaks(
   }
   const baseIndent = leadingSpaces(line);
   const nextNonSpace = (from: number): number => {
-    let k = from;
-    while (k < tokens.length && /^\s+$/.test(tokens[k]?.content ?? '')) {
-      k++;
+    let index = from;
+    while (index < tokens.length && /^\s+$/.test(tokens[index]?.content ?? '')) {
+      index++;
     }
-    return k;
+    return index;
   };
   const breaks = new Map<number, number>();
 
@@ -308,19 +354,11 @@ export function structuralBreaks(
     if (firstInner < closeBrace) {
       const innerIndent = Math.min(24, baseIndent + 4);
       breaks.set(firstInner, innerIndent);
-      let depth = 0;
-      for (let i = firstInner; i < closeBrace; i++) {
-        const c = tokens[i]?.content;
-        if (c === '[' || c === '(' || c === '{') {
-          depth++;
-        } else if (c === ']' || c === ')' || c === '}') {
-          depth--;
-        } else if (c === ',' && depth === 0) {
-          const after = nextNonSpace(i + 1);
-          const word = tokens[after]?.content;
-          if (word !== undefined && CLAUSE_FIELDS.has(word)) {
-            breaks.set(after, innerIndent);
-          }
+      for (const comma of topLevelCommas(tokens, firstInner, closeBrace)) {
+        const after = nextNonSpace(comma + 1);
+        const word = tokens[after]?.content;
+        if (word !== undefined && CLAUSE_FIELDS.has(word)) {
+          breaks.set(after, innerIndent);
         }
       }
       breaks.set(closeBrace, Math.min(20, baseIndent));
@@ -332,24 +370,16 @@ export function structuralBreaks(
   const openBracket = tokens.findIndex((t) => t.content === '[');
   const closeBracket = tokens.findLastIndex((t) => t.content === ']');
   if (openBracket !== -1 && closeBracket > openBracket + 1) {
-    let depth = 0;
     const isItem = (at: number) => ['ref', 'impl'].includes(tokens[at]?.content ?? '');
     const itemStarts: number[] = [];
     const first = nextNonSpace(openBracket + 1);
     if (first < closeBracket && isItem(first)) {
       itemStarts.push(first);
     }
-    for (let i = first; i < closeBracket; i++) {
-      const c = tokens[i]?.content;
-      if (c === '(' || c === '[' || c === '{') {
-        depth++;
-      } else if (c === ')' || c === ']' || c === '}') {
-        depth--;
-      } else if (c === ',' && depth === 0) {
-        const after = nextNonSpace(i + 1);
-        if (after < closeBracket && isItem(after)) {
-          itemStarts.push(after);
-        }
+    for (const comma of topLevelCommas(tokens, first, closeBracket)) {
+      const after = nextNonSpace(comma + 1);
+      if (after < closeBracket && isItem(after)) {
+        itemStarts.push(after);
       }
     }
     if (itemStarts.length >= 2) {
@@ -367,12 +397,12 @@ export function structuralBreaks(
   if (openParen !== -1 && tokens.some((t) => t.content === 'ref')) {
     let depth = 0;
     for (let i = openParen; i < tokens.length; i++) {
-      const c = tokens[i]?.content;
-      if (c === '(') {
+      const content = tokens[i]?.content;
+      if (content === '(') {
         depth++;
-      } else if (c === ')' && --depth === 0) {
+      } else if (content === ')' && --depth === 0) {
         break;
-      } else if (c === ',' && depth === 1) {
+      } else if (content === ',' && depth === 1) {
         const after = nextNonSpace(i + 1);
         const word = tokens[after]?.content;
         if (word !== undefined && CLAUSE_FIELDS.has(word)) {

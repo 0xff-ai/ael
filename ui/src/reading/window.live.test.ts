@@ -7,11 +7,11 @@ import { estimateHeight, searchText } from './window';
 
 const redis = fixtureGraph('redis');
 const bgsave = (() => {
-  const d = redis.get('operation.bgsave_cmd');
-  if (d === undefined) {
+  const detail = redis.get('operation.bgsave_cmd');
+  if (detail === undefined) {
     throw new Error('operation.bgsave_cmd');
   }
-  return d;
+  return detail;
 })();
 
 describe('searchText', () => {
@@ -23,14 +23,14 @@ describe('searchText', () => {
     }
     const incoming = relationGroups(bgsave).filter((g) => g.dir === 'in');
     expect(incoming.length).toBeGreaterThan(0);
-    for (const g of [...relationGroups(bgsave), ...incoming]) {
-      expect(text).toContain(g.verb);
+    for (const group of [...relationGroups(bgsave), ...incoming]) {
+      expect(text).toContain(group.verb);
     }
 
     // The margin shows incoming relations instead: the placeholder leaves them out.
     const withoutIncoming = searchText(bgsave, redis, false, 'full');
-    for (const g of incoming) {
-      expect(withoutIncoming).not.toContain(`${g.verb} `);
+    for (const group of incoming) {
+      expect(withoutIncoming).not.toContain(`${group.verb} `);
     }
   });
 });

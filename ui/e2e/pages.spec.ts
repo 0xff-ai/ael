@@ -238,14 +238,14 @@ test('the source pane stays where the reader put it', async ({ page }) => {
   await page.mouse.wheel(0, 2400);
   await expect(pane.locator('[data-line="3700"]')).not.toBeInViewport();
   const line = pane.locator('[data-line]').nth(30);
-  const n = Number(await line.getAttribute('data-line'));
+  const lineNumber = Number(await line.getAttribute('data-line'));
   await line.getByRole('button').click({ modifiers: ['Shift'] });
-  await expect(page).toHaveURL(new RegExp(`#L3700-L${n}$`));
+  await expect(page).toHaveURL(new RegExp(`#L3700-L${lineNumber}$`));
   const kept = await pane.evaluate((el) => el.scrollTop);
   // Nor does a switch that leaves the hash alone.
   await page.getByRole('button', { name: /dark theme/i }).click();
   await expect(page).toHaveURL(/theme=dark/);
-  await expect(pane.locator(`[data-line="${n}"]`)).toBeInViewport();
+  await expect(pane.locator(`[data-line="${lineNumber}"]`)).toBeInViewport();
   expect(Math.abs((await pane.evaluate((el) => el.scrollTop)) - kept)).toBeLessThan(40);
 });
 

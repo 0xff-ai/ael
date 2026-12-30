@@ -230,7 +230,7 @@ function checkTotalBytes(totalBytes: number): void {
  */
 async function readBytesCapped(
   res: Response,
-  addBytes: (n: number) => void,
+  addBytes: (byteCount: number) => void,
   remainingBytes: () => number,
   signal: AbortSignal,
 ): Promise<Uint8Array> {
@@ -329,8 +329,8 @@ export async function fetchGithubSpecFiles(
   checkTotalBytes(entries.reduce((total, entry) => total + (entry.size ?? 0), 0));
 
   let totalBytes = 0;
-  const addBytes = (n: number) => {
-    totalBytes += n;
+  const addBytes = (byteCount: number) => {
+    totalBytes += byteCount;
     checkTotalBytes(totalBytes);
   };
   const files: Record<string, Uint8Array> = {};

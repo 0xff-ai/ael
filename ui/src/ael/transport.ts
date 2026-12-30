@@ -200,8 +200,8 @@ export type LiveRequest = WorkbenchQuery<
 
 /** `path` with the defined `params` appended, in order, as a query string. */
 function withParams(path: string, params: Record<string, string | number | undefined>): string {
-  const defined = Object.entries(params).flatMap(([k, v]) =>
-    v === undefined ? [] : [[k, String(v)]],
+  const defined = Object.entries(params).flatMap(([name, value]) =>
+    value === undefined ? [] : [[name, String(value)]],
   );
   return defined.length === 0 ? path : `${path}?${new URLSearchParams(defined)}`;
 }

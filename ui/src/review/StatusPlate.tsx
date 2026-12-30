@@ -40,7 +40,7 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
             aria-hidden
           />
           <span className={tiny ? 'sr-only' : `t-body ${ink}`}>All rules pass</span>
-          {!tiny && <Waived n={status.waived} compact={compact} />}
+          {!tiny && <Waived count={status.waived} compact={compact} />}
         </p>
       );
     case 'findings': {
@@ -67,18 +67,20 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
               {tally(warnings, 'warning')}
             </span>
           )}
-          {!tiny && <Waived n={status.waived} compact={compact} />}
+          {!tiny && <Waived count={status.waived} compact={compact} />}
         </p>
       );
     }
   }
 }
 
-function Waived({ n, compact }: { n: number; compact: boolean }) {
-  if (n === 0) {
+function Waived({ count, compact }: { count: number; compact: boolean }) {
+  if (count === 0) {
     return null;
   }
-  return <span className={compact ? 't-note text-on-bar-secondary' : 't-note'}>{n} waived</span>;
+  return (
+    <span className={compact ? 't-note text-on-bar-secondary' : 't-note'}>{count} waived</span>
+  );
 }
 
 /** The loudest thing in the app: stripe edge to edge, an ink-on-ground plate inset. */

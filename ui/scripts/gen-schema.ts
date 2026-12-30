@@ -40,6 +40,10 @@ const exactJson = JSON as JSON & {
   ): unknown;
 };
 
+/** Orders two strings by UTF-16 code unit, the order `<` compares them in. */
+const compareCodeUnits = (left: string, right: string): number =>
+  Number(left > right) - Number(left < right);
+
 function sortedJson(_key: string, value: unknown): unknown {
   if (
     value === null ||
@@ -50,7 +54,7 @@ function sortedJson(_key: string, value: unknown): unknown {
     return value;
   }
   return Object.fromEntries(
-    Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a === b ? 0 : 1)),
+    Object.entries(value).sort(([left], [right]) => compareCodeUnits(left, right)),
   );
 }
 
@@ -166,7 +170,10 @@ function compose(schema: Shape, render: (node: Schema) => string): string | unde
   }
 
   const tags = variants.map((branch) => (typeof branch === 'object' ? branch.const : undefined));
-  if (tags.every((tag) => typeof tag === 'string') && new Set(tags).size === tags.length) {
+  if (
+    tags.every((tagValue) => typeof tagValue === 'string') &&
+    new Set(tags).size === tags.length
+  ) {
     return literals(tags);
   }
   const options = `[${[first, ...rest].join(',')}]`;
@@ -196,7 +203,7 @@ function renderSchema(schema: Schema, dependency: (name: string) => string): str
     return literals(schema.const === undefined ? (schema.enum ?? []) : [schema.const]);
   }
   if (Array.isArray(schema.type)) {
-    const [type, ...rest] = schema.type.filter((type) => type !== 'null');
+    const [type, ...rest] = schema.type.filter((typeName) => typeName !== 'null');
     if (!type || rest.length || !schema.type.includes('null')) {
       throw new Error(`Unsupported schema types: ${JSON.stringify(schema.type)}`);
     }

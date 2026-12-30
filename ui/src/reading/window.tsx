@@ -45,10 +45,10 @@ export const PassageWindowProvider = WindowContext.Provider;
 
 /** The nearest ancestor that scrolls vertically, or null for the page itself. */
 function scrollerOf(el: Element): Element | null {
-  for (let p = el.parentElement; p !== null; p = p.parentElement) {
-    const { overflowY } = getComputedStyle(p);
+  for (let ancestor = el.parentElement; ancestor !== null; ancestor = ancestor.parentElement) {
+    const { overflowY } = getComputedStyle(ancestor);
     if (overflowY === 'auto' || overflowY === 'scroll') {
-      return p;
+      return ancestor;
     }
   }
   return null;
@@ -71,13 +71,13 @@ function createPassageWindow(host: Element): PassageWindow | null {
   };
   const observer = new IntersectionObserver(
     (entries) => {
-      for (const e of entries) {
-        const l = listeners.get(e.target);
-        if (l === undefined) {
+      for (const entry of entries) {
+        const listener = listeners.get(entry.target);
+        if (listener === undefined) {
           continue;
         }
-        remember(e.target, l.key, e.boundingClientRect.height);
-        l.on(e.isIntersecting);
+        remember(entry.target, listener.key, entry.boundingClientRect.height);
+        listener.on(entry.isIntersecting);
       }
     },
     { root, rootMargin: `${AHEAD * 100}% 0px` },
@@ -106,8 +106,8 @@ function createPassageWindow(host: Element): PassageWindow | null {
       const view =
         root === null ? { top: 0, bottom: window.innerHeight } : root.getBoundingClientRect();
       const reach = (view.bottom - view.top) * AHEAD;
-      const r = el.getBoundingClientRect();
-      return r.bottom >= view.top - reach && r.top <= view.bottom + reach;
+      const rect = el.getBoundingClientRect();
+      return rect.bottom >= view.top - reach && rect.top <= view.bottom + reach;
     },
     height: (key) => heights.get(key),
     width: () => width,
@@ -131,16 +131,16 @@ export function usePassageWindow(host: {
     if (host.current === null) {
       return;
     }
-    const w = createPassageWindow(host.current);
-    setWin(w);
-    return () => w?.dispose();
+    const passageWindow = createPassageWindow(host.current);
+    setWin(passageWindow);
+    return () => passageWindow?.dispose();
   }, [host]);
   return win;
 }
 
 /** Roughly how tall a passage sets at `width`, before it has ever been measured. */
 export function estimateHeight(
-  d: ShowEntityDetail,
+  detail: ShowEntityDetail,
   graph: Graph,
   width: number,
   incoming: boolean,
@@ -148,18 +148,22 @@ export function estimateHeight(
 ): number {
   const w = Math.max(240, width);
   // Inter Variable at 15px runs about 7.4px a character; lines are 24px.
-  const lines = (chars: number, room: number) => Math.max(1, Math.ceil((chars * 7.4) / room));
-  let h = 12 + (lead ? 32 : 22) * lines(d.entity.title.length, w);
-  if (d.entity.statement !== '') {
-    h += 6 + 22 * lines(d.entity.statement.length, w);
+  const lines = (chars: number, maxWidth: number) =>
+    Math.max(1, Math.ceil((chars * 7.4) / maxWidth));
+  let h = 12 + (lead ? 32 : 22) * lines(detail.entity.title.length, w);
+  if (detail.entity.statement !== '') {
+    h += 6 + 22 * lines(detail.entity.statement.length, w);
   }
-  const groups = relationGroups(d).filter((g) => incoming || g.dir === 'out');
+  const groups = relationGroups(detail).filter((group) => incoming || group.dir === 'out');
   // A relation line: the verb in a 104px column (above the references when narrow).
   const narrow = w < 480;
   const room = narrow ? w : w - 116;
-  for (const g of groups) {
-    const refs = g.refs.slice(0, 6);
-    const run = refs.reduce((n, k) => n + 28 + 7.4 * (graph.get(k)?.entity.title.length ?? 12), 0);
+  for (const group of groups) {
+    const refs = group.refs.slice(0, 6);
+    const run = refs.reduce(
+      (sum, ref) => sum + 28 + 7.4 * (graph.get(ref)?.entity.title.length ?? 12),
+      0,
+    );
     h += 4 + 24 * (Math.ceil(run / room) + (narrow ? 1 : 0));
   }
   if (groups.length > 0) {
@@ -175,13 +179,13 @@ function strings(value: unknown, out: string[]): void {
       out.push(value);
     }
   } else if (Array.isArray(value)) {
-    for (const v of value) {
-      strings(v, out);
+    for (const element of value) {
+      strings(element, out);
     }
   } else if (typeof value === 'object' && value !== null) {
-    for (const [k, v] of Object.entries(value)) {
-      out.push(k);
-      strings(v, out);
+    for (const [key, child] of Object.entries(value)) {
+      out.push(key);
+      strings(child, out);
     }
   }
 }
@@ -192,15 +196,15 @@ function strings(value: unknown, out: string[]): void {
  * passage that has been mounted keeps the words it showed instead.
  */
 export function searchText(
-  d: ShowEntityDetail,
+  detail: ShowEntityDetail,
   graph: Graph,
   incoming: boolean,
   density: Density,
 ): string {
-  const words = [titleOf(d.entity).text];
-  const spec: Readonly<Record<string, unknown>> = bodyOf(d.entity.body).spec;
-  const entity: Readonly<Record<string, unknown>> = d.entity;
-  for (const { field, label } of passage(d, density).inline) {
+  const words = [titleOf(detail.entity).text];
+  const spec: Readonly<Record<string, unknown>> = bodyOf(detail.entity.body).spec;
+  const entity: Readonly<Record<string, unknown>> = detail.entity;
+  for (const { field, label } of passage(detail, density).inline) {
     words.push(label);
     if (field.startsWith('body.')) {
       strings(spec[field.slice(5)], words);
@@ -208,17 +212,17 @@ export function searchText(
       strings(entity[field], words);
     }
   }
-  for (const g of relationGroups(d)) {
-    if (!incoming && g.dir === 'in') {
+  for (const group of relationGroups(detail)) {
+    if (!incoming && group.dir === 'in') {
       continue;
     }
-    const names = g.refs.map((k) => {
-      const e = graph.get(k)?.entity;
-      return e === undefined ? keyOf(k) : titleOf(e).text;
+    const names = group.refs.map((ref) => {
+      const refEntity = graph.get(ref)?.entity;
+      return refEntity === undefined ? keyOf(ref) : titleOf(refEntity).text;
     });
-    words.push(`${g.verb} ${names.join(' ')}`);
+    words.push(`${group.verb} ${names.join(' ')}`);
   }
-  return words.filter((w) => w !== '').join('\n');
+  return words.filter((word) => word !== '').join('\n');
 }
 
 interface WindowedProps {

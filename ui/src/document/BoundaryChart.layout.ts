@@ -111,8 +111,8 @@ export function boundaryEdges(spec: ComponentSpec): BoundaryEdges {
     uses: uses('uses'),
     uses_interface: uses('uses_interface'),
     forbids: once(
-      (spec.forbids ?? []).map((f) =>
-        edge('forbids', forbidTarget(f), { reason: f.reason, per: f.per }),
+      (spec.forbids ?? []).map((forbid) =>
+        edge('forbids', forbidTarget(forbid), { reason: forbid.reason, per: forbid.per }),
       ),
     ),
   };
@@ -188,14 +188,14 @@ export function boundaryLayout(
   const branches: Branch[] = [];
   const slots: Slot[] = [];
   let y = 0;
-  for (const [t, type] of typesOf(edges).entries()) {
-    if (t > 0) {
+  for (const [typeIndex, type] of typesOf(edges).entries()) {
+    if (typeIndex > 0) {
       y += CHART.typeGap;
     }
     headings.push({ kind: type.kind, y });
     y += CHART.heading;
-    for (const [b, group] of type.groups.entries()) {
-      if (b > 0) {
+    for (const [groupIndex, group] of type.groups.entries()) {
+      if (groupIndex > 0) {
         y += CHART.branchGap;
       }
       const shown = visible(
@@ -233,10 +233,10 @@ export function trunk(center: number, y: number): string {
 export function tick(from: number, to: number, room: number): string {
   const { bus, width } = GUTTER;
   const end = width - room;
-  const r = Math.min(4, Math.abs(to - from));
-  if (r === 0) {
+  const radius = Math.min(4, Math.abs(to - from));
+  if (radius === 0) {
     return `M ${bus} ${from} H ${end}`;
   }
-  const turn = to > from ? to - r : to + r;
-  return `M ${bus} ${from} V ${turn} Q ${bus} ${to}, ${bus + r} ${to} H ${end}`;
+  const turn = to > from ? to - radius : to + radius;
+  return `M ${bus} ${from} V ${turn} Q ${bus} ${to}, ${bus + radius} ${to} H ${end}`;
 }

@@ -90,9 +90,9 @@ export function useMeasure(): Measure | null {
   const [measure, setMeasure] = useState<Measure | null>(null);
   useEffect(() => {
     let live = true;
-    void loadMeasure().then((m) => {
+    void loadMeasure().then((loadedMeasure) => {
       if (live) {
-        setMeasure(() => m);
+        setMeasure(() => loadedMeasure);
       }
     });
     return () => {

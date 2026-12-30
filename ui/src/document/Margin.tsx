@@ -73,8 +73,8 @@ export function purposeOf(ref: CodeRef | VerifierRef | undefined): string | unde
   if (ref === undefined || !('purpose' in ref)) {
     return undefined;
   }
-  const p: unknown = ref.purpose;
-  return typeof p === 'string' && p.trim() !== '' ? p : undefined;
+  const rawPurpose: unknown = ref.purpose;
+  return typeof rawPurpose === 'string' && rawPurpose.trim() !== '' ? rawPurpose : undefined;
 }
 
 function Purpose({ text }: { text: string | undefined }) {
@@ -227,12 +227,12 @@ export function GroundingCode({
     );
     return (
       <div className="flex flex-col gap-3">
-        {anchors.map((a) => (
+        {anchors.map((anchor) => (
           <CodeAnchorView
-            key={a.symbol}
-            anchor={a}
-            purpose={purposeOf(symbols.find((r) => refText(r) === a.symbol))}
-            inlineSnippet={inline.has(a.symbol)}
+            key={anchor.symbol}
+            anchor={anchor}
+            purpose={purposeOf(symbols.find((r) => refText(r) === anchor.symbol))}
+            inlineSnippet={inline.has(anchor.symbol)}
           />
         ))}
         {NON_SYMBOL_GROUPS.flatMap(([kind]) =>
@@ -254,8 +254,8 @@ export function GroundingCode({
     <Runs>
       {anchors.length > 0 && (
         <div className="flex flex-col gap-2">
-          {anchors.map((a) => (
-            <CodeAnchorView key={a.symbol} anchor={a} />
+          {anchors.map((anchor) => (
+            <CodeAnchorView key={anchor.symbol} anchor={anchor} />
           ))}
         </div>
       )}
@@ -273,8 +273,12 @@ export function GroundingCode({
       })}
       {verifiers.length > 0 && (
         <Labelled label="verified by">
-          {verifiers.map((c, i) => (
-            <VerifierTarget key={`${c.kind}:${refText(c)}`} verifier={c} file={verifierFiles[i]} />
+          {verifiers.map((verifier, i) => (
+            <VerifierTarget
+              key={`${verifier.kind}:${refText(verifier)}`}
+              verifier={verifier}
+              file={verifierFiles[i]}
+            />
           ))}
         </Labelled>
       )}
@@ -292,11 +296,21 @@ export function GroundingCode({
 }
 
 /** A verifier: its file linked when `file` is known, else its name or tag in mono. */
-export function VerifierTarget({ verifier: c, file }: { verifier: VerifierRef; file?: string }) {
+export function VerifierTarget({ verifier, file }: { verifier: VerifierRef; file?: string }) {
   if (file === undefined) {
-    return <Mono>{refText(c)}</Mono>;
+    return <Mono>{refText(verifier)}</Mono>;
   }
-  return <FileLink path={file} suffix={c.kind === 'symbol' ? `#${c.name}` : undefined} />;
+  return (
+    <FileLink path={file} suffix={verifier.kind === 'symbol' ? `#${verifier.name}` : undefined} />
+  );
+}
+
+/** The class of one `GroundingTrust` row: a stacked list when compact, else a label and value pair. */
+function trustRowClass(compact: boolean, list: boolean | undefined): string {
+  if (!compact) {
+    return PAIR;
+  }
+  return list ? 'flex flex-col' : 'flex flex-wrap items-baseline gap-x-2';
 }
 
 export function GroundingTrust({
@@ -319,12 +333,7 @@ export function GroundingTrust({
   const dl = (
     <dl className={compact ? 'flex flex-col gap-1' : `${PAIRS} flex flex-col gap-1.5`}>
       {rows.map(({ label, list, value }) => (
-        <div
-          key={label}
-          className={
-            compact ? (list ? 'flex flex-col' : 'flex flex-wrap items-baseline gap-x-2') : PAIR
-          }
-        >
+        <div key={label} className={trustRowClass(compact, list)}>
           <dt className={`t-label ${compact ? 'text-secondary' : PAIR_LABEL}`}>{label}</dt>
           <dd className={compact ? undefined : 'min-w-0 flex-1'}>{value}</dd>
         </div>
@@ -343,11 +352,16 @@ export function GroundingReferencedBy({
 }) {
   return (
     <div className={grouped ? 'flex flex-col gap-1.5' : 'flex flex-col gap-4'}>
-      {referencedBy(incoming).map((g) => {
-        const tone = isForbidRel(g.rel) ? 'forbid' : undefined;
+      {referencedBy(incoming).map((referenceGroup) => {
+        const tone = isForbidRel(referenceGroup.rel) ? 'forbid' : undefined;
         return (
-          <Labelled key={g.rel} label={g.phrase} tone={tone} note={grouped}>
-            <RefList keys={g.refs} tone={tone} grouped={grouped} />
+          <Labelled
+            key={referenceGroup.rel}
+            label={referenceGroup.phrase}
+            tone={tone}
+            note={grouped}
+          >
+            <RefList keys={referenceGroup.refs} tone={tone} grouped={grouped} />
           </Labelled>
         );
       })}
@@ -416,16 +430,16 @@ export function GroundingStrip({ detail }: { detail: ShowEntityDetail }) {
       className="mt-4 flex flex-col gap-3 border-resting border-y py-2"
     >
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-        {groups.map((g) => (
+        {groups.map((grounding) => (
           <button
-            key={g.id}
+            key={grounding.id}
             type="button"
-            aria-expanded={open === g.id}
-            onClick={() => setOpen((o) => (o === g.id ? undefined : g.id))}
-            className={`flex items-center gap-1.5 focus-inset pointer-coarse:h-10 ${open === g.id ? 'text-ink' : 'text-secondary hover:text-ink'}`}
+            aria-expanded={open === grounding.id}
+            onClick={() => setOpen((o) => (o === grounding.id ? undefined : grounding.id))}
+            className={`flex items-center gap-1.5 focus-inset pointer-coarse:h-10 ${open === grounding.id ? 'text-ink' : 'text-secondary hover:text-ink'}`}
           >
-            <CapsLabel>{g.label}</CapsLabel>
-            {open === g.id ? (
+            <CapsLabel>{grounding.label}</CapsLabel>
+            {open === grounding.id ? (
               <CaretDownIcon size={10} aria-hidden className="shrink-0" />
             ) : (
               <CaretRightIcon size={10} aria-hidden className="shrink-0" />

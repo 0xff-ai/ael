@@ -200,10 +200,10 @@ describe('sourceFindings', () => {
 
 describe('sourceRows', () => {
   it('a band leads the line an anchor starts on; anchors sharing it share the band', () => {
-    const a = anchor({ start: 2, end: 4 });
-    const b = anchor({ entity: 'interface.x', start: 2, end: 2 });
-    const c = anchor({ start: 4, end: 5 });
-    const { rows, rowOf, cover } = sourceRows(5, [a, b, c], []);
+    const firstAnchor = anchor({ start: 2, end: 4 });
+    const secondAnchor = anchor({ entity: 'interface.x', start: 2, end: 2 });
+    const thirdAnchor = anchor({ start: 4, end: 5 });
+    const { rows, rowOf, cover } = sourceRows(5, [firstAnchor, secondAnchor, thirdAnchor], []);
     expect(rows.map((r) => `${r.type}:${r.line}`)).toEqual([
       'line:1',
       'band:2',
@@ -213,19 +213,23 @@ describe('sourceRows', () => {
       'line:4',
       'line:5',
     ]);
-    expect(rows[1]).toEqual({ type: 'band', line: 2, anchors: [a, b] });
+    expect(rows[1]).toEqual({
+      type: 'band',
+      line: 2,
+      anchors: [firstAnchor, secondAnchor],
+    });
     expect([...rowOf]).toEqual([0, 0, 2, 3, 5, 6]);
     expect([...cover]).toEqual([0, 0, 2, 1, 2, 1]);
   });
 
   it('a finding follows the line it flags; ones past the end pin to the last line', () => {
-    const f = (line: number) => ({
+    const finding = (line: number) => ({
       line,
       rule: 'arch/forbidden-dep' as const,
       severity: 'error' as const,
       message: `${line}`,
     });
-    const { rows, rowOf } = sourceRows(3, [], [f(2), f(2), f(99)]);
+    const { rows, rowOf } = sourceRows(3, [], [finding(2), finding(2), finding(99)]);
     expect(rows.map((r) => `${r.type}:${r.line}`)).toEqual([
       'line:1',
       'line:2',

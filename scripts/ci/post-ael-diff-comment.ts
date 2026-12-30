@@ -130,7 +130,7 @@ async function main(): Promise<void> {
       state: 'open',
       per_page: 100,
     });
-    prNumber = openPrs.find((pr) => pr.head?.sha === run.head_sha)?.number;
+    prNumber = openPrs.find((openPr) => openPr.head?.sha === run.head_sha)?.number;
   }
 
   if (!prNumber) {
@@ -149,7 +149,8 @@ async function main(): Promise<void> {
   });
 
   const existing = comments.find(
-    (c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(COMMENT_MARKER),
+    (comment) =>
+      comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(COMMENT_MARKER),
   );
 
   const { data: pr } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });

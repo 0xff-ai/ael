@@ -59,8 +59,8 @@ export interface BoundaryMatrixGeometry extends Drawing {
   columnHeads: Box[];
 }
 
-const isExternal = (d: ShowEntityDetail) => {
-  const body = bodyOf(d.entity.body);
+const isExternal = (detail: ShowEntityDetail) => {
+  const body = bodyOf(detail.entity.body);
   return body.kind === 'component' && body.spec.external;
 };
 
@@ -85,30 +85,30 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
   );
   const out: { detail: ShowEntityDetail; depth: number }[] = [];
   const seen = new Set<string>();
-  const visit = (d: ShowEntityDetail, depth: number) => {
-    const k = keyOf(d.entity.key);
-    if (seen.has(k) || isExternal(d)) {
+  const visit = (detail: ShowEntityDetail, depth: number) => {
+    const detailKey = keyOf(detail.entity.key);
+    if (seen.has(detailKey) || isExternal(detail)) {
       return;
     }
-    seen.add(k);
-    out.push({ detail: d, depth });
-    for (const c of [...graph.children(d.entity.key)].sort(byLoc)) {
-      visit(c, depth + 1);
+    seen.add(detailKey);
+    out.push({ detail, depth });
+    for (const child of [...graph.children(detail.entity.key)].sort(byLoc)) {
+      visit(child, depth + 1);
     }
   };
   const sorted = [...all].sort(byLoc);
-  for (const d of sorted) {
-    if (!hasParent.has(keyOf(d.entity.key))) {
-      visit(d, 0);
+  for (const detail of sorted) {
+    if (!hasParent.has(keyOf(detail.entity.key))) {
+      visit(detail, 0);
     }
   }
   // Anything a parent cycle kept unreachable, then the externals.
-  for (const d of sorted) {
-    visit(d, 0);
+  for (const detail of sorted) {
+    visit(detail, 0);
   }
-  for (const d of sorted) {
-    if (isExternal(d)) {
-      out.push({ detail: d, depth: 0 });
+  for (const detail of sorted) {
+    if (isExternal(detail)) {
+      out.push({ detail, depth: 0 });
     }
   }
   return out;
@@ -116,8 +116,8 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
 
 export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMatrixGeometry {
   const ordered = order(graph);
-  const n = ordered.length;
-  const at = new Map(ordered.map((o, i) => [keyOf(o.detail.entity.key), i]));
+  const componentCount = ordered.length;
+  const indexByKey = new Map(ordered.map((o, i) => [keyOf(o.detail.entity.key), i]));
   const rows: MatrixRow[] = ordered.map(({ detail, depth }, i) => ({
     key: detail.entity.key,
     number: String(i + 1).padStart(2, '0'),
@@ -158,26 +158,26 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
     labels.push(num, name, ...(note === undefined ? [] : [note]));
   }
 
-  const cellBox = (r: number, c: number): Box => ({
-    x: lane + c * CELL,
-    y: HEAD_H + r * CELL,
+  const cellBox = (rowIndex: number, colIndex: number): Box => ({
+    x: lane + colIndex * CELL,
+    y: HEAD_H + rowIndex * CELL,
     w: CELL,
     h: CELL,
   });
-  const columnHeads = rows.map((row, c) => {
-    const l = textLabel(row.number, 'mono-s', 0, 0, measure, { h: HEAD_H });
-    l.box.x = lane + c * CELL + (CELL - l.box.w) / 2;
-    labels.push(l);
-    return cellBox(-1, c);
+  const columnHeads = rows.map((row, colIndex) => {
+    const columnLabel = textLabel(row.number, 'mono-s', 0, 0, measure, { h: HEAD_H });
+    columnLabel.box.x = lane + colIndex * CELL + (CELL - columnLabel.box.w) / 2;
+    labels.push(columnLabel);
+    return cellBox(-1, colIndex);
   });
   const rowHeads = rows.map((_, r) => ({ x: 0, y: HEAD_H + r * CELL, w: lane, h: CELL }));
 
   const cells: MatrixCell[] = [];
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      const box = cellBox(r, c);
-      cells.push({ row: r, col: c, box, diagonal: r === c });
-      if (r === c) {
+  for (let rowIndex = 0; rowIndex < componentCount; rowIndex++) {
+    for (let colIndex = 0; colIndex < componentCount; colIndex++) {
+      const box = cellBox(rowIndex, colIndex);
+      cells.push({ row: rowIndex, col: colIndex, box, diagonal: rowIndex === colIndex });
+      if (rowIndex === colIndex) {
         rects.push({
           box: square({ x: box.x + CELL / 2, y: box.y + CELL / 2 }, DOT),
           fill: 'rail',
@@ -189,54 +189,57 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
   // Marks per cell, in a fixed order, centred side by side when a cell holds more than one.
   const kinds: Record<string, MarkKind[]> = {};
   const mark = (src: EntityKey, kind: MarkKind, dst: EntityKey) => {
-    const r = at.get(keyOf(src));
-    const c = at.get(keyOf(dst));
-    if (r === undefined || c === undefined) {
+    const srcIndex = indexByKey.get(keyOf(src));
+    const dstIndex = indexByKey.get(keyOf(dst));
+    if (srcIndex === undefined || dstIndex === undefined) {
       return;
     }
-    const id = `${r},${c}`;
+    const id = `${srcIndex},${dstIndex}`;
     kinds[id] = [...(kinds[id] ?? []), kind];
   };
   for (const { detail } of ordered) {
     const key = detail.entity.key;
-    for (const e of graph.outgoing(key, 'uses')) {
-      mark(key, 'uses', e.dst);
+    for (const edge of graph.outgoing(key, 'uses')) {
+      mark(key, 'uses', edge.dst);
     }
-    for (const e of graph.outgoing(key, 'forbids')) {
-      mark(key, 'forbids', e.dst);
+    for (const edge of graph.outgoing(key, 'forbids')) {
+      mark(key, 'forbids', edge.dst);
     }
-    for (const c of graph.children(key)) {
-      mark(key, 'contains', c.entity.key);
+    for (const child of graph.children(key)) {
+      mark(key, 'contains', child.entity.key);
     }
   }
   const marks: MatrixMark[] = [];
   for (const [id, list] of Object.entries(kinds)) {
-    const [r = 0, c = 0] = id.split(',').map(Number);
-    const box = cellBox(r, c);
+    const [rowIndex = 0, colIndex = 0] = id.split(',').map(Number);
+    const box = cellBox(rowIndex, colIndex);
     const sizes = list.map((k) => (k === 'contains' ? CONTAINS : MARK));
     let x = box.x + (CELL - sizes.reduce((a, b) => a + b, 0) - MARK_GAP * (list.length - 1)) / 2;
     list.forEach((kind, i) => {
       const size = sizes[i] ?? MARK;
-      const m = square({ x: x + size / 2, y: box.y + CELL / 2 }, size);
-      marks.push({ kind, row: r, col: c, box: m });
-      rects.push(markRect(kind, m));
+      const markBox = square({ x: x + size / 2, y: box.y + CELL / 2 }, size);
+      marks.push({ kind, row: rowIndex, col: colIndex, box: markBox });
+      rects.push({ box: markBox, ...MARK_STYLE[kind] });
       x += size + MARK_GAP;
     });
   }
 
   // Legend under the matrix.
   let lx = lane;
-  const ly = HEAD_H + n * CELL + LEGEND_DY;
+  const ly = HEAD_H + componentCount * CELL + LEGEND_DY;
   for (const kind of ['uses', 'forbids', 'contains'] as const) {
     const size = kind === 'contains' ? CONTAINS : MARK;
-    rects.push(markRect(kind, square({ x: lx + MARK / 2, y: ly + ROW_LABEL_H / 2 }, size)));
+    rects.push({
+      box: square({ x: lx + MARK / 2, y: ly + ROW_LABEL_H / 2 }, size),
+      ...MARK_STYLE[kind],
+    });
     const note = textLabel(kind, 'note', lx + MARK + NOTE_GAP, ly, measure, { h: ROW_LABEL_H });
     labels.push(note);
     lx = note.box.x + note.box.w + LEGEND_GAP;
   }
 
   return {
-    ...extent({ strokes, rects, labels }, lane + n * CELL),
+    ...extent({ strokes, rects, labels }, lane + componentCount * CELL),
     strokes,
     rects,
     labels,
@@ -252,9 +255,8 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
  * uses: a filled ink square; forbids: a hollow square slashed in the forbid red (the prohibit
  * sign, squared); contains: a small rail square.
  */
-const markRect = (kind: MarkKind, box: Box): Rect =>
-  kind === 'uses'
-    ? { box, fill: 'ink' }
-    : kind === 'contains'
-      ? { box, fill: 'rail' }
-      : { box, fill: 'none', outline: 'forbid', slash: true };
+const MARK_STYLE: Record<MarkKind, Omit<Rect, 'box'>> = {
+  uses: { fill: 'ink' },
+  contains: { fill: 'rail' },
+  forbids: { fill: 'none', outline: 'forbid', slash: true },
+};

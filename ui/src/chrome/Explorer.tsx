@@ -12,6 +12,7 @@ import { CaretRightIcon, PushPinSimpleIcon, XIcon } from '@phosphor-icons/react'
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import type { Graph } from '../ael/graph';
 import type { MarkData } from '../ael/marks';
 import { DIFF_LETTER, marksOn } from '../ael/marks';
@@ -93,15 +94,15 @@ export function Explorer(props: ExplorerProps) {
           }}
           className="flex gap-px border border-resting p-px"
         >
-          {ORDERS.map((o) => (
+          {ORDERS.map((groupOrder) => (
             <Toggle
-              key={o}
-              value={o}
-              title={`Group by ${ORDER_SHORT[o].toLowerCase()}`}
-              aria-label={ORDER_LABEL[o]}
+              key={groupOrder}
+              value={groupOrder}
+              title={`Group by ${ORDER_SHORT[groupOrder].toLowerCase()}`}
+              aria-label={ORDER_LABEL[groupOrder]}
               className="t-label flex h-[22px] min-w-0 flex-auto items-center justify-center px-1.5 text-secondary focus-inset hover:text-ink data-pressed:bg-invert data-pressed:text-on-invert pointer-coarse:h-9"
             >
-              {ORDER_SHORT[o]}
+              {ORDER_SHORT[groupOrder]}
             </Toggle>
           ))}
         </ToggleGroup>
@@ -201,55 +202,58 @@ function Rows({
 }) {
   return (
     <>
-      {nodes.map((n, i) => {
+      {nodes.map((node, i) => {
         // Top-level groups after components (component order's unhosted entities) stand apart.
-        const apart = depth === 0 && n.type === 'group' && nodes[i - 1]?.type === 'entity';
-        if (n.type === 'group' && n.nested) {
+        const apart = depth === 0 && node.type === 'group' && nodes[i - 1]?.type === 'entity';
+        if (node.type === 'group' && node.nested) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: a labelled run of tree rows, not a fieldset
-            <div key={n.id} role="group" aria-label={n.title}>
+            <div key={node.id} role="group" aria-label={node.title}>
               <div
                 className="flex h-6 items-end pr-3 pb-0.5"
                 style={{ paddingLeft: indent(depth) + TWISTY }}
               >
-                <span className="t-caps min-w-0 truncate text-tertiary">{n.title}</span>
+                <span className="t-caps min-w-0 truncate text-tertiary">{node.title}</span>
               </div>
-              <Rows nodes={n.children} depth={depth} ctx={ctx} />
+              <Rows nodes={node.children} depth={depth} ctx={ctx} />
             </div>
           );
         }
-        if (n.type === 'group') {
-          const isOpen = ctx.open(n.id);
+        if (node.type === 'group') {
+          const isOpen = ctx.open(node.id);
           return (
-            <div key={n.id} className={apart ? 'mt-2 border-resting border-t pt-2' : ''}>
+            <div key={node.id} className={apart ? 'mt-2 border-resting border-t pt-2' : ''}>
               <button
                 type="button"
                 data-glide-item
                 aria-expanded={isOpen}
-                onClick={() => ctx.toggle(n.id)}
-                title={n.path ? n.title : undefined}
+                onClick={() => ctx.toggle(node.id)}
+                title={node.path ? node.title : undefined}
                 className="flex h-6 w-full items-center pr-3 text-left focus-inset pointer-coarse:h-10"
                 style={{ paddingLeft: indent(depth) }}
               >
                 <Twisty open={isOpen} />
-                {n.layer !== undefined && (
-                  <span aria-hidden className={`mr-1.5 size-[7px] shrink-0 ${TONE[n.layer].bg}`} />
+                {node.layer !== undefined && (
+                  <span
+                    aria-hidden
+                    className={`mr-1.5 size-[7px] shrink-0 ${TONE[node.layer].bg}`}
+                  />
                 )}
                 <span
-                  className={`min-w-0 flex-1 truncate ${n.path ? 't-mono-s text-ink' : 't-strong'}`}
+                  className={`min-w-0 flex-1 truncate ${node.path ? 't-mono-s text-ink' : 't-strong'}`}
                 >
-                  {n.title}
+                  {node.title}
                 </span>
               </button>
               {isOpen && (
                 <Nest depth={depth}>
-                  <Rows nodes={n.children} depth={depth + 1} ctx={ctx} />
+                  <Rows nodes={node.children} depth={depth + 1} ctx={ctx} />
                 </Nest>
               )}
             </div>
           );
         }
-        return <EntityRows key={n.id} node={n} depth={depth} ctx={ctx} />;
+        return <EntityRows key={node.id} node={node} depth={depth} ctx={ctx} />;
       })}
     </>
   );
@@ -286,6 +290,17 @@ function Twisty({ open, inverted = false }: { open: boolean; inverted?: boolean 
   );
 }
 
+/**
+ * Type class of an entity row's title: mono when the title is mono, strong for a folding or
+ * top-level row, body otherwise.
+ */
+function titleTypeClass(mono: boolean, folds: boolean, depth: number): string {
+  return match({ mono, strong: folds || depth === 0 })
+    .with({ mono: true }, () => 't-mono')
+    .with({ strong: true }, () => 't-strong')
+    .otherwise(() => 't-body');
+}
+
 function EntityRows({
   node,
   depth,
@@ -302,6 +317,7 @@ function EntityRows({
   const words = marksOn(ctx.marks, key);
   const folds = node.children.length > 0;
   const isOpen = folds && ctx.open(node.id);
+  const titleType = titleTypeClass(title.mono, folds, depth);
   return (
     <>
       <div data-glide-item className="relative">
@@ -321,11 +337,7 @@ function EntityRows({
             kind={detail.entity.key.kind}
             className={isCurrent ? 'text-on-invert' : undefined}
           />
-          <span
-            className={`min-w-0 flex-1 truncate ${title.mono ? 't-mono' : folds || depth === 0 ? 't-strong' : 't-body'}`}
-          >
-            {title.text}
-          </span>
+          <span className={`min-w-0 flex-1 truncate ${titleType}`}>{title.text}</span>
           <Glyphs marks={ctx.marks} entityKey={key} current={isCurrent} />
         </Link>
         {folds && (

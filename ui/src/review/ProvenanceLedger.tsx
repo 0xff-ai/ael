@@ -84,7 +84,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
 /** The event's mark: introduced a filled square, renamed a diamond, amended a bar, referenced a ring. */
 function EventMark({ event }: { event: ProvenanceEvent }) {
   const size = 7;
-  const h = size / 2;
+  const half = size / 2;
   return (
     <svg
       aria-hidden
@@ -96,7 +96,7 @@ function EventMark({ event }: { event: ProvenanceEvent }) {
       {event === 'introduced' && <rect width={size} height={size} className="fill-ink" />}
       {event === 'renamed' && (
         <polygon
-          points={`${h},0.75 ${size - 0.75},${h} ${h},${size - 0.75} 0.75,${h}`}
+          points={`${half},0.75 ${size - 0.75},${half} ${half},${size - 0.75} 0.75,${half}`}
           className="fill-none stroke-ink"
           strokeWidth={1.25}
         />
@@ -142,8 +142,8 @@ function Timeline({
               key={event}
               pressed={!hidden.has(event)}
               onPressedChange={(on) =>
-                setHidden((h) => {
-                  const next = new Set(h);
+                setHidden((previousHidden) => {
+                  const next = new Set(previousHidden);
                   if (on) {
                     next.delete(event);
                   } else {
@@ -162,13 +162,13 @@ function Timeline({
       )}
       <ol className="relative flex flex-col">
         <span aria-hidden className="absolute top-2 bottom-2 left-[3px] w-px bg-resting" />
-        {shown.map((r) => (
+        {shown.map((row) => (
           <Commit
-            key={r.commit.hash}
-            row={r}
+            key={row.commit.hash}
+            row={row}
             thisYear={thisYear}
-            open={opened === r.commit.hash}
-            onToggle={() => setOpened((o) => (o === r.commit.hash ? undefined : r.commit.hash))}
+            open={opened === row.commit.hash}
+            onToggle={() => setOpened((o) => (o === row.commit.hash ? undefined : row.commit.hash))}
           />
         ))}
       </ol>
@@ -233,9 +233,9 @@ function Commit({
           </p>
           {files.length > 0 && (
             <ul className="flex flex-col">
-              {files.slice(0, FILES_SHOWN).map((f) => (
-                <li key={f} className="t-mono-s break-all text-tertiary">
-                  {f}
+              {files.slice(0, FILES_SHOWN).map((file) => (
+                <li key={file} className="t-mono-s break-all text-tertiary">
+                  {file}
                 </li>
               ))}
               {files.length > FILES_SHOWN && (

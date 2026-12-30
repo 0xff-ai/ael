@@ -14,14 +14,14 @@ export function revisionItems(revs: GitRevisions | undefined, first: ChoiceItem)
     seen.add(item.value);
     items.push(item);
   };
-  for (const b of revs?.branches ?? []) {
-    push({ value: b.name, label: b.name, note: 'branch' });
+  for (const branch of revs?.branches ?? []) {
+    push({ value: branch.name, label: branch.name, note: 'branch' });
   }
-  for (const t of revs?.tags ?? []) {
-    push({ value: t.name, label: t.name, note: 'tag' });
+  for (const tag of revs?.tags ?? []) {
+    push({ value: tag.name, label: tag.name, note: 'tag' });
   }
-  for (const c of revs?.commits ?? []) {
-    push({ value: c.short, label: c.short, note: c.subject });
+  for (const commit of revs?.commits ?? []) {
+    push({ value: commit.short, label: commit.short, note: commit.subject });
   }
   return items;
 }
