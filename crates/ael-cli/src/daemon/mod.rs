@@ -1,5 +1,5 @@
-//! Per-worktree AEL server lifecycle: binds a local control endpoint + metadata under a unified
-//! runtime directory (`$XDG_RUNTIME_DIR/ael/<hash>/`), optional HTTP listener for the UI, and
+//! Per-worktree AEL server lifecycle: binds a local control endpoint and writes its metadata in
+//! `daemons/<hash>/` below the state directory, with an optional HTTP listener for the UI and an
 //! optional foreground `tailscale serve` HTTPS proxy (`--tailscale`).
 
 #[cfg(windows)]
@@ -28,7 +28,7 @@ use tokio::process::{Child, Command as TokioCommand};
 use tokio::sync::{Mutex, Notify};
 
 use self::client::{
-    DaemonClient, DaemonPaths, current_binary_id, ensure_runtime_dir, stop_existing_daemon,
+    DaemonClient, DaemonPaths, current_binary_id, delete_unused_daemon_dirs, stop_existing_daemon,
 };
 pub(crate) use self::router::NamedWorkspace;
 use self::router::{DaemonState, build_http_router, build_uds_router, resolve_named_workspaces};
@@ -88,7 +88,7 @@ pub(crate) struct DaemonRunConfig {
 /// ownership is lost, or idle timeout expires.
 ///
 /// # Errors
-/// Returns an error if the workspace root cannot be resolved, runtime directory cannot be
+/// Returns an error if the workspace root cannot be resolved, state directory cannot be
 /// prepared, Tailscale setup fails, or binding the Unix/TCP listeners fails.
 pub(crate) fn run_daemon_blocking(cfg: DaemonRunConfig) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -134,7 +134,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         }
     };
 
-    let paths = DaemonPaths::new(&canonical_root);
+    let paths = DaemonPaths::new(&canonical_root)?;
     if cfg.foreground {
         let _ = stop_existing_daemon(&paths).await;
     } else {
@@ -157,8 +157,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         }
     }
 
-    let run_dir = paths.dir();
-    ensure_runtime_dir(run_dir)?;
+    paths.create_dir()?;
 
     let socket_path = paths.socket();
     let _ = fs::remove_file(&socket_path);
@@ -185,6 +184,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
     };
 
     crate::configure_rayon(crate::RayonMode::Daemon);
+    tokio::spawn(delete_unused_daemon_dirs(paths.clone()));
 
     let binary_id = current_binary_id();
     let shutdown = Arc::new(Notify::new());
@@ -203,7 +203,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
 
     let info = state.daemon_info();
     let info_path = paths.info();
-    let mut pending = tempfile::NamedTempFile::new_in(run_dir)?;
+    let mut pending = tempfile::NamedTempFile::new_in(paths.dir())?;
     serde_json::to_writer_pretty(&mut pending, &info)?;
     pending.persist(&info_path)?;
 

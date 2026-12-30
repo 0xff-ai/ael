@@ -4,22 +4,23 @@
 //! last use, and storing an entry deletes those unused for a week. The cache only saves time: any
 //! failure to read or write it is a miss.
 
+use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use std::{env, fs};
 
 use ael_model::{ChangeLocs, Workspace};
 use anyhow::{Context as _, Result};
 use gix::ObjectId;
 
 use crate::spec_tree::SpecTree;
+use crate::state_dir::{create_dir, delete_unused_files, state_dir, unused_for};
 
 const DAY: Duration = Duration::from_hours(24);
 
 /// Return the workspace stored for `spec`, or compile it and store the result.
 pub(crate) fn load(spec: &SpecTree) -> Result<Workspace> {
-    let path = entry_path(spec.compile_id()?);
+    let path = entry_path(spec.compile_id()?).ok();
     if let Some(workspace) = path.as_deref().and_then(read) {
         return Ok(workspace);
     }
@@ -30,22 +31,8 @@ pub(crate) fn load(spec: &SpecTree) -> Result<Workspace> {
     Ok(workspace)
 }
 
-/// `None` when the user has no cache directory.
-fn entry_path(id: ObjectId) -> Option<PathBuf> {
-    let absolute = |name| {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let base = absolute("XDG_CACHE_HOME")
-        .or_else(|| absolute("LOCALAPPDATA"))
-        .or_else(|| absolute("HOME").map(|home| home.join(".cache")))?;
-    Some(base.join(format!("ael/kcl/{}-{id}", ael_kcl::COMPILER_HASH)))
-}
-
-/// Time since the entry was last used, to within a day.
-fn unused_for(entry: &Path) -> Option<Duration> {
-    fs::metadata(entry).ok()?.modified().ok()?.elapsed().ok()
+fn entry_path(id: ObjectId) -> Result<PathBuf> {
+    Ok(state_dir()?.join(format!("cache/{}-{id}", ael_kcl::COMPILER_HASH)))
 }
 
 // `Change.locs` is not part of the public wire format, so it is stored beside the workspace.
@@ -64,16 +51,12 @@ fn read(entry: &Path) -> Option<Workspace> {
 
 fn write(entry: &Path, workspace: &Workspace) -> Result<()> {
     let dir = entry.parent().context("cache entry has no directory")?;
-    fs::create_dir_all(dir)?;
+    create_dir(dir)?;
     let locs: Vec<&ChangeLocs> = workspace.active_changes.iter().map(|c| &c.locs).collect();
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(&serde_json::to_vec(&(workspace, locs))?)?;
     file.persist(entry)?;
-    for other in fs::read_dir(dir)?.flatten() {
-        if unused_for(&other.path()) > Some(7 * DAY) {
-            let _ = fs::remove_file(other.path());
-        }
-    }
+    delete_unused_files(dir, 7 * DAY);
     Ok(())
 }
 

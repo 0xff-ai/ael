@@ -692,7 +692,7 @@ struct RunningServer {
 }
 
 fn running_http_server(root: &Path) -> Option<RunningServer> {
-    let info = DaemonPaths::new(root).read_info()?;
+    let info = DaemonPaths::new(root).ok()?.read_info()?;
     block_on(async {
         let live = DaemonClient::new(info.socket).health().await.ok()?;
         if live.root != root {

@@ -26,7 +26,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
 use kcl_ast::ast::ExternalPkg;
 use kcl_error::{Diagnostic as KclDiagnostic, Level as KclLevel, RenderedError};
-use kcl_parser::{ParseSession, load_program, parse_file_with_global_session};
+use kcl_parser::{
+    LoadProgramOptions, ParseMode, ParseSession, load_program, parse_file_with_global_session,
+};
 use kcl_runner::{ExecProgramArgs, execute};
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -708,9 +710,18 @@ impl PreparedWorkspace {
             reason = "kcl_runner::execute requires ParseSessionRef (Arc<ParseSession>)"
         )]
         let sess = Arc::new(ParseSession::default());
-        let mut opts = args.get_load_program_options();
-        // Packages in the user's KCL vendor directory are not part of `.ael/`.
-        opts.vendor_dirs.clear();
+        // `Default` and `get_load_program_options` would create `~/.kcl/kpm`, whose packages are
+        // not part of `.ael/`.
+        let opts = LoadProgramOptions {
+            work_dir: args.work_dir.clone().unwrap_or_default(),
+            vendor_dirs: Vec::new(),
+            package_maps: args.get_package_maps_from_external_pkg(),
+            k_code_list: Vec::new(),
+            mode: ParseMode::ParseComments,
+            load_packages: true,
+            load_plugins: false,
+            preserve_symlink_paths: false,
+        };
         let result =
             load_program(sess.clone(), &args.get_files(), Some(opts), None).and_then(|loaded| {
                 add_missing_blocks(&loaded.program);

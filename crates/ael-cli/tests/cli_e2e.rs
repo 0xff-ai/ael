@@ -863,8 +863,6 @@ struct HookDaemon {
 impl HookDaemon {
     fn new(repo: &TestRepo) -> Self {
         let dirs = tempfile::tempdir().unwrap();
-        fs::create_dir(dirs.path().join("runtime")).unwrap();
-        fs::create_dir(dirs.path().join("state")).unwrap();
         Self {
             root: repo.root().to_path_buf(),
             dirs,
@@ -879,7 +877,6 @@ impl HookDaemon {
         let mut command = Command::new(binary);
         command
             .current_dir(&self.root)
-            .env("XDG_RUNTIME_DIR", self.dirs.path().join("runtime"))
             .env("XDG_STATE_HOME", self.dirs.path().join("state"))
             .env_remove("AEL_NO_DAEMON")
             .env_remove("AEL_BASE");
@@ -940,7 +937,7 @@ impl HookDaemon {
 
     fn assert_never_started(&self) {
         self.status(false);
-        assert!(!self.dirs.path().join("runtime/ael").exists());
+        assert!(!self.dirs.path().join("state/ael/daemons").exists());
     }
 }
 
@@ -1473,7 +1470,7 @@ fn claude_hook_falls_back_promptly_on_held_startup_lock_and_paused_daemon() {
     let run_dir = held
         .dirs
         .path()
-        .join("runtime/ael")
+        .join("state/ael/daemons")
         .join(&hash.to_hex()[..16]);
     fs::create_dir_all(&run_dir).unwrap();
     let lock = fs::File::create(run_dir.join("daemon.lock")).unwrap();
@@ -4158,7 +4155,7 @@ fn run_doctor(repo: &TestRepo, args: &[&str], code: i32) -> CliOutput {
     snapshot(repo.root(), &generated, &mut before);
     let out = ael!(repo, "doctor")
         .args(args)
-        .env("XDG_RUNTIME_DIR", isolated.path())
+        .env_remove("XDG_STATE_HOME")
         .env("HOME", isolated.path())
         .env("TMPDIR", isolated.path())
         .env("XDG_DATA_HOME", isolated.path())
@@ -4176,7 +4173,7 @@ fn run_doctor(repo: &TestRepo, args: &[&str], code: i32) -> CliOutput {
         .collect();
     assert!(
         created.is_empty(),
-        "doctor created home or runtime entries: {created:?}"
+        "doctor created entries in the home or temporary directory: {created:?}"
     );
     out
 }
@@ -4295,13 +4292,13 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
             .expect("status socket string"),
     );
     assert!(socket_path.exists(), "server socket should exist");
-    let runtime_dir = socket_path.parent().expect("socket parent dir");
-    let daemon_json_path = runtime_dir.join("daemon.json");
+    let daemon_dir = socket_path.parent().expect("socket parent dir");
+    let daemon_json_path = daemon_dir.join("daemon.json");
     assert!(
         daemon_json_path.is_file(),
         "daemon.json should live beside socket"
     );
-    // `.ael/.gen/` stays strictly compiler-owned (no runtime socket or metadata files).
+    // `.ael/.gen/` stays strictly compiler-owned (no socket or metadata files).
     assert!(!repo.path(".ael/.gen/ael.sock").exists());
     assert!(!repo.path(".ael/.gen/daemon.json").exists());
     assert!(!repo.path(".ael/.gen/daemon.lock").exists());
@@ -4680,53 +4677,130 @@ fn serve_tailscale_rejects_explicit_host_and_uds_only_refuses_duplicate_live_ser
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn runtime_dir_uses_uid_scoped_tmp_fallback_with_0700_permissions() {
+fn state_goes_below_home_with_0700_permissions() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let repo = portable_repo();
-    let root = repo.root();
-    let tmp_base = tempfile::TempDir::new().unwrap();
-    let guard = DaemonGuard::new(ael_bin(), root);
+    let home = tempfile::tempdir().unwrap();
+    let ael = |args: &[&str]| {
+        ael!(&repo)
+            .args(args)
+            .env("HOME", home.path())
+            .env_remove("KCL_PKG_PATH")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("AEL_NO_DAEMON")
+            .stdin(json!({"session_id": "home", "cwd": repo.root()}).to_string())
+            .ok()
+    };
+    ael(&["hook", "claude-code", "session-start"]);
+    let status: Value = ael(&["serve", "--status", "--json"]).json();
+    ael(&["serve", "--stop"]);
 
-    guard
-        .ael(root)
-        .env_remove("XDG_RUNTIME_DIR")
-        .env("TMPDIR", tmp_base.path())
-        .args(["check", "--json"])
+    let created = fs::read_dir(home.path()).unwrap();
+    let created: Vec<_> = created.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(created, [".local"]);
+    let state = home.path().join(".local/state/ael");
+    let daemon = Path::new(status["socket"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    assert_eq!(daemon.parent(), Some(state.join("daemons").as_path()));
+    let mode = |dir: &Path| fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+    for dir in ["cache", "daemons", "sessions"] {
+        assert_eq!(mode(&state.join(dir)), 0o700, "{dir}");
+    }
+    assert_eq!(mode(daemon), 0o700);
+}
+
+fn days_ago(path: &Path, days: u64) {
+    let time = std::time::SystemTime::now() - std::time::Duration::from_hours(24 * days);
+    fs::File::open(path).unwrap().set_modified(time).unwrap();
+}
+
+#[test]
+fn commands_run_locally_when_the_daemon_cannot_bind_its_socket() {
+    let repo = portable_repo();
+    let dirs = tempfile::tempdir().unwrap();
+    let start = std::time::Instant::now();
+    // Longer than a Unix socket path can be.
+    let state = dirs.path().join("s".repeat(120));
+    let check = ael!(&repo, "check", "--json")
+        .env("XDG_STATE_HOME", &state)
+        .env_remove("AEL_NO_DAEMON")
         .ok();
+    let elapsed = start.elapsed();
+    assert_eq!(check.stdout(), ael!(&repo, "check", "--json").ok().stdout());
+    assert!(state.join("ael/daemons").exists(), "a daemon was attempted");
+    assert!(
+        elapsed < std::time::Duration::from_secs(4),
+        "waited {elapsed:?} for a daemon that had exited"
+    );
+}
 
-    let status_out = guard
-        .ael(root)
-        .env_remove("XDG_RUNTIME_DIR")
-        .env("TMPDIR", tmp_base.path())
-        .args(["serve", "--status", "--json"])
-        .ok();
-    let status_json: Value = status_out.json();
-    let sock_path = std::path::PathBuf::from(status_json["socket"].as_str().unwrap());
-    let worktree_dir = sock_path.parent().unwrap();
-    let uid_dir = worktree_dir.parent().unwrap();
-    let expected_prefix = format!("ael-{}", rustix::process::getuid().as_raw());
-    assert_eq!(
-        uid_dir.file_name().and_then(|n| n.to_str()),
-        Some(expected_prefix.as_str())
-    );
-    assert_eq!(
-        fs::metadata(uid_dir).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
-    assert_eq!(
-        fs::metadata(worktree_dir).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
+#[test]
+fn a_daemon_replaces_a_crashed_one_and_deletes_old_directories() {
+    use std::os::unix::net::UnixListener;
+    use std::time::{Duration, Instant};
 
-    guard
-        .ael(root)
-        .env_remove("XDG_RUNTIME_DIR")
-        .env("TMPDIR", tmp_base.path())
-        .args(["serve", "--stop"])
-        .run();
+    use rustix::process::{Pid, Signal, kill_process};
+
+    let repo = portable_repo();
+    let daemon = HookDaemon::new(&repo);
+    daemon.hook("session-start");
+    let mut info = daemon.status(true);
+    let dir = Path::new(info["socket"].as_str().unwrap())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let pid = Pid::from_raw(i32::try_from(info["pid"].as_u64().unwrap()).unwrap()).unwrap();
+    kill_process(pid, Signal::KILL).unwrap();
+
+    // After a reboot, the recorded PID can belong to any process.
+    info["pid"] = json!(std::process::id());
+    info.as_object_mut().unwrap().remove("running");
+    fs::write(dir.join("daemon.json"), info.to_string()).unwrap();
+
+    let [unused, listening, locked, recent] =
+        ["unused", "listening", "locked", "recent"].map(|name| {
+            let sibling = dir.with_file_name(name);
+            fs::create_dir(&sibling).unwrap();
+            fs::write(sibling.join("daemon.lock"), "").unwrap();
+            sibling
+        });
+    let _listener = UnixListener::bind(listening.join("ael.sock")).unwrap();
+    let lock = fs::File::open(locked.join("daemon.lock")).unwrap();
+    lock.lock().unwrap();
+    for sibling in [&unused, &listening, &locked] {
+        days_ago(sibling, 8);
+    }
+
+    daemon.hook("post-tool-use");
+    assert_ne!(daemon.status(true)["pid"], info["pid"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while unused.exists() {
+        assert!(Instant::now() < deadline, "the unused directory remains");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    daemon.status(true);
+    for sibling in [&listening, &locked, &recent] {
+        assert!(sibling.exists(), "{}", sibling.display());
+    }
+}
+
+#[test]
+fn a_new_hook_session_deletes_sessions_idle_for_a_month() {
+    let repo = portable_repo();
+    let state = tempfile::tempdir().unwrap();
+    let sessions = state.path().join("ael/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    for (name, days) in [("idle.json", 31), ("idle.lock", 31), ("recent.json", 29)] {
+        fs::write(sessions.join(name), "").unwrap();
+        days_ago(&sessions.join(name), days);
+    }
+    claude_hook(&repo, state.path(), "session-start");
+    assert!(!sessions.join("idle.json").exists());
+    assert!(!sessions.join("idle.lock").exists());
+    assert!(sessions.join("recent.json").exists());
 }
 
 #[test]
@@ -5544,7 +5618,7 @@ fn hook_install_warns_when_bare_ael_is_not_on_path() {
 fn serve_refuses_a_named_workspace_without_a_spec_before_listening() {
     let repo = portable_repo();
     let bare = TestRepo::non_git();
-    let runtime = TestRepo::non_git();
+    let state = TestRepo::non_git();
     let workspace = format!("bare={}", bare.root().display());
     let output = ael!(
         &repo,
@@ -5555,7 +5629,7 @@ fn serve_refuses_a_named_workspace_without_a_spec_before_listening() {
         "--workspace",
         &workspace
     )
-    .env("XDG_RUNTIME_DIR", runtime.root())
+    .env("XDG_STATE_HOME", state.root())
     .exits(2);
     let stderr = output.stderr();
     assert!(stderr.contains("workspace `bare`"), "{stderr}");
