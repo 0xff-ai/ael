@@ -67,9 +67,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it, and `ael doctor` shows it. AEL deletes compiled specs and daemon directories
   unused for a week, and hook sessions idle for a month. It no longer reads
   `~/.cache/ael`, `$XDG_RUNTIME_DIR/ael` or `ael-<uid>` in the temporary directory; you can
-  delete them once no older AEL is running. AEL also no longer creates `~/.kcl`.
+  delete them once no older AEL is running. AEL also no longer creates `~/.kcl`
+  ([#318](https://github.com/0xff-ai/ael/pull/318)).
 - A daemon starts again after a crash even if another process has reused its
-  process ID, and commands no longer wait five seconds for a daemon that fails to start.
+  process ID, and commands no longer wait five seconds for a daemon that fails to start
+  ([#318](https://github.com/0xff-ai/ael/pull/318)).
 - Compiled specs are cached on Windows too. `AEL_NO_CACHE` no longer has an effect
   ([#316](https://github.com/0xff-ai/ael/pull/316)).
 - **Breaking:** `.ael/` files can no longer import KCL's `net` package, whose results depend
