@@ -62,7 +62,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Compiled specs are cached on Windows too, and results from earlier weeks are deleted
+- Compiled specs are cached on Windows too, and those unused for a week are deleted
   instead of accumulating in `ael/kcl` below your cache directory. `AEL_NO_CACHE` no
   longer has an effect
   ([#316](https://github.com/0xff-ai/ael/pull/316)).

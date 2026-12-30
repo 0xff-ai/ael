@@ -1,7 +1,10 @@
 //! Compiled specs stored in the user's cache directory, observed through the `ael` binary.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 use ael_testkit::{TestRepo, ael};
 use tempfile::TempDir;
@@ -25,8 +28,8 @@ impl Cache {
         Self(TempDir::new().unwrap())
     }
 
-    /// Everything `ael check` and `ael inspect` print for the worktree of `repo`.
-    fn compile(&self, repo: &TestRepo) -> String {
+    /// Everything `ael check` and `ael inspect` print for `repo`.
+    fn compile(&self, repo: &impl AsRef<Path>) -> String {
         [
             &["check", "--json"][..],
             &["inspect", "component.core", "--json"],
@@ -38,17 +41,9 @@ impl Cache {
         .concat()
     }
 
-    fn weeks(&self) -> Vec<PathBuf> {
-        let weeks = fs::read_dir(self.0.path().join("ael/kcl")).unwrap();
-        weeks.map(|week| week.unwrap().path()).collect()
-    }
-
     fn entries(&self) -> Vec<PathBuf> {
-        let files = self.weeks().into_iter();
-        files
-            .flat_map(|week| fs::read_dir(week).unwrap())
-            .map(|file| file.unwrap().path())
-            .collect()
+        let files = fs::read_dir(self.0.path().join("ael/kcl")).unwrap();
+        files.map(|file| file.unwrap().path()).collect()
     }
 }
 
@@ -172,7 +167,7 @@ fn a_commit_and_an_identical_worktree_share_an_entry() {
 }
 
 #[test]
-fn cache_recovers_from_damage_and_deletes_previous_weeks() {
+fn cache_recovers_from_damage() {
     let repo = fixture();
     let cache = Cache::new();
     let compiled = cache.compile(&repo);
@@ -182,15 +177,66 @@ fn cache_recovers_from_damage_and_deletes_previous_weeks() {
     assert_eq!(cache.compile(&repo), compiled);
     assert_eq!(fs::read(&entry).unwrap(), stored);
 
-    let week = entry.parent().unwrap();
-    fs::rename(week, week.with_file_name("1")).unwrap();
-    assert_eq!(cache.compile(&repo), compiled);
-    assert_eq!(cache.entries().len(), 1);
-    assert!(!week.with_file_name("1").exists());
-
     let blocked = Cache::new();
     fs::write(blocked.0.path().join("ael"), "not a directory").unwrap();
     assert_eq!(blocked.compile(&repo), compiled);
+}
+
+#[test]
+fn storing_an_entry_deletes_those_unused_for_a_week() {
+    let repo = fixture();
+    let cache = Cache::new();
+    cache.compile(&repo);
+    let used = cache.entries().remove(0);
+    let unused = used.with_file_name("unused");
+    fs::write(&unused, "").unwrap();
+    let days_ago = |path: &Path, days: u64| {
+        let time = SystemTime::now() - Duration::from_hours(24 * days);
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(time).unwrap();
+    };
+
+    days_ago(&used, 8);
+    days_ago(&unused, 8);
+    cache.compile(&repo);
+    assert_eq!(cache.entries().len(), 2, "reading deletes nothing");
+
+    repo.spec("extra.k", "# another spec\n");
+    cache.compile(&repo);
+    assert!(used.exists(), "reading an entry must record its use");
+    assert!(!unused.exists());
+    assert_eq!(cache.entries().len(), 2);
+}
+
+#[test]
+fn concurrent_worktrees_share_entries_and_keep_their_own_spec() {
+    let mut repo = fixture();
+    repo.commit("initial");
+    let parent = TempDir::new().unwrap();
+    let worktrees = ["a", "b", "c", "d"].map(|name| {
+        let path = parent.path().join(name);
+        repo.git(&["worktree", "add", "-q", path.to_str().unwrap()]);
+        path
+    });
+    let cache = Cache::new();
+    let start = Barrier::new(worktrees.len());
+    let outputs = thread::scope(|scope| {
+        let runs = worktrees.each_ref().map(|worktree| {
+            scope.spawn(|| {
+                start.wait();
+                cache.compile(worktree)
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(outputs.iter().all(|output| *output == outputs[0]));
+    assert_eq!(cache.entries().len(), 1);
+
+    let edited = SYSTEM.replace("Compiled statement.", "Edited statement.");
+    fs::write(worktrees[0].join(".ael/system.k"), edited).unwrap();
+    assert!(cache.compile(&worktrees[0]).contains("Edited statement."));
+    assert_eq!(cache.compile(&worktrees[1]), outputs[1]);
+    assert_eq!(cache.entries().len(), 2);
 }
 
 #[test]
