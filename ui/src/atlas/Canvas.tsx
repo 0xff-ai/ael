@@ -8,49 +8,36 @@
 // hover or focus lights a node's own edges (those the resting skeleton leaves out drawn for the
 // moment, every lit one labelled) and fades the rest. Emphasis only restyles what is drawn, so
 // nothing here moves a node.
-import {
-  ArrowRightIcon,
-  ArrowsInSimpleIcon,
-  ArrowsOutSimpleIcon,
-  CaretRightIcon,
-  KeyIcon,
-  MinusIcon,
-  PlusIcon,
-  ProhibitIcon,
-  PushPinSimpleIcon,
-  ShieldCheckIcon,
-  ShieldWarningIcon,
-} from '@phosphor-icons/react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { MinusIcon, PlusIcon } from '@phosphor-icons/react';
 import { clsx } from 'clsx';
-import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { match, P } from 'ts-pattern';
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode, RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import type { Graph } from '../ael/graph';
-import type { EntityKind, Layer } from '../ael/keys';
-import { layerOf } from '../ael/keys';
-import { DIFF_LETTER } from '../ael/marks';
-import { atMap, carried } from '../ael/moves';
-import type { ShellSearch } from '../ael/search';
-// Each atom from its own module, not the `../atoms` barrel: the barrel also loads `Ref` and
-// `FileLink`, which load the search schemas (zod), and the front page draws this map without them.
-import { HazardSwatch } from '../atoms/HazardSwatch';
-import { KindIcon } from '../atoms/KindIcon';
-import { layerText } from '../atoms/layer';
-import { useScope } from '../atoms/scope';
 import type { Box, Point } from '../diagrams/geometry';
 import { adjacentPairs, STROKE } from '../diagrams/geometry';
-import type { AtlasGeometry, PlacedNode } from './elk';
+import type { PlacedNode } from './elk';
 import { elbow, FRAME_HEAD } from './elk';
-import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './focus';
-import { markWords, spotClass } from './focus';
-import type { AtlasDrawing, Card } from './geometry';
-import { nodeTitle, partsText } from './geometry';
+import type { Highlight, NodeFocus, NodeMarks, Spotlight, TrustMark } from './focus';
+import { nodeFocus } from './focus';
+import type { AtlasDrawing } from './geometry';
+import { nodeTitle } from './geometry';
+import { NodeCard } from './NodeCard';
+import {
+  clickBox,
+  containerSurfaces,
+  frameDim,
+  LAYER_BORDER,
+  layerOfNode,
+  outOfSpot,
+  place,
+} from './nodeStyle';
 import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
-import type { Area, View } from './view';
-import { clampK, DESKTOP_FIT_K, fitView, initialView, LEGIBLE_K, MAX_K, MIN_K } from './view';
+import type { Inset } from './usePanZoom';
+import { isPrimaryPress, usePanZoom } from './usePanZoom';
+import { DESKTOP_FIT_K, LEGIBLE_K, MAX_K, MIN_K } from './view';
 
-interface CanvasProps {
+export interface CanvasProps {
   graph: Graph;
   drawing: AtlasDrawing;
   /** The edges drawn at rest (the overlays'); a lit node's own edges show besides. */
@@ -76,189 +63,31 @@ interface CanvasProps {
   onToggle: (container: string, open: boolean) => void;
   label: string;
   /** Viewport edges the floating chrome covers: fitting and revealing keep clear of them. */
-  inset?: { top: number; right: number; bottom: number; left: number };
+  inset?: Inset;
   /** Where the zoom controls sit: the top band's right end, or the bottom left (a phone). */
   controls?: 'top' | 'bottom';
 }
 
 const STEP_K = 1.25;
-/** Pointer travel before a press becomes a pan (and its click is swallowed): a finger wobbles. */
-const DRAG = { mouse: 4, touch: 10 };
-/** Room kept around a node panned into view. */
-const REVEAL = 24;
-const NO_INSET = { top: 0, right: 0, bottom: 0, left: 0 };
+const NO_INSET: Inset = { top: 0, right: 0, bottom: 0, left: 0 };
 
-/** `view` zoomed to `k` about the viewport point `at`. */
-const zoomAt = (view: View, zoom: number, at: Point, smooth: boolean): View => {
-  const next = clampK(zoom);
-  const ratio = next / view.k;
-  return {
-    k: next,
-    x: at.x - (at.x - view.x) * ratio,
-    y: at.y - (at.y - view.y) * ratio,
-    smooth,
-  };
-};
+const nodeElement = (viewport: HTMLElement | null, key: string) =>
+  viewport?.querySelector<HTMLElement>(`[data-atlas-key="${CSS.escape(key)}"]`);
 
-export function Canvas(props: CanvasProps) {
-  const { geometry, projection } = props.drawing;
-  const { onHover } = props;
-  const inset = props.inset ?? NO_INSET;
-  const viewport = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<{ w: number; h: number }>();
-  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1, smooth: false });
-
-  useLayoutEffect(() => {
-    const el = viewport.current;
-    if (el === null) {
-      return;
-    }
-    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
-    read();
-    const observer = new ResizeObserver(read);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const area = (viewportSize: { w: number; h: number }): Area => ({
-    x: inset.left,
-    y: inset.top,
-    w: Math.max(80, viewportSize.w - inset.left - inset.right),
-    h: Math.max(80, viewportSize.h - inset.top - inset.bottom),
-  });
-
-  const openFloor = props.controls === 'bottom' ? LEGIBLE_K : DESKTOP_FIT_K;
-
-  // The reader panned or zoomed since the drawing opened: a resize then keeps their view.
-  const touched = useRef(false);
-  // A new drawing (another level, a container opened) opens framed, and tracks viewport/toolbar
-  // resizes until the reader pans or zooms it.
-  const opened = useRef<{
-    g: AtlasGeometry;
-    w: number;
-    h: number;
-    top: number;
-    right: number;
-    bottom: number;
-    left: number;
-    floor: number;
-  }>(null);
-  useLayoutEffect(() => {
-    if (size === undefined) {
-      return;
-    }
-    const last = opened.current;
-    const same = last !== null && last.g === geometry;
-    const unchanged =
-      same &&
-      last.w === size.w &&
-      last.h === size.h &&
-      last.top === inset.top &&
-      last.right === inset.right &&
-      last.bottom === inset.bottom &&
-      last.left === inset.left &&
-      last.floor === openFloor;
-    if (same && (touched.current || unchanged)) {
-      return;
-    }
-    opened.current = {
-      g: geometry,
-      w: size.w,
-      h: size.h,
-      top: inset.top,
-      right: inset.right,
-      bottom: inset.bottom,
-      left: inset.left,
-      floor: openFloor,
-    };
-    touched.current = false;
-    setView({
-      ...initialView(
-        geometry,
-        {
-          x: inset.left,
-          y: inset.top,
-          w: Math.max(80, size.w - inset.left - inset.right),
-          h: Math.max(80, size.h - inset.top - inset.bottom),
-        },
-        openFloor,
-      ),
-      smooth: false,
-    });
-  }, [geometry, size, inset.top, inset.right, inset.bottom, inset.left, openFloor]);
-
-  const centre = (): Point => ({ x: (size?.w ?? 0) / 2, y: (size?.h ?? 0) / 2 });
-  const zoomBy = (factor: number) => {
-    touched.current = true;
-    setView((previousView) => zoomAt(previousView, previousView.k * factor, centre(), true));
-  };
-
-  // Wheel zooms about the cursor; it must cancel the page's scroll, so it is not passive.
-  useEffect(() => {
-    const el = viewport.current;
-    if (el === null) {
-      return;
-    }
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const unit = event.deltaMode === 1 ? 16 : 1;
-      // A trackpad pinch arrives as a ctrl-wheel with small deltas.
-      const rate = event.ctrlKey ? 0.01 : 0.0015;
-      const factor = Math.exp(-event.deltaY * unit * rate);
-      touched.current = true;
-      setView((previousView) =>
-        zoomAt(
-          previousView,
-          previousView.k * factor,
-          { x: event.clientX - rect.left, y: event.clientY - rect.top },
-          false,
-        ),
-      );
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-
-  // One pointer pans once it travels past DRAG; two pinch about their midpoint.
-  const pointers = useRef(new Map<number, Point>());
-  const gesture = useRef<{
-    from: View;
-    start: Point;
-    span: number;
-    moved: boolean;
-    slop: number;
-  }>(null);
-  const swallowClick = useRef(false);
+/**
+ * Clicks on the background and beside a node. Focus pans a node into view during the press, so
+ * the release can land beside it, and the click then reaches the viewport rather than the node: a
+ * press that began on a node clicks that node, wherever the release lands.
+ */
+function useBackgroundClick(
+  viewportRef: RefObject<HTMLElement | null>,
+  onSelect: CanvasProps['onSelect'],
+) {
   // Where the press behind the next click began: a node's key, one of a node's own buttons
-  // (null), or the background (undefined). Focus pans a node into view during the press, so its
-  // release can land beside it, and the click then reaches the viewport rather than the node.
+  // (null), or the background (undefined).
   const pressedOn = useRef<string | null | undefined>(undefined);
-  const local = (event: PointerEvent): Point => {
-    const rect = viewport.current?.getBoundingClientRect();
-    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
-  };
-  const midpoint = (): { at: Point; span: number } => {
-    const points = [...pointers.current.values()];
-    const first = points[0] ?? { x: 0, y: 0 };
-    const second = points[1] ?? first;
-    return {
-      at: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
-      span: Math.hypot(first.x - second.x, first.y - second.y),
-    };
-  };
-  const begin = (pointerType: string) => {
-    const { at, span } = midpoint();
-    gesture.current = {
-      from: view,
-      start: at,
-      span,
-      moved: gesture.current?.moved ?? false,
-      slop: pointerType === 'mouse' ? DRAG.mouse : DRAG.touch,
-    };
-  };
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) {
+  const onPress = (event: PointerEvent) => {
+    if (!isPrimaryPress(event)) {
       return;
     }
     const target = event.target instanceof Element ? event.target : null;
@@ -266,99 +95,68 @@ export function Canvas(props: CanvasProps) {
       target?.closest('[data-atlas-node]') == null
         ? undefined
         : (target.closest<HTMLElement>('[data-atlas-key]')?.dataset.atlasKey ?? null);
-    pointers.current.set(event.pointerId, local(event));
-    swallowClick.current = false;
-    begin(event.pointerType);
   };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.has(event.pointerId)) {
+  const onClick = (event: MouseEvent) => {
+    const from = pressedOn.current;
+    pressedOn.current = undefined;
+    if (event.target instanceof Element && event.target.closest('[data-atlas-node]') !== null) {
       return;
     }
-    pointers.current.set(event.pointerId, local(event));
-    const activeGesture = gesture.current;
-    if (activeGesture === null) {
-      return;
-    }
-    const { at, span } = midpoint();
-    if (!activeGesture.moved) {
-      if (
-        Math.hypot(at.x - activeGesture.start.x, at.y - activeGesture.start.y) <
-          activeGesture.slop &&
-        pointers.current.size < 2
-      ) {
-        return;
-      }
-      activeGesture.moved = true;
-      touched.current = true;
-      viewport.current?.setPointerCapture(event.pointerId);
-    }
-    const zoom =
-      pointers.current.size > 1 && activeGesture.span > 0
-        ? activeGesture.from.k * (span / activeGesture.span)
-        : activeGesture.from.k;
-    const zoomed = zoomAt(activeGesture.from, zoom, activeGesture.start, false);
-    setView({
-      ...zoomed,
-      x: zoomed.x + at.x - activeGesture.start.x,
-      y: zoomed.y + at.y - activeGesture.start.y,
-    });
-  };
-  const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.delete(event.pointerId)) {
-      return;
-    }
-    if (gesture.current?.moved === true) {
-      swallowClick.current = true;
-    }
-    if (pointers.current.size === 0) {
-      gesture.current = null;
-    } else {
-      begin(event.pointerType);
+    if (from === undefined) {
+      onSelect(undefined);
+    } else if (from !== null) {
+      nodeElement(viewportRef.current, from)?.click();
     }
   };
-  const onClickCapture = (event: MouseEvent) => {
-    if (!swallowClick.current) {
-      return;
-    }
-    swallowClick.current = false;
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  return { onPress, onClick };
+}
 
-  /** Pans just enough to show `box` (drawing coordinates) clear of the floating chrome. */
-  const reveal = useCallback(
-    (box: Box) => {
-      if (size === undefined) {
-        return;
-      }
-      const lo = { x: inset.left + REVEAL, y: inset.top + REVEAL };
-      const hi = { x: size.w - inset.right - REVEAL, y: size.h - inset.bottom - REVEAL };
-      setView((previousView) => {
-        const left = previousView.x + box.x * previousView.k;
-        const top = previousView.y + box.y * previousView.k;
-        const right = left + box.w * previousView.k;
-        const bottom = top + box.h * previousView.k;
-        let dx = 0;
-        let dy = 0;
-        if (left < lo.x) {
-          dx = lo.x - left;
-        } else if (right > hi.x) {
-          dx = Math.max(hi.x - right, lo.x - left);
-        }
-        if (top < lo.y) {
-          dy = lo.y - top;
-        } else if (bottom > hi.y) {
-          dy = Math.max(hi.y - bottom, lo.y - top);
-        }
-        return dx === 0 && dy === 0
-          ? previousView
-          : { ...previousView, x: previousView.x + dx, y: previousView.y + dy, smooth: true };
-      });
-    },
-    [size, inset.left, inset.top, inset.right, inset.bottom],
+/** Every drawn node by key, containers and their members. */
+function nodesByKey(roots: readonly AtlasNode[]): Map<string, AtlasNode> {
+  const out = new Map<string, AtlasNode>();
+  const walk = (node: AtlasNode) => {
+    out.set(node.key, node);
+    node.members.forEach(walk);
+  };
+  roots.forEach(walk);
+  return out;
+}
+
+/** The nearest node to `from` whose centre lies towards `dir`, favouring the straight line. */
+function nearestNode(
+  nodes: readonly PlacedNode[],
+  from: PlacedNode,
+  dir: Point,
+): PlacedNode | undefined {
+  const origin = centreOf(clickBox(from));
+  const [nearest] = nodes
+    .filter((node) => node.key !== from.key)
+    .map((node) => {
+      const centre = centreOf(clickBox(node));
+      const dx = centre.x - origin.x;
+      const dy = centre.y - origin.y;
+      const along = dx * dir.x + dy * dir.y;
+      return { node, along, score: along + Math.abs(dx * dir.y - dy * dir.x) * 2 };
+    })
+    .filter(({ along }) => along > 1)
+    .sort((a, b) => a.score - b.score);
+  return nearest?.node;
+}
+
+export function Canvas(props: CanvasProps) {
+  const { geometry, projection } = props.drawing;
+  const { onHover, highlight, onSelect } = props;
+  const inset = props.inset ?? NO_INSET;
+  const floor = props.controls === 'bottom' ? LEGIBLE_K : DESKTOP_FIT_K;
+  const { viewportRef, view, gestures, reveal, zoomBy, fit, reset } = usePanZoom(
+    geometry,
+    inset,
+    floor,
   );
+  const background = useBackgroundClick(viewportRef, onSelect);
 
   const placed = useMemo(() => new Map(geometry.nodes.map((n) => [n.key, n])), [geometry]);
+  const atlasNodes = useMemo(() => nodesByKey(projection.nodes), [projection]);
   // The selected node stays in view, also when its card narrows the clear area.
   const selectedBox = props.selected === undefined ? undefined : placed.get(props.selected);
   useEffect(() => {
@@ -366,155 +164,38 @@ export function Canvas(props: CanvasProps) {
       reveal(clickBox(selectedBox));
     }
   }, [selectedBox, reveal]);
-  const atlasNodes = useMemo(() => {
-    const out = new Map<string, AtlasNode>();
-    const walk = (node: AtlasNode) => {
-      out.set(node.key, node);
-      node.members.forEach(walk);
-    };
-    projection.nodes.forEach(walk);
-    return out;
-  }, [projection]);
 
-  /** Arrow keys: the nearest node whose centre lies that way, favouring the straight line. */
-  const onNodeKey = (from: string) => (event: KeyboardEvent) => {
-    const dir = ARROWS[event.key];
-    if (dir === undefined) {
-      return;
-    }
-    const fromPlaced = placed.get(from);
-    if (fromPlaced === undefined) {
-      return;
-    }
-    const fromCentre = centreOf(clickBox(fromPlaced));
-    let best: { key: string; score: number } | undefined;
-    for (const placedNode of geometry.nodes) {
-      if (placedNode.key === from) {
-        continue;
-      }
-      const candidateCentre = centreOf(clickBox(placedNode));
-      const along =
-        (candidateCentre.x - fromCentre.x) * dir.x + (candidateCentre.y - fromCentre.y) * dir.y;
-      if (along <= 1) {
-        continue;
-      }
-      const across = Math.abs(
-        (candidateCentre.x - fromCentre.x) * dir.y - (candidateCentre.y - fromCentre.y) * dir.x,
-      );
-      const score = along + across * 2;
-      if (best === undefined || score < best.score) {
-        best = { key: placedNode.key, score };
-      }
-    }
-    if (best === undefined) {
-      return;
-    }
-    event.preventDefault();
-    const el = viewport.current?.querySelector<HTMLElement>(
-      `[data-atlas-key="${CSS.escape(best.key)}"]`,
-    );
-    el?.focus({ preventScroll: true });
-  };
-
-  const highlighting = props.highlight.keys.size > 0;
+  const highlighting = highlight.keys.size > 0;
   const [hovered, setHovered] = useState<string>();
-  const handleHover = (key: string | undefined) => {
-    setHovered(key);
-    onHover(key);
-  };
-  const anchor = hovered ?? props.selected;
-  const { forbidsByNode, litKeys } = useMemo(() => {
-    const forbids = new Map<string, ForbidRole>();
-    if (!highlighting) {
-      return { forbidsByNode: forbids, litKeys: props.highlight.keys };
-    }
-    if (anchor === undefined || props.fixed === true) {
-      for (const edge of projection.edges) {
-        if (edge.rel === 'forbids' && props.highlight.edges.has(edge.id)) {
-          forbids.set(edge.dst, 'forbidden');
-        }
-      }
-      return { forbidsByNode: forbids, litKeys: props.highlight.keys };
-    }
-    const usedByAnchor = new Set<string>();
-    const activeKeys = new Set<string>([anchor]);
-    for (const edge of projection.edges) {
-      if (!props.highlight.edges.has(edge.id)) {
-        continue;
-      }
-      if (edge.rel === 'forbids') {
-        if (edge.src === anchor) {
-          activeKeys.add(edge.dst);
-        }
-      } else {
-        activeKeys.add(edge.src);
-        activeKeys.add(edge.dst);
-        if (edge.src === anchor) {
-          usedByAnchor.add(edge.dst);
-        }
-      }
-    }
-    for (const edge of projection.edges) {
-      if (edge.rel !== 'forbids' || !props.highlight.edges.has(edge.id)) {
-        continue;
-      }
-      if (edge.src !== anchor) {
-        continue;
-      }
-      // If `anchor` actively uses this container and forbids a collapsed child inside it,
-      // mark it as `partial` so it stays a normal used card instead of contradicting its arrow.
-      forbids.set(edge.dst, usedByAnchor.has(edge.dst) ? 'partial' : 'forbidden');
-    }
-    return { forbidsByNode: forbids, litKeys: activeKeys };
-  }, [
-    highlighting,
-    projection.edges,
-    props.highlight.edges,
-    props.highlight.keys,
-    props.fixed,
-    anchor,
-  ]);
-  const surfaces = useMemo(
-    () => containerSurfaces(geometry.nodes, atlasNodes),
-    [geometry.nodes, atlasNodes],
+  const anchor = props.fixed === true ? undefined : (hovered ?? props.selected);
+  const focus = useMemo(
+    () => nodeFocus(projection.edges, highlight, anchor),
+    [projection.edges, highlight, anchor],
   );
   const frameTitle =
     projection.level.kind === 'scope'
       ? nodeTitle(props.graph, projection.level.component)
       : undefined;
+  const edgeProps = { ...props, placed, highlighting, anchor };
 
   return (
     <div className="relative h-full w-full">
       <section
-        ref={viewport}
+        ref={viewportRef}
         aria-label={props.label}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onClickCapture={onClickCapture}
-        // A click on the background, or Esc, lets the selection go. A press that began on a node
-        // clicks that node, wherever the release lands.
-        onClick={(event) => {
-          const from = pressedOn.current;
-          pressedOn.current = undefined;
-          if (
-            event.target instanceof Element &&
-            event.target.closest('[data-atlas-node]') !== null
-          ) {
-            return;
-          }
-          if (from === undefined) {
-            props.onSelect(undefined);
-          } else if (from !== null) {
-            viewport.current
-              ?.querySelector<HTMLElement>(`[data-atlas-key="${CSS.escape(from)}"]`)
-              ?.click();
-          }
+        onPointerDown={(event) => {
+          background.onPress(event);
+          gestures.onPointerDown(event);
         }}
+        onPointerMove={gestures.onPointerMove}
+        onPointerUp={gestures.onPointerEnd}
+        onPointerCancel={gestures.onPointerEnd}
+        onClickCapture={gestures.onClickCapture}
+        // A click on the background, or Esc, lets the selection go.
+        onClick={background.onClick}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
-            props.onSelect(undefined);
+            onSelect(undefined);
           }
         }}
         className={clsx(
@@ -545,39 +226,8 @@ export function Canvas(props: CanvasProps) {
               style={place(geometry.frame)}
             />
           )}
-          {geometry.nodes.map((placedNode) => {
-            const surface = surfaces.get(placedNode.key);
-            if (placedNode.label === undefined || surface === undefined) {
-              return null;
-            }
-            // The frame starts on its title's centre line: the title is notched into its top edge.
-            const line = placedNode.label.h / 2;
-            return (
-              <div
-                key={placedNode.key}
-                aria-hidden
-                className={clsx(
-                  'pointer-events-none absolute border',
-                  LAYER_BORDER[layerOfNode(atlasNodes, placedNode.key)],
-                  frameDim(props, placedNode.key, highlighting),
-                )}
-                style={{
-                  ...place({
-                    ...placedNode.box,
-                    y: placedNode.box.y + line,
-                    h: placedNode.box.h - line,
-                  }),
-                  backgroundColor: `var(${surface.body})`,
-                }}
-              />
-            );
-          })}
-          <Edges
-            {...props}
-            placed={placed}
-            highlighting={highlighting}
-            anchor={props.fixed === true ? undefined : anchor}
-          />
+          <ContainerFrames canvas={props} atlasNodes={atlasNodes} highlighting={highlighting} />
+          <Edges {...edgeProps} />
           {geometry.frame !== undefined && frameTitle !== undefined && (
             // Over the edges: those entering from above pass under the title.
             <span
@@ -595,52 +245,26 @@ export function Canvas(props: CanvasProps) {
               {frameTitle.text}
             </span>
           )}
-          {geometry.nodes.map((placedNode) => {
-            const node = atlasNodes.get(placedNode.key);
-            const card = props.drawing.cards.get(placedNode.key);
-            if (node === undefined || card === undefined) {
-              return null;
-            }
-            return (
-              <NodeView
-                key={placedNode.key}
-                placed={placedNode}
-                surface={surfaces.get(placedNode.key)}
-                node={node}
-                card={card}
-                canvas={props}
-                highlighting={highlighting}
-                litKeys={litKeys}
-                forbidRole={forbidsByNode.get(placedNode.key)}
-                onHover={handleHover}
-                onKeyDown={onNodeKey(placedNode.key)}
-                onFocus={() => reveal(clickBox(placedNode))}
-              />
-            );
-          })}
-          <EdgeLabels
-            {...props}
-            placed={placed}
+          <NodeCards
+            canvas={props}
+            viewportRef={viewportRef}
+            atlasNodes={atlasNodes}
             highlighting={highlighting}
-            anchor={props.fixed === true ? undefined : anchor}
+            focus={focus}
+            onHover={(key) => {
+              setHovered(key);
+              onHover(key);
+            }}
+            onReveal={reveal}
           />
+          <EdgeLabels {...edgeProps} />
         </div>
       </section>
       <ZoomControls
         onIn={() => zoomBy(STEP_K)}
         onOut={() => zoomBy(1 / STEP_K)}
-        onFit={() => {
-          touched.current = true;
-          if (size !== undefined) {
-            setView(fitView(geometry, area(size)));
-          }
-        }}
-        onReset={() => {
-          touched.current = false;
-          if (size !== undefined) {
-            setView(initialView(geometry, area(size), openFloor));
-          }
-        }}
+        onFit={fit}
+        onReset={reset}
         zoom={view.k}
         place={
           props.controls === 'top'
@@ -656,6 +280,98 @@ export function Canvas(props: CanvasProps) {
   );
 }
 
+/** The frame of each open container, under the edges. */
+function ContainerFrames({
+  canvas,
+  atlasNodes,
+  highlighting,
+}: {
+  canvas: CanvasProps;
+  atlasNodes: ReadonlyMap<string, AtlasNode>;
+  highlighting: boolean;
+}) {
+  const { nodes } = canvas.drawing.geometry;
+  const surfaces = containerSurfaces(nodes, atlasNodes);
+  return nodes.map(({ key, label, box }) => {
+    const surface = surfaces.get(key);
+    if (label === undefined || surface === undefined) {
+      return null;
+    }
+    // The frame starts on its title's centre line: the title is notched into its top edge.
+    const line = label.h / 2;
+    return (
+      <div
+        key={key}
+        aria-hidden
+        className={clsx(
+          'pointer-events-none absolute border',
+          LAYER_BORDER[layerOfNode(atlasNodes, key)],
+          frameDim(canvas, key, highlighting),
+        )}
+        style={{
+          ...place({ ...box, y: box.y + line, h: box.h - line }),
+          backgroundColor: `var(${surface.body})`,
+        }}
+      />
+    );
+  });
+}
+
+/** Every node's card. An arrow key moves the focus to the nearest one that way. */
+function NodeCards({
+  canvas,
+  viewportRef,
+  atlasNodes,
+  highlighting,
+  focus,
+  onHover,
+  onReveal,
+}: {
+  canvas: CanvasProps;
+  viewportRef: RefObject<HTMLElement | null>;
+  atlasNodes: ReadonlyMap<string, AtlasNode>;
+  highlighting: boolean;
+  focus: NodeFocus;
+  onHover: (key: string | undefined) => void;
+  onReveal: (box: Box) => void;
+}) {
+  const { geometry, cards } = canvas.drawing;
+  const surfaces = containerSurfaces(geometry.nodes, atlasNodes);
+  const moveFocus = (event: KeyboardEvent, from: PlacedNode) => {
+    const dir = ARROWS[event.key];
+    const next = dir && nearestNode(geometry.nodes, from, dir);
+    if (next === undefined) {
+      return;
+    }
+    event.preventDefault();
+    nodeElement(viewportRef.current, next.key)?.focus({ preventScroll: true });
+  };
+  return geometry.nodes.map((placedNode) => {
+    const { key } = placedNode;
+    const node = atlasNodes.get(key);
+    const card = cards.get(key);
+    if (node === undefined || card === undefined) {
+      return null;
+    }
+    return (
+      <NodeCard
+        key={key}
+        placed={placedNode}
+        surface={surfaces.get(key)}
+        node={node}
+        card={card}
+        canvas={canvas}
+        highlighting={highlighting}
+        litKeys={focus.litKeys}
+        forbidRole={focus.forbids.get(key)}
+        onHover={onHover}
+        onKeyDown={(event) => moveFocus(event, placedNode)}
+        onFocus={() => onReveal(clickBox(placedNode))}
+      />
+    );
+  });
+}
+
 const ARROWS: Record<string, Point> = {
   ArrowRight: { x: 1, y: 0 },
   ArrowLeft: { x: -1, y: 0 },
@@ -664,526 +380,6 @@ const ARROWS: Record<string, Point> = {
 };
 
 const centreOf = (box: Box): Point => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
-
-/** What a node's link covers: an open container's header, else its card. */
-const clickBox = (placedNode: PlacedNode): Box => placedNode.label ?? placedNode.box;
-
-const place = (box: Box) => ({ left: box.x, top: box.y, width: box.w, height: box.h });
-
-const LAYER_BORDER: Record<Layer, string> = {
-  intent: 'border-layer-intent',
-  architecture: 'border-layer-architecture',
-  behavior: 'border-layer-behavior',
-  reasoning: 'border-layer-reasoning',
-};
-
-/**
- * An open container is drawn as a boundary on a technical drawing: one hairline frame in its
- * facet's colour, a recessed plate inside it, and its title and controls notched into the top edge,
- * so the chrome weighs less than the cards it holds. Nested plates alternate with ground by depth:
- * every level is one step from the level around it, however deep the nesting goes.
- */
-interface Surface {
-  /** The container's body. */
-  body: string;
-  /** What lies around it: the canvas, or its parent's body. */
-  outer: string;
-}
-
-const PLATE: Record<Layer, string> = {
-  intent: '--ael-plate-intent',
-  architecture: '--ael-plate-architecture',
-  behavior: '--ael-plate-behavior',
-  reasoning: '--ael-plate-reasoning',
-};
-
-/** Each open container's surfaces; containers come before their members. */
-function containerSurfaces(
-  nodes: readonly PlacedNode[],
-  atlas: ReadonlyMap<string, AtlasNode>,
-): Map<string, Surface> {
-  const out = new Map<string, Surface>();
-  const depth = new Map<string, number>();
-  for (const placedNode of nodes) {
-    const nodeDepth = placedNode.parent === undefined ? 0 : (depth.get(placedNode.parent) ?? 0) + 1;
-    depth.set(placedNode.key, nodeDepth);
-    if (placedNode.label === undefined) {
-      continue;
-    }
-    const outer =
-      (placedNode.parent === undefined ? undefined : out.get(placedNode.parent)?.body) ??
-      '--ael-ground';
-    const body = nodeDepth % 2 === 0 ? PLATE[layerOfNode(atlas, placedNode.key)] : '--ael-ground';
-    out.set(placedNode.key, { body, outer });
-  }
-  return out;
-}
-
-const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer =>
-  layerOf(nodes.get(key)?.entity.kind ?? 'component');
-
-type ForbidRole = 'forbidden' | 'partial';
-
-/** The label word of a card that is forbidden, or that contains a forbidden component. */
-const FORBID_WORD: Record<ForbidRole, string> = {
-  forbidden: 'forbidden',
-  partial: 'contains forbidden component',
-};
-
-const outOfSpot = (canvasProps: CanvasProps, key: string) =>
-  canvasProps.spotlight !== undefined && spotClass(canvasProps.spotlight, key) === 'out';
-
-/** Faded softly: outside the focus while something is focused, or outside the spotlight. */
-function dim(
-  canvasProps: CanvasProps,
-  key: string,
-  highlighting: boolean,
-  litKeys: ReadonlySet<string>,
-): string {
-  const outOfFocus = highlighting && !litKeys.has(key);
-  return clsx((outOfFocus || outOfSpot(canvasProps, key)) && 'opacity-20');
-}
-
-/** An open container's frame keeps its members' context: it fades less. */
-function frameDim(canvasProps: CanvasProps, key: string, highlighting: boolean): string {
-  const outOfFocus = highlighting && !canvasProps.highlight.keys.has(key);
-  return clsx((outOfFocus || outOfSpot(canvasProps, key)) && 'opacity-35');
-}
-
-// ---------------------------------------------------------------- nodes
-
-const SPOT_FILL: Record<SpotClass, string> = {
-  root: 'bg-invert text-on-invert',
-  kept: 'bg-yellow text-bar',
-  related: 'bg-ground text-secondary',
-  out: 'bg-ground text-ink',
-};
-
-/** A card's icon tint per spotlight class; the classes not listed keep the default tint. */
-const ICON_TONE: Partial<Record<SpotClass, string>> = {
-  root: 'text-on-invert',
-  kept: 'text-bar',
-};
-
-/** The label word a spotlight class adds to a card; `out` adds none. */
-const SPOT_WORD: Record<SpotClass, string | undefined> = {
-  root: 'spotlight root',
-  kept: 'kept',
-  related: 'related',
-  out: undefined,
-};
-
-export const TRUST_ICON: Record<TrustMark, ReactNode> = {
-  privileged: <ShieldCheckIcon size={13} aria-hidden />,
-  untrusted: <ShieldWarningIcon size={13} aria-hidden />,
-  secret: <KeyIcon size={13} aria-hidden />,
-};
-
-/** A card's border class. A forbidden card, a stub, and a related card in a spotlight are dashed. */
-function cardBorder(
-  kind: EntityKind,
-  forbidden: boolean,
-  stub: boolean | undefined,
-  spot: SpotClass | undefined,
-): string {
-  return match({ forbidden, stub, spot })
-    .with({ forbidden: true }, () => 'border-dashed border-forbid')
-    .with({ stub: true }, () => 'border-dashed border-rail')
-    .with({ spot: 'related' }, () => `border-dashed ${LAYER_BORDER[layerOf(kind)]}`)
-    .otherwise(() => LAYER_BORDER[layerOf(kind)]);
-}
-
-/** A card's fill class: its spotlight class, else the forbidden, stub, or plain fill. */
-function cardFill(
-  spot: SpotClass | undefined,
-  forbidden: boolean,
-  stub: boolean | undefined,
-): string {
-  return match({ spot, forbidden, stub })
-    .with({ spot: P.string }, (card) => SPOT_FILL[card.spot])
-    .with({ forbidden: true }, () => 'bg-forbid-tint text-ink')
-    .with({ stub: true }, () => 'bg-ground text-secondary')
-    .otherwise(() => 'bg-ground text-ink');
-}
-
-/** A card's `data-lit` state: absent while nothing is highlighted, else lit or faded. */
-function litState(highlighting: boolean, lit: boolean): 'lit' | 'faded' | undefined {
-  if (!highlighting) {
-    return undefined;
-  }
-  return lit ? 'lit' : 'faded';
-}
-
-function NodeView({
-  placed,
-  surface,
-  node,
-  card,
-  canvas: canvasProps,
-  highlighting,
-  litKeys,
-  forbidRole,
-  onHover,
-  onKeyDown,
-  onFocus,
-}: {
-  placed: PlacedNode;
-  /** An open container's body and the surface around it, as colour variables. */
-  surface: Surface | undefined;
-  node: AtlasNode;
-  card: Card;
-  canvas: CanvasProps;
-  highlighting: boolean;
-  litKeys: ReadonlySet<string>;
-  forbidRole: ForbidRole | undefined;
-  onHover: (key: string | undefined) => void;
-  onKeyDown: (e: KeyboardEvent) => void;
-  onFocus: () => void;
-}) {
-  const { ws } = useScope();
-  const navigate = useNavigate();
-  const { key } = node;
-  const kind: EntityKind = node.entity.kind;
-  const title = card.lines.join(' ');
-  const container = placed.label !== undefined;
-  const box = clickBox(placed);
-  const spot =
-    canvasProps.spotlight === undefined ? undefined : spotClass(canvasProps.spotlight, key);
-  const marks = canvasProps.marks.get(key);
-  const trust = canvasProps.trust?.glyphs.get(key) ?? [];
-  const steps = canvasProps.steps ? canvasProps.highlight.steps.get(key) : undefined;
-  const essential = canvasProps.spotlight?.essential.has(key) ?? false;
-  const selected = canvasProps.selected === key;
-  const lit = highlighting && litKeys.has(key);
-  const forbidden = forbidRole === 'forbidden';
-  const inverse = spot === 'root' || spot === 'kept';
-
-  const faded = dim(canvasProps, key, highlighting, litKeys);
-  // An open container's notches: its title and its controls, cut into the frame's top edge. Each
-  // shows the surface outside above the edge and the body below it, unless Spotlight fills it.
-  // A notch stays opaque when the container fades, so no edge shows through its title: its body
-  // half takes the faded frame's colour, and only its ink fades.
-  const filled = spot !== undefined && spot !== 'out';
-  const notchFill = filled ? SPOT_FILL[spot] : 'bg-(image:--notch) text-ink';
-  const notchInk = faded !== '' && '*:opacity-20';
-  const notch = surface !== undefined && clsx(notchFill, notchInk);
-  const below =
-    surface === undefined || frameDim(canvasProps, key, highlighting) === ''
-      ? `var(${surface?.body})`
-      : `color-mix(in oklab, var(${surface.body}) 35%, var(${surface.outer}))`;
-  const notchStyle =
-    surface === undefined || filled
-      ? undefined
-      : ({
-          '--notch': `linear-gradient(var(${surface.outer}) 50%, ${below} 50%)`,
-        } as CSSProperties);
-  const border = !container && cardBorder(kind, forbidden, node.stub, spot);
-  const fill = !container && cardFill(spot, forbidden, node.stub);
-  const iconTone = spot === undefined ? undefined : ICON_TONE[spot];
-
-  const words = [
-    card.owner === undefined ? title : `${card.owner} / ${title}`,
-    kind,
-    node.stub ? 'outside' : undefined,
-    node.parts === undefined ? undefined : partsText(node.parts),
-    forbidRole === undefined ? undefined : FORBID_WORD[forbidRole],
-    spot === undefined ? undefined : SPOT_WORD[spot],
-    essential ? 'essential' : undefined,
-    ...markWords(marks),
-    ...trust,
-    steps === undefined ? undefined : `step ${steps.join(', ')}`,
-  ].filter((w) => w !== undefined);
-
-  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (canvasProps.onPick !== undefined) {
-      event.preventDefault();
-      canvasProps.onPick(key);
-      return;
-    }
-    if (!(event.metaKey || event.ctrlKey)) {
-      canvasProps.onSelect(key);
-      return;
-    }
-    event.preventDefault();
-    void navigate({
-      to: '/w/$ws/e/$key',
-      params: { ws, key },
-      // `prev` is the current route's search, already parsed by its `validateSearch`; the target
-      // route parses what this returns, so re-parsing here would only load the schemas.
-      search: (prev: unknown) => carried(prev as ShellSearch),
-    });
-  };
-
-  const button = clsx(
-    'touch-hit flex w-7 shrink-0 items-center justify-center',
-    container
-      ? 'hover:bg-selection'
-      : clsx('border-l-[1.5px]', LAYER_BORDER[layerOf(kind)], 'hover:bg-selection'),
-    'focus-visible:outline-2 focus-visible:outline-accent',
-  );
-  const textTone = clsx(!inverse && 'text-secondary');
-  const face = (
-    <>
-      <KindIcon kind={kind} className={clsx('shrink-0', !container && 'mt-0.5', iconTone)} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        {(card.kind !== undefined || card.owner !== undefined) && (
-          <span className="t-note truncate leading-[18px]">
-            {card.kind !== undefined && (
-              <span className={inverse ? textTone : layerText(kind)}>{card.kind}</span>
-            )}
-            {card.kind !== undefined && card.owner !== undefined && (
-              <span className={textTone}> / </span>
-            )}
-            {card.owner !== undefined && <span className={textTone}>{card.owner}</span>}
-          </span>
-        )}
-        {card.lines.map((line, i) => (
-          <span
-            // biome-ignore lint/suspicious/noArrayIndexKey: a title's lines never reorder
-            key={i}
-            className={clsx('truncate leading-[18px]', card.mono ? 't-mono' : 't-strong')}
-          >
-            {line}
-          </span>
-        ))}
-        {node.parts !== undefined && (
-          <span
-            className={clsx(
-              't-mono flex items-center gap-2.5 whitespace-nowrap leading-4',
-              textTone,
-            )}
-          >
-            <span>{partsText(node.parts)}</span>
-            {(node.rolled?.uses ?? 0) > 0 && (
-              <span className="flex items-center gap-[3px]">
-                <ArrowRightIcon size={12} aria-hidden />
-                {node.rolled?.uses}
-              </span>
-            )}
-            {(node.rolled?.forbids ?? 0) > 0 && (
-              <span className={clsx('flex items-center gap-[3px]', !inverse && 'text-forbid')}>
-                <ProhibitIcon size={12} aria-hidden />
-                {node.rolled?.forbids}
-              </span>
-            )}
-          </span>
-        )}
-      </span>
-    </>
-  );
-  const decor = (
-    <>
-      {marks !== undefined && marks.findings > 0 && (
-        <span aria-hidden className="hazard pointer-events-none absolute inset-y-0 left-0 w-1" />
-      )}
-      {steps !== undefined && (
-        <span
-          aria-hidden
-          className="t-note pointer-events-none absolute -top-2.5 -left-2 z-10 bg-invert px-1 font-medium text-on-invert"
-        >
-          {steps.join(', ')}
-        </span>
-      )}
-      {!forbidden && (
-        <Corner
-          marks={marks}
-          trust={trust}
-          place={container ? 'right-[4.5rem] bg-(image:--notch)' : undefined}
-        />
-      )}
-    </>
-  );
-  const controls = (
-    <>
-      {(node.parts !== undefined || node.open === true) && (
-        <button
-          type="button"
-          aria-label={node.open === true ? `Collapse ${title}` : `Expand ${title}`}
-          title={node.open === true ? `Collapse ${title}` : `Expand ${title}`}
-          aria-expanded={node.open === true}
-          onClick={() => canvasProps.onToggle(key, node.open !== true)}
-          className={button}
-        >
-          {node.open === true ? (
-            <ArrowsInSimpleIcon size={14} aria-hidden />
-          ) : (
-            <ArrowsOutSimpleIcon size={14} aria-hidden />
-          )}
-        </button>
-      )}
-      {node.open === true && node.interior && (
-        <button
-          type="button"
-          aria-label={`Inside ${title}`}
-          title={`Inside ${title}`}
-          onClick={() => canvasProps.onDrill(key)}
-          className={button}
-        >
-          <CaretRightIcon size={14} aria-hidden />
-        </button>
-      )}
-    </>
-  );
-  return (
-    <div
-      className={clsx(
-        'absolute flex items-stretch',
-        !container && 'border-[1.5px]',
-        border,
-        fill,
-        !container && faded,
-        selected && !container && 'outline-[1.5px] outline-accent outline-offset-[3px]',
-      )}
-      style={container ? { ...place(box), ...notchStyle } : place(box)}
-      data-atlas-node
-      data-lit={litState(highlighting, lit)}
-      data-forbid={forbidRole}
-      data-spot={spot}
-      // Hover is a mouse's: a touch screen focuses by tapping (the selection).
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') {
-          onHover(key);
-        }
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== 'touch') {
-          onHover(undefined);
-        }
-      }}
-    >
-      {essential && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
-          style={container ? { bottom: box.h - placed.box.h - 5 } : undefined}
-        />
-      )}
-      {selected && container && (
-        // Around the whole container, its notched title included.
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-0 outline-[1.5px] outline-accent outline-offset-[3px]"
-          style={{ bottom: box.h - placed.box.h }}
-        />
-      )}
-      {forbidden && !container && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -top-2 -right-2 z-10 flex size-[18px] items-center justify-center border border-forbid bg-forbid-tint text-forbid"
-        >
-          <ProhibitIcon size={11} weight="bold" aria-hidden />
-        </span>
-      )}
-      {container ? (
-        // An open container's tags hang on its frame's top edge, not on its title's box, and fade
-        // with it.
-        <span
-          aria-hidden
-          className={clsx('pointer-events-none absolute inset-x-0 bottom-0', faded)}
-          style={{ top: box.h / 2 }}
-        >
-          {decor}
-        </span>
-      ) : (
-        decor
-      )}
-      <Link
-        to="/w/$ws"
-        params={{ ws }}
-        search={(prev: unknown) => ({
-          ...atMap(prev as ShellSearch, key),
-          spec: undefined,
-        })}
-        resetScroll={false}
-        onClick={onClick}
-        onFocus={() => {
-          onFocus();
-          onHover(key);
-        }}
-        onBlur={() => onHover(undefined)}
-        onKeyDown={onKeyDown}
-        // A card drills into its interior on a double click (the map card has the button).
-        onDoubleClick={(event) => {
-          if (!node.interior || canvasProps.onPick !== undefined) {
-            return;
-          }
-          event.preventDefault();
-          canvasProps.onDrill(key);
-        }}
-        draggable={false}
-        data-atlas-key={key}
-        aria-current={selected ? 'true' : undefined}
-        aria-label={words.join(', ')}
-        title={title}
-        className={clsx(
-          'flex min-w-0 flex-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent',
-          container ? 'items-center pl-2' : 'items-start gap-1.5 px-2.5 py-[3.5px]',
-        )}
-      >
-        {container ? (
-          <span className={clsx('flex h-5 min-w-0 items-center gap-1.5 px-1.5', notch)}>
-            {face}
-          </span>
-        ) : (
-          face
-        )}
-      </Link>
-      {container ? (
-        <span className={clsx('mr-2 flex h-5 self-center', notch)}>{controls}</span>
-      ) : (
-        controls
-      )}
-    </div>
-  );
-}
-
-/** A card's mark and trust glyphs, tagged on its top edge so they never take a title's room. */
-function Corner({
-  marks,
-  trust,
-  place: placement = 'right-2 bg-ground',
-}: {
-  marks?: NodeMarks;
-  trust: readonly TrustMark[];
-  /** Where the tag sits on the top edge, and what it is cut from. */
-  place?: string;
-}) {
-  const shown =
-    trust.length > 0 ||
-    (marks !== undefined && (marks.findings > 0 || marks.diff !== undefined || marks.pinned));
-  if (!shown) {
-    return null;
-  }
-  return (
-    <span
-      className={clsx(
-        'pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink',
-        placement,
-      )}
-    >
-      <Glyphs marks={marks} trust={trust} />
-    </span>
-  );
-}
-
-/** A node's mark glyphs (finding, diff letter, pin) and trust glyphs. */
-export function Glyphs({ marks, trust }: { marks?: NodeMarks; trust: readonly TrustMark[] }) {
-  if (marks === undefined && trust.length === 0) {
-    return null;
-  }
-  return (
-    <span aria-hidden className="flex shrink-0 items-center gap-0.5">
-      {marks !== undefined && marks.findings > 0 && <HazardSwatch />}
-      {marks?.diff !== undefined && (
-        <span className="t-mono-s bg-invert px-0.5 text-on-invert">{DIFF_LETTER[marks.diff]}</span>
-      )}
-      {marks?.pinned === true && <PushPinSimpleIcon size={12} />}
-      {trust.map((trustMark) => (
-        <span key={trustMark}>{TRUST_ICON[trustMark]}</span>
-      ))}
-    </span>
-  );
-}
 
 // ---------------------------------------------------------------- edges
 

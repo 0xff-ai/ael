@@ -9,8 +9,7 @@
 // System Map they select it, anywhere else the document scrolls to its passage (`at`).
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation, useNavigate, useParams } from '@tanstack/react-router';
-import { Allotment, LayoutPriority } from 'allotment';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { match, P } from 'ts-pattern';
 import {
   checkQuery,
@@ -46,10 +45,12 @@ import { itemId } from '../reading/DocItem';
 import type { Section } from '../reading/order';
 import { entitiesOf, orderDocument } from '../reading/order';
 import { ShellLayoutProvider } from './document';
-import { EXPLORER, MAIN_WIDTH, oneColumn, SIDEMAP, SPEC_PANE, shellLayout } from './frame';
+import { MAIN_WIDTH, oneColumn, SIDEMAP, shellLayout } from './frame';
 import { useEntitiesInView } from './inView';
+import { useKeptPlace } from './keptPlace';
 import { useShellKeys } from './keyboard';
 import { MarksProvider, useMarkData } from './marks';
+import { Panes } from './Panes';
 import { atPerspective, findPerspective, useWorkbenchPerspectives } from './perspective';
 import { workbenchSections } from './sections';
 
@@ -58,49 +59,6 @@ const subscribeResize = (onChange: () => void) => {
   return () => window.removeEventListener('resize', onChange);
 };
 const useViewportWidth = () => useSyncExternalStore(subscribeResize, () => window.innerWidth);
-
-/** An element, where it sits on screen, and how wide its scroller was then. */
-interface Anchor {
-  at: Element;
-  top: number;
-  width: number;
-}
-const anchorOf = (at: Element, scroller: HTMLElement): Anchor => ({
-  at,
-  top: at.getBoundingClientRect().top,
-  width: scroller.clientWidth,
-});
-/** Scrolls `scroller` so the anchor is where it was on screen, and keeps it there. */
-function putBack(scroller: HTMLElement, anchor: { current: Anchor | undefined }) {
-  const kept = anchor.current;
-  if (kept === undefined || !kept.at.isConnected || !scroller.contains(kept.at)) {
-    return;
-  }
-  scroller.scrollTop += kept.at.getBoundingClientRect().top - kept.top;
-  anchor.current = anchorOf(kept.at, scroller);
-}
-
-/** The Explorer's width as the reader last dragged it. */
-const EXPLORER_KEY = 'ael.shell.explorer.width';
-const readExplorer = (): number => {
-  try {
-    const kept = Number(localStorage.getItem(EXPLORER_KEY));
-    return kept >= EXPLORER.min && kept <= EXPLORER.max ? kept : EXPLORER.preferred;
-  } catch {
-    return EXPLORER.preferred;
-  }
-};
-
-/** The docked `.ael` spec pane's width as the reader last dragged it. */
-const SPEC_KEY = 'ael.shell.spec.width';
-const readSpecWidth = (): number => {
-  try {
-    const kept = Number(localStorage.getItem(SPEC_KEY));
-    return kept >= SPEC_PANE.min && kept <= SPEC_PANE.max ? kept : SPEC_PANE.preferred;
-  } catch {
-    return SPEC_PANE.preferred;
-  }
-};
 
 /** Sections flattened to their entity runs: the sidemap's rows and gaps. */
 function runsOf(sectionList: readonly Section[]): ShowEntityDetail[][] {
@@ -143,163 +101,36 @@ function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<strin
     .otherwise(() => ({ kind: 'system', view: (isView && search.view) || 'overview' }));
 }
 
-export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
-  const graph = useGraph(ws);
-  const navigate = useNavigate();
+/** What the shell's subject shows, and where the reader is in it. */
+function useReader(ws: string, search: ShellSearch) {
   const extraPerspectives = useWorkbenchPerspectives();
   const extraIds = useMemo(() => new Set(extraPerspectives.map((p) => p.id)), [extraPerspectives]);
   const subject = useSubject(ws, search, extraIds);
-  const activePerspective =
-    subject.kind === 'system' ? findPerspective(extraPerspectives, subject.view) : undefined;
-  const order = search.order ?? 'layer';
-  const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
-  const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
-  const runs = useMemo(() => runsOf(ordered), [ordered]);
-  const [jump, setJump] = useState<{ open: false } | { open: true; query?: string }>({
-    open: false,
-  });
-  const openJump = () => setJump({ open: true });
-  const [explorerWidth] = useState(readExplorer);
-  const [specWidth] = useState(readSpecWidth);
-  const [drawer, setDrawer] = useState(false);
-  const toggleSpec = () =>
-    void navigate({
-      to: '.',
-      search: (prev) => {
-        const parsed = shellSearch.parse(prev);
-        return { ...parsed, spec: parsed.spec === false ? undefined : false };
-      },
-      hash: true,
-      hashScrollIntoView: false,
-      resetScroll: false,
-    });
-  const closeSpec = () =>
-    void navigate({
-      to: '.',
-      search: (prev) => ({ ...shellSearch.parse(prev), spec: false }),
-      hash: true,
-      hashScrollIntoView: false,
-      resetScroll: false,
-    });
-  // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const inView = useEntitiesInView(scroller);
-  const viewport = useViewportWidth();
-  const layout = shellLayout({ viewport });
-  const single = oneColumn(layout);
-  const marks = useMarkData(ws, graph, search);
+  const view = subject.kind === 'system' ? subject.view : undefined;
+  const perspective = findPerspective(extraPerspectives, view);
+  const mapView = view === 'graph' || perspective?.usesMap === true;
+  const documentView = view === 'read';
+  const specView = view === 'spec';
   const pageKey = subject.kind === 'entity' ? subject.key : undefined;
-  const mapView =
-    subject.kind === 'system' && (subject.view === 'graph' || activePerspective?.usesMap === true);
-  const documentView = subject.kind === 'system' && subject.view === 'read';
-  const specView = subject.kind === 'system' && subject.view === 'spec';
-  const specOpen = !single && !specView && subject.kind !== 'file' && search.spec !== false;
+  const inPlaceView = mapView || documentView || specView;
   /** Where the Explorer, the sidemap and Jump take the reader. */
   const place: Place =
-    (subject.kind === 'system' ? placeForView(subject.view) : undefined) ??
-    (mapView ? 'map' : 'document');
-  // The entity the reader is at: the page's, else the one the document, map, or `.ael` view is at.
-  const current =
-    pageKey ??
-    (mapView || documentView || specView || activePerspective !== undefined
-      ? search.at
-      : undefined);
-  const [pageWidth, setPageWidth] = useState(0);
-  const toggleExplorer = () => setDrawer((d) => !d);
+    (view === undefined ? undefined : placeForView(view)) ?? (mapView ? 'map' : 'document');
+  return {
+    subject,
+    perspective,
+    mapView,
+    documentView,
+    specView,
+    place,
+    // The entity the reader is at: the page's, else the one the document, map, or `.ael` view is at.
+    current: pageKey ?? (inPlaceView || perspective !== undefined ? search.at : undefined),
+    along: alongOf(pageKey, inPlaceView),
+  };
+}
 
-  /** Takes the reader to `key` where they are looking (see `place`). */
-  const show = (key: string) =>
-    navigateToEntity(navigate, {
-      ws,
-      key,
-      place,
-      parse: (prev) => shellSearch.parse(prev),
-      atCustomPlace:
-        activePerspective === undefined
-          ? undefined
-          : (parsed, k) => atPerspective(parsed, activePerspective, k, mapView),
-    });
-  useShellKeys({
-    ws,
-    sequence,
-    current,
-    along: alongOf(pageKey, mapView || documentView || specView),
-    onPlace: show,
-    openJump,
-    toggleExplorer: single ? toggleExplorer : undefined,
-    toggleSpec,
-  });
-
-  // Space and the page keys scroll the workspace, the window having nothing to scroll: wherever
-  // the reader lands it takes the focus, unless something else holds it.
-  const href = useLocation({ select: (l) => l.pathname });
-  useEffect(() => {
-    void href;
-    const held = document.activeElement;
-    if (held !== null && held !== document.body) {
-      return;
-    }
-    scroller?.focus({ preventScroll: true });
-  }, [scroller, href]);
-  // The reader's place in the workspace: what they last pressed, else what sits at its top. When
-  // the Explorer's sash narrows the workspace (or widens it back) the text rewraps; the place
-  // stays where it was on screen.
-  const anchor = useRef<Anchor>(undefined);
-  useEffect(() => {
-    if (scroller === null) {
-      return;
-    }
-    let frame = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        // A scroll the rewrap made (the browser keeping its own anchor) is not the reader's.
-        const width = anchor.current?.width;
-        if (width !== undefined && width !== scroller.clientWidth) {
-          return;
-        }
-        const box = scroller.getBoundingClientRect();
-        const at = document.elementFromPoint(box.left + 48, box.top + 24);
-        if (at !== null && scroller.contains(at)) {
-          anchor.current = anchorOf(at, scroller);
-        }
-      });
-    };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      cancelAnimationFrame(frame);
-      scroller.removeEventListener('scroll', onScroll);
-    };
-  }, [scroller]);
-  useLayoutEffect(() => {
-    if (scroller === null) {
-      return;
-    }
-    let width = scroller.clientWidth;
-    setPageWidth(width);
-    const observer = new ResizeObserver(() => {
-      if (scroller.clientWidth === width) {
-        return;
-      }
-      width = scroller.clientWidth;
-      putBack(scroller, anchor);
-      setPageWidth(width);
-    });
-    observer.observe(scroller);
-    return () => observer.disconnect();
-  }, [scroller]);
-  useLayoutEffect(() => {
-    void pageWidth;
-    if (scroller !== null) {
-      putBack(scroller, anchor);
-    }
-  }, [pageWidth, scroller]);
-
-  // The served workspaces, plus the pinned GitHub workspace this route compiles in the browser.
-  const listed = useQuery(workspacesQuery()).data?.workspaces;
-  const workspaces = useMemo(() => workspaceChoices(listed ?? [], ws), [listed, ws]);
-  const git = useQuery(gitQuery(ws)).data;
-  const overview = subject.kind === 'system' && subject.view === 'overview';
+/** The workspace's check, which waits for the overview's first paint when that is what opens. */
+function useDeferredCheck(ws: string, overview: boolean) {
   const map = useQuery(mapQuery(ws));
   const ready = !overview || !map.isPending;
   const [paintedWorkspace, setPaintedWorkspace] = useState<string>();
@@ -313,27 +144,97 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, ws]);
-  const { data: check, error: checkError } = useQuery({
-    ...checkQuery(ws),
-    enabled: ready && paintedWorkspace === ws,
-  });
-  const findings = check?.diagnostics.length;
+  return useQuery({ ...checkQuery(ws), enabled: ready && paintedWorkspace === ws });
+}
 
-  const keep = (prev: unknown) => carried(shellSearch.parse(prev));
-  const here = inView.size > 0 ? inView : new Set(current === undefined ? [] : [current]);
+/** Changes the search params where the reader is: the place (a file's `#L` lines) stays. */
+function useSearchInPlace(): (patch: (prev: ShellSearch) => ShellSearch) => void {
+  const navigate = useNavigate();
+  return (patch) =>
+    void navigate({
+      to: '.',
+      search: (prev) => patch(shellSearch.parse(prev)),
+      hash: true,
+      hashScrollIntoView: false,
+      resetScroll: false,
+    });
+}
+
+const keep = (prev: unknown) => carried(shellSearch.parse(prev));
+
+type JumpState = { open: false } | { open: true; query?: string };
+
+export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
+  const graph = useGraph(ws);
+  const navigate = useNavigate();
+  const setInPlace = useSearchInPlace();
+  const { subject, perspective, mapView, documentView, specView, place, current, along } =
+    useReader(ws, search);
+  const order = search.order ?? 'layer';
+  const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
+  const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
+  const runs = useMemo(() => runsOf(ordered), [ordered]);
+  const [jump, setJump] = useState<JumpState>({ open: false });
+  const [drawer, setDrawer] = useState(false);
+  // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const inView = useEntitiesInView(scroller);
+  const viewport = useViewportWidth();
+  const layout = shellLayout({ viewport });
+  const single = oneColumn(layout);
+  const compact = layout.topBar === 'compact';
+  const marks = useMarkData(ws, graph, search);
+  const specOpen = !single && !specView && subject.kind !== 'file' && search.spec !== false;
+
+  /** Takes the reader to `key` where they are looking (see `place`). */
+  const show = (key: string) =>
+    navigateToEntity(navigate, {
+      ws,
+      key,
+      place,
+      parse: (prev) => shellSearch.parse(prev),
+      atCustomPlace:
+        perspective === undefined
+          ? undefined
+          : (parsed, k) => atPerspective(parsed, perspective, k, mapView),
+    });
+  const openJump = () => setJump({ open: true });
+  useShellKeys({
+    ws,
+    sequence,
+    current,
+    along,
+    onPlace: show,
+    openJump,
+    toggleExplorer: single ? () => setDrawer((d) => !d) : undefined,
+    toggleSpec: () =>
+      setInPlace((prev) => ({ ...prev, spec: prev.spec === false ? undefined : false })),
+  });
+
+  // Space and the page keys scroll the workspace, the window having nothing to scroll: wherever
+  // the reader lands it takes the focus, unless something else holds it.
+  const href = useLocation({ select: (l) => l.pathname });
+  useEffect(() => {
+    void href;
+    const held = document.activeElement;
+    if (held !== null && held !== document.body) {
+      return;
+    }
+    scroller?.focus({ preventScroll: true });
+  }, [scroller, href]);
+  const { width: pageWidth, onPointerDown } = useKeptPlace(scroller);
+
+  // The served workspaces, plus the pinned GitHub workspace this route compiles in the browser.
+  const listed = useQuery(workspacesQuery()).data?.workspaces;
+  const workspaces = useMemo(() => workspaceChoices(listed ?? [], ws), [listed, ws]);
+  const git = useQuery(gitQuery(ws)).data;
+  const overview = subject.kind === 'system' && subject.view === 'overview';
+  const { data: check, error: checkError } = useDeferredCheck(ws, overview);
+
   const marksSwitch = {
     on: marksOf(search),
-    onToggle: (mark: Mark, on: boolean) =>
-      void navigate({
-        to: '.',
-        search: (prev) => withMark(shellSearch.parse(prev), mark, on),
-        // Marks annotate what is on screen: the place (a file's `#L` lines) stays.
-        hash: true,
-        hashScrollIntoView: false,
-        resetScroll: false,
-      }),
+    onToggle: (mark: Mark, on: boolean) => setInPlace((prev) => withMark(prev, mark, on)),
   };
-  const compact = layout.topBar === 'compact';
   /** A sidemap row: in the document its passage scrolls into view; elsewhere, the document there. */
   const onMap = (key: string, { scrub }: { scrub: boolean }) => {
     const passage = documentView ? document.getElementById(itemId(key)) : null;
@@ -346,7 +247,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       show(key);
     }
   };
-  const explorer = (inDrawer: boolean) => (
+  const explorer = (closeDrawer?: () => void) => (
     <Explorer
       graph={graph}
       order={order}
@@ -355,52 +256,40 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       place={place}
       marks={marks}
       onOrder={(next) =>
-        void navigate({
-          to: '.',
-          search: (prev) => ({
-            ...shellSearch.parse(prev),
-            order: next === 'layer' ? undefined : next,
-          }),
-          hash: true,
-          hashScrollIntoView: false,
-          resetScroll: false,
-        })
+        setInPlace((prev) => ({ ...prev, order: next === 'layer' ? undefined : next }))
       }
-      onFollow={inDrawer ? () => setDrawer(false) : undefined}
-      onClose={inDrawer ? () => setDrawer(false) : undefined}
+      onFollow={closeDrawer}
+      onClose={closeDrawer}
       marksSwitch={compact ? marksSwitch : undefined}
     />
   );
-  // The diagrams are 640 wide: a page narrower than its own column reads the typeset ones.
-  const pageSections =
-    viewport < MAIN_WIDTH || (pageWidth > 0 && pageWidth < MAIN_WIDTH)
-      ? sections
-      : workbenchSections;
+  // Pages of their own say themselves that the check failed.
+  const showsCheckError =
+    check === undefined && !overview && subject.kind !== 'check' && subject.kind !== 'change';
   const workspace = (
-    <SectionsProvider value={pageSections}>
+    // The diagrams are 640 wide: a page narrower than its own column reads the typeset ones.
+    <SectionsProvider
+      value={
+        viewport < MAIN_WIDTH || (pageWidth > 0 && pageWidth < MAIN_WIDTH)
+          ? sections
+          : workbenchSections
+      }
+    >
       <div
         ref={setScroller}
         id="page"
         data-scroll-restoration-id="page"
         tabIndex={-1}
-        onPointerDown={(event) => {
-          if (scroller !== null && event.target instanceof Element) {
-            anchor.current = anchorOf(event.target, scroller);
-          }
-        }}
+        onPointerDown={onPointerDown}
         className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
       >
         <CompileErrorsBanner errors={graph.compileErrors} />
-        {check === undefined &&
-          checkError !== null &&
-          !overview &&
-          subject.kind !== 'check' &&
-          subject.kind !== 'change' && (
-            <div role="alert" className="border-b border-resting bg-panel px-4 py-2">
-              <p className="t-strong">Could not run the check.</p>
-              <ErrorMessage error={checkError} />
-            </div>
-          )}
+        {showsCheckError && checkError !== null && (
+          <div role="alert" className="border-b border-resting bg-panel px-4 py-2">
+            <p className="t-strong">Could not run the check.</p>
+            <ErrorMessage error={checkError} />
+          </div>
+        )}
         <Outlet />
       </div>
     </SectionsProvider>
@@ -448,7 +337,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                 subject={subject}
                 context={subject.kind === 'entity' && search.view === 'context'}
                 entity={current}
-                findings={findings}
+                findings={check?.diagnostics.length}
               />
             </header>
             {/* A sash's press starts no native drag of a link under it, which would cancel its own. */}
@@ -464,110 +353,88 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
               {single ? (
                 workspace
               ) : (
-                <Allotment
-                  proportionalLayout={false}
-                  onDragEnd={(sizes) => {
-                    const width = (sizes[0] ?? 0) - SIDEMAP;
-                    if (width >= EXPLORER.min) {
-                      try {
-                        localStorage.setItem(EXPLORER_KEY, String(Math.round(width)));
-                      } catch {}
-                    }
-                    const specSize = sizes[2];
-                    if (specOpen && specSize !== undefined && specSize >= SPEC_PANE.min) {
-                      try {
-                        localStorage.setItem(SPEC_KEY, String(Math.round(specSize)));
-                      } catch {}
-                    }
-                  }}
+                <Panes
+                  sidemap={
+                    <Sidemap
+                      groups={runs}
+                      here={
+                        inView.size > 0 ? inView : new Set(current === undefined ? [] : [current])
+                      }
+                      marks={marks}
+                      width={SIDEMAP}
+                      onSelect={onMap}
+                    />
+                  }
+                  explorer={explorer()}
+                  spec={
+                    specOpen && (
+                      <SpecPane
+                        ws={ws}
+                        graph={graph}
+                        current={current}
+                        mapView={mapView}
+                        documentView={documentView}
+                        onClose={() => setInPlace((prev) => ({ ...prev, spec: false }))}
+                      />
+                    )
+                  }
                 >
-                  <Allotment.Pane
-                    minSize={SIDEMAP + EXPLORER.min}
-                    maxSize={SIDEMAP + EXPLORER.max}
-                    preferredSize={SIDEMAP + explorerWidth}
-                  >
-                    <div className="flex h-full bg-panel">
-                      <div className="flex h-full shrink-0 flex-col" style={{ width: SIDEMAP }}>
-                        <Sidemap
-                          groups={runs}
-                          here={here}
-                          marks={marks}
-                          width={SIDEMAP}
-                          onSelect={onMap}
-                        />
-                      </div>
-                      <nav
-                        aria-label="Explorer"
-                        className="h-full min-w-0 flex-1 overflow-hidden border-resting border-l"
-                      >
-                        {explorer(false)}
-                      </nav>
-                    </div>
-                  </Allotment.Pane>
-                  <Allotment.Pane priority={LayoutPriority.High} minSize={320}>
-                    <div className="flex h-full">{workspace}</div>
-                  </Allotment.Pane>
-                  {specOpen && (
-                    <Allotment.Pane
-                      minSize={SPEC_PANE.min}
-                      maxSize={SPEC_PANE.max}
-                      preferredSize={specWidth}
-                    >
-                      <div className="flex h-full border-resting border-l">
-                        <SpecPane
-                          ws={ws}
-                          graph={graph}
-                          current={current}
-                          mapView={mapView}
-                          documentView={documentView}
-                          onClose={closeSpec}
-                        />
-                      </div>
-                    </Allotment.Pane>
-                  )}
-                </Allotment>
+                  {workspace}
+                </Panes>
               )}
             </div>
             <Sheet kind="left" label="Explorer" open={drawer} onClose={() => setDrawer(false)}>
-              <div className="h-full">{explorer(true)}</div>
+              <div className="h-full">{explorer(() => setDrawer(false))}</div>
             </Sheet>
           </ShellLayoutProvider>
         </MarksProvider>
       </SectionsProvider>
-      <Jump
-        open={jump.open}
-        initialQuery={jump.open ? jump.query : undefined}
-        onOpenChange={(open) =>
-          setJump(
-            open ? { open: true, query: jump.open ? jump.query : undefined } : { open: false },
-          )
-        }
-        onPick={(item, page) => {
-          if (item.type === 'entity') {
+      <ShellJump ws={ws} jump={jump} onJump={setJump} onEntity={show} />
+    </WorkspaceScope>
+  );
+}
+
+/** Jump, and where each kind of result takes the reader. */
+function ShellJump({
+  ws,
+  jump,
+  onJump,
+  onEntity,
+}: {
+  ws: string;
+  jump: JumpState;
+  onJump: (jump: JumpState) => void;
+  /** An entity picked to be shown where the reader is, not on its page. */
+  onEntity: (key: string) => void;
+}) {
+  const navigate = useNavigate();
+  const query = jump.open ? jump.query : undefined;
+  return (
+    <Jump
+      open={jump.open}
+      initialQuery={query}
+      onOpenChange={(open) => onJump(open ? { open, query } : { open })}
+      onPick={(item, page) =>
+        match(item)
+          .with({ type: 'entity' }, ({ key }) => {
             if (page) {
-              void navigate({
-                to: '/w/$ws/e/$key',
-                params: { ws, key: item.key },
-                search: keep,
-              });
+              void navigate({ to: '/w/$ws/e/$key', params: { ws, key }, search: keep });
             } else {
-              show(item.key);
+              onEntity(key);
             }
-          } else if (item.type === 'file') {
-            void navigate({
-              to: '/w/$ws/file/$',
-              params: { ws, _splat: item.path },
-              search: keep,
-            });
-          } else {
+          })
+          .with({ type: 'file' }, ({ path }) => {
+            void navigate({ to: '/w/$ws/file/$', params: { ws, _splat: path }, search: keep });
+          })
+          .with({ type: 'rule' }, ({ rule }) => {
             void navigate({
               to: '/w/$ws/check',
               params: { ws },
-              search: (prev) => ({ ...keep(prev), rule: item.rule }),
+              search: (prev) => ({ ...keep(prev), rule }),
             });
-          }
-        }}
-      />
-    </WorkspaceScope>
+          })
+          .exhaustive()
+      }
+    />
   );
 }

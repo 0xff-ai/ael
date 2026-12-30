@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { titleOf } from '../ael/title';
-import { GAP, MARGIN_AT, spreadOf } from '../app/subjects/Monograph';
+import { GAP, MARGIN_AT, spreadOf } from '../app/subjects/spread';
 import { fixtureGraph } from '../testing/live';
 import { relationGroups } from './relations';
 import { estimateHeight, searchText } from './window';
