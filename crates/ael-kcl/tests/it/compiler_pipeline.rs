@@ -118,13 +118,31 @@ fn import_isolation(#[case] fixture: &str) {
 /// AEL exposes no KCL stdlib modules.
 #[rstest]
 fn stdlib_imports_are_rejected(
-    #[values("file", "json", "yaml", "crypto", "datetime")] module: &str,
+    #[values("file", "json", "yaml", "crypto", "datetime", "net")] module: &str,
 ) {
     check(
         &r#"
             //- .ael/system.k
             import ael
             import MODULE # error: spec/import-isolation
+        "#
+        .replace("MODULE", module),
+    );
+}
+
+/// KCL would import the built-in package instead of the directory.
+#[rstest]
+fn directories_named_like_ambient_packages_cannot_be_imported(
+    #[values("net", "datetime", "collection")] module: &str,
+) {
+    check(
+        &r#"
+            //- .ael/MODULE/value.k
+            text = "Local."
+
+            //- .ael/system.k
+            import ael
+            import MODULE # error: spec/import-isolation built-in
         "#
         .replace("MODULE", module),
     );

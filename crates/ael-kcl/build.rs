@@ -1,4 +1,4 @@
-//! Emits `AEL_KCL_COMPILER_HASH` from compiler/model sources and pinned `kcl-*` lockfile entries
+//! Emits `AEL_KCL_COMPILER_HASH` from compiler, model and schema sources and pinned `kcl-*` lockfile entries
 //! so the persistent compile cache automatically invalidates when compilation semantics change.
 
 use std::env;
@@ -36,7 +36,7 @@ fn main() -> io::Result<()> {
     let mut hasher = blake3::Hasher::new();
     hash_field(&mut hasher, b"ael-kcl-compiler-hash-v1");
 
-    for rel_dir in ["crates/ael-kcl/src", "crates/ael-model/src"] {
+    for rel_dir in ["crates/ael-kcl/src", "crates/ael-model/src", "schema"] {
         let dir = workspace_root.join(rel_dir);
         let mut files = Vec::new();
         if dir.exists() {

@@ -5,11 +5,10 @@ use std::fs;
 
 use ael_model::{Diagnostic, Rule, SourceLoc};
 use anyhow::{Context, Result, bail};
-use gix::bstr::ByteSlice as _;
 use similar::{ChangeTag, TextDiff};
-use walkdir::WalkDir;
 
-use crate::git::{GitRepo, GitRev, is_safe_relative_path};
+use crate::git::{GitRepo, GitRev, retry_worktree};
+use crate::spec_tree::SpecTree;
 
 impl GitRepo<'_> {
     /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `spec/readonly`)
@@ -86,98 +85,31 @@ impl GitRepo<'_> {
             return Ok(Vec::new());
         };
 
-        let mut expected: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut offending = BTreeMap::new();
-
-        let entries = base_ael_tree
-            .traverse()
-            .breadthfirst
-            .files()
-            .context("traversing base `.ael/` tree")?;
-        for entry in entries {
-            let rel_lossy = entry.filepath.to_str_lossy();
-            let rel = rel_lossy.into_owned();
-            if entry.filepath.to_str().is_err() || !is_safe_relative_path(rel.as_ref()) {
-                offending.insert(format!(".ael/{rel}"), None);
-                continue;
-            }
-            if entry.mode.is_tree() || is_gen_rel(&rel) {
-                continue;
-            }
-            if !entry.mode.is_blob() {
-                offending.insert(format!(".ael/{rel}"), None);
-                continue;
-            }
-            let obj = repo
-                .find_object(entry.oid)
-                .with_context(|| format!("reading base blob `.ael/{rel}`"))?;
-            expected.insert(rel, obj.detach().data);
-        }
-
-        if offending.is_empty() && !expected.keys().any(|rel| rel.ends_with(".k")) {
+        let base = SpecTree::read_commit(repo, &base_ael_tree)?;
+        if !base
+            .paths()
+            .any(|path| path.ends_with(b".k") || base.file(path).is_none())
+        {
             return Ok(Vec::new());
         }
 
+        let mut offending = BTreeMap::new();
         let ael_dir = repo_root.join(".ael");
-        let ael_dir_ok = match fs::symlink_metadata(&ael_dir) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() || !meta.is_dir() {
-                    offending.insert(".ael".to_string(), None);
-                    false
-                } else {
-                    true
-                }
+        let current = match fs::symlink_metadata(&ael_dir) {
+            Ok(meta) if meta.is_dir() => retry_worktree(|| SpecTree::read_worktree(repo_root))?,
+            Ok(_) => {
+                offending.insert(".ael".to_owned(), (None, None));
+                SpecTree::default()
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => SpecTree::default(),
             Err(err) => {
                 return Err(err).with_context(|| format!("inspecting `{}`", ael_dir.display()));
             }
         };
-
-        let dir = ael_ast::DirSource::new(repo_root);
-        for (rel, expected_bytes) in &expected {
-            if !ael_dir_ok {
-                offending.insert(format!(".ael/{rel}"), None);
-                continue;
-            }
-            let current = dir.read_regular_file(&format!(".ael/{rel}"))?;
-            if current.as_ref() != Some(expected_bytes) {
-                offending.insert(format!(".ael/{rel}"), current);
-            }
-        }
-
-        if ael_dir_ok {
-            for entry in WalkDir::new(&ael_dir)
-                .follow_root_links(false)
-                .follow_links(false)
-                .into_iter()
-                .filter_entry(|e| {
-                    e.depth() != 1 || e.file_name() != ".gen" || e.file_type().is_symlink()
-                })
-            {
-                let entry = entry.with_context(|| format!("walking `{}`", ael_dir.display()))?;
-                if entry.depth() == 0 {
-                    continue;
-                }
-                let rel_path = entry.path().strip_prefix(&ael_dir).unwrap_or(entry.path());
-                let rel = rel_path.to_string_lossy();
-                #[cfg(windows)]
-                let rel = rel.replace('\\', "/");
-                if entry.file_type().is_symlink()
-                    || rel_path.to_str().is_none()
-                    || !is_safe_relative_path(std::path::Path::new(&*rel))
-                {
-                    offending.insert(format!(".ael/{rel}"), None);
-                    continue;
-                }
-                if entry.file_type().is_dir() {
-                    continue;
-                }
-                if !expected.contains_key(&*rel) {
-                    let file = format!(".ael/{rel}");
-                    let current = dir.read_regular_file(&file)?;
-                    offending.insert(file, current);
-                }
+        for path in base.paths().chain(current.paths()) {
+            let (prior, now) = (base.file(path), current.file(path));
+            if prior.is_none() || prior != now {
+                offending.insert(format!(".ael/{path}"), (prior, now));
             }
         }
 
@@ -187,16 +119,14 @@ impl GitRepo<'_> {
         let matches_head = self.head_matcher(repo)?;
         offending
             .into_iter()
-            .map(|(path, current)| {
-                let prior = path.strip_prefix(".ael/").and_then(|rel| expected.get(rel));
-                let current = current.as_deref();
+            .map(|(path, (prior, current))| {
                 let state =
                     if (prior.is_some() || current.is_some()) && matches_head(&path, current)? {
                         "committed change"
                     } else {
                         "uncommitted edit"
                     };
-                let (line, summary) = change_summary(&path, prior.map(Vec::as_slice), current);
+                let (line, summary) = change_summary(&path, prior, current);
                 Ok(Diagnostic::new(
                     Rule::SpecReadonly,
                     format!("{state} to `{path}` (relative to `{display_rev}`): {summary}"),
@@ -208,11 +138,6 @@ impl GitRepo<'_> {
             })
             .collect()
     }
-}
-
-fn is_gen_rel(path: &str) -> bool {
-    let norm = path.trim_end_matches('/');
-    norm == ".gen" || norm.starts_with(".gen/")
 }
 
 fn change_summary(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> (u64, String) {

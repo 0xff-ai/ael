@@ -24,7 +24,7 @@ use ael_model::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
-use kcl_ast::ast::{ExternalPkg, Stmt};
+use kcl_ast::ast::ExternalPkg;
 use kcl_error::{Diagnostic as KclDiagnostic, Level as KclLevel, RenderedError};
 use kcl_parser::{ParseSession, load_program, parse_file_with_global_session};
 use kcl_runner::{ExecProgramArgs, execute};
@@ -34,14 +34,12 @@ use serde_json::Value;
 use crate::KclError;
 use crate::anchors::{add_missing_blocks, instrument_program};
 use crate::binds::{BindIndex, DecodedBinds, EvaluatedBind};
-use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
     ContextKind, DiscoveredChange, DiscoveredContext, RegimeField, SchemaHierarchy,
 };
 use crate::edge_args::{Declaration, EdgeArgumentIndex};
 use crate::extern_refs::{ExternRefIndex, declared_schemas};
-use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
     reject_if_symlink, write_if_changed,
@@ -228,13 +226,31 @@ pub fn load_workspace_with_timeout(repo_root: &Path, timeout: Duration) -> Resul
 }
 
 /// Compile an `.ael/` directory end-to-end into a [`Workspace`] within `AEL_KCL_TIMEOUT_MS`
-/// (30 seconds by default). Portable workspaces reuse a persistent cache unless `AEL_NO_CACHE=1`.
+/// (30 seconds by default). Reads and writes `.gen/` inside `ael_dir`, so pass a private copy when
+/// another process can write there.
 ///
 /// # Errors
 /// Returns an error if workspace compilation fails, or [`KclError::CompileTimeout`]
 /// if the wall-clock budget expires before the result is available.
 pub fn load_workspace_from_ael_dir(ael_dir: &Path) -> Result<Workspace> {
     crate::timeout::load(ael_dir, crate::timeout::default_timeout())
+}
+
+pub(crate) fn compile_dir(ael_dir: &Path) -> Result<Workspace> {
+    WorkspaceLayout::discover(ael_dir)?.compile()
+}
+
+/// Write the schemas that editors resolve `import ael` against into `<ael_dir>/.gen/`. Does nothing
+/// on a read-only filesystem.
+///
+/// # Errors
+/// Returns an error if `ael_dir` holds a symlink, an invalid `kcl.mod`, an unknown pack or a
+/// dependency outside `ael_dir`.
+pub fn prepare_for_editors(ael_dir: &Path) -> Result<()> {
+    match WorkspaceLayout::discover(ael_dir)?.prepare() {
+        Err(err) if !is_readonly_io(&err) => Err(err),
+        _ => Ok(()),
+    }
 }
 
 /// Load optional custom `[ael] ignore` globs from `<ael_dir>/kcl.mod` (empty when absent).
@@ -278,7 +294,7 @@ const CHANGES_SELECTOR: &str = "ael_changes";
 
 impl WorkspaceLayout {
     /// Compile this discovered workspace end-to-end through the 3-pass KCL pipeline.
-    pub(crate) fn compile(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
+    pub(crate) fn compile(self) -> Result<Workspace> {
         let mut layout = self;
         let settings = layout.manifest.take_index_settings()?;
         if layout.is_empty() {
@@ -291,14 +307,14 @@ impl WorkspaceLayout {
         // Reject unknown packs before preparing any generated packages.
         let packs = layout.manifest.enabled_packs()?;
         let root = layout.ael_dir.clone();
-        let mut ws = layout.compile_graph(snapshot)?;
+        let mut ws = layout.compile_graph()?;
         ws.packs = packs;
         ws.settings = settings;
         relativize_workspace_locs(&mut ws, &root);
         Ok(ws)
     }
 
-    fn compile_graph(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
+    fn compile_graph(self) -> Result<Workspace> {
         // Pass 1: Parse `.ael/ext/**/*.k` + live entity `.k` files once with `kcl-parser`,
         // and separately parse `.ael/changes/**/*.k` so import isolation covers every authored
         // file while keeping `change_files` out of Pass-1 live entity discovery.
@@ -316,24 +332,6 @@ impl WorkspaceLayout {
             .any(|d| d.rule == Rule::SpecImportIsolation)
         {
             return Ok(Workspace::from_diagnostics(diagnostics));
-        }
-
-        if let Some(snapshot) = &snapshot {
-            let mut explicit = self.manifest.dep_paths();
-            if !self.manifest.ael.packs.is_empty() {
-                explicit.insert("packs".into(), Path::new(".gen/packs"));
-            }
-            // Collectors and the embedded ontology import `ael` even in workspaces
-            // whose authored modules have no imports.
-            anyhow::ensure!(snapshot.vendor_empty || explicit.contains_key("ael"));
-            anyhow::ensure!(
-                !live_and_ext
-                    .modules
-                    .iter()
-                    .chain(&changes.modules)
-                    .any(|parsed| uses_ambient_kcl(parsed, &explicit, snapshot.vendor_empty)),
-                "non-portable KCL import"
-            );
         }
 
         let hierarchy = SchemaHierarchy::from_workspace_modules(
@@ -403,17 +401,7 @@ impl WorkspaceLayout {
                 .extend(hierarchy.files_importing_ext(&changes.modules, &self.ael_dir));
         }
 
-        if let Some(snapshot) = &snapshot {
-            // Keep the live compiler's editor packages and validation on a miss; skip when
-            // `.ael/` is mounted read-only.
-            if let Err(err) = snapshot.live.clone().prepare()
-                && !is_readonly_io(&err)
-            {
-                return Err(err);
-            }
-        }
-        let mut prepared = self.prepare()?;
-        prepared.portable = snapshot.is_some();
+        let prepared = self.prepare()?;
 
         // Pass 2: Evaluate live entity directories (excluding `.gen/**`, `ext/**`, `changes/**`).
         let mut bundle =
@@ -600,38 +588,6 @@ fn unused_regime_fields(declared: Vec<RegimeField>, entities: &[Entity]) -> Vec<
         .collect()
 }
 
-fn uses_ambient_kcl(
-    parsed: &ParsedModule,
-    explicit: &BTreeMap<String, &Path>,
-    vendor_empty: bool,
-) -> bool {
-    parsed.module.body.iter().any(|stmt| {
-        let Stmt::Import(import) = &stmt.node else {
-            return false;
-        };
-        let import_path = KclImportPath::new(import.path.node.as_str());
-        let Some(root) = import_path.root_package() else {
-            return !vendor_empty;
-        };
-        // Ambient KCL builtins can produce host/time-dependent output even when a local
-        // directory or `kcl.mod` dependency shares the same name (KCL resolves builtins first);
-        // unmapped packages fall back to KCL's ambient vendor directory when non-empty.
-        matches!(
-            root,
-            "manifests"
-                | "datetime"
-                | "yaml"
-                | "json"
-                | "crypto"
-                | "file"
-                | "template"
-                | "runtime"
-                | "net"
-                | "kcl_plugin"
-        ) || (!vendor_empty && !KCL_STDLIB_PACKAGES.contains(&root) && !explicit.contains_key(root))
-    })
-}
-
 enum KclExecOutput {
     Json(String),
     Diagnostics(Vec<Diagnostic>),
@@ -753,9 +709,8 @@ impl PreparedWorkspace {
         )]
         let sess = Arc::new(ParseSession::default());
         let mut opts = args.get_load_program_options();
-        if self.portable {
-            opts.vendor_dirs.clear();
-        }
+        // Packages in the user's KCL vendor directory are not part of `.ael/`.
+        opts.vendor_dirs.clear();
         let result =
             load_program(sess.clone(), &args.get_files(), Some(opts), None).and_then(|loaded| {
                 add_missing_blocks(&loaded.program);
@@ -1613,10 +1568,6 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     let Some(repo_root) = ael_dir.parent() else {
         return;
     };
-    relativize_workspace_locs_against(ws, repo_root);
-}
-
-pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &Path) {
     if let Some(sys) = ws.context.system.as_mut()
         && let Some(loc) = sys.loc.as_mut()
     {
@@ -1656,7 +1607,7 @@ pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &
 }
 
 /// True when `err` was caused by a permission-denied or read-only-filesystem write.
-pub(crate) fn is_readonly_io(err: &anyhow::Error) -> bool {
+fn is_readonly_io(err: &anyhow::Error) -> bool {
     err.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
@@ -1730,7 +1681,7 @@ ael.Component("core") {{
             fs::write(report.ael_dir.join("system.k"), spec).unwrap();
             let compile = || {
                 let layout = WorkspaceLayout::discover(&report.ael_dir).unwrap();
-                let ws = layout.compile(None).unwrap();
+                let ws = layout.compile().unwrap();
                 assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
                 assert_eq!(ws.graph.entities.len(), 1);
                 assert_eq!(ws.graph.impl_bindings.len(), 1);

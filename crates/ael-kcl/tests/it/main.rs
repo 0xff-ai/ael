@@ -4,7 +4,6 @@
 //! while preserving the module-qualified test symbol names anchored in `.ael/system.k`.
 
 mod binds;
-mod compile_cache;
 mod compiler_pipeline;
 mod context;
 mod edge_arguments;

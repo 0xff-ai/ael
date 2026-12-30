@@ -437,7 +437,7 @@ impl<'a> BoundWorkspace<'a> {
         self
     }
 
-    /// Use the pins of a revision, which has no `.ael/` directory to read them from.
+    /// Use pins that the caller already captured instead of reading them from the worktree.
     pub(crate) fn with_pins(mut self, pins: Option<Pinfile>) -> Self {
         self.pins = OnceLock::from(pins);
         self

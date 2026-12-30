@@ -37,10 +37,9 @@ use crate::ignore::collect_git_behavior_files;
 use crate::manifests::ManifestFacts;
 use crate::scan::{RepoScan, ScanOptions, render_scan_jsonl};
 pub use crate::session::cache::SharedEngineCache;
-use crate::session::cache::{
-    CheckCacheKey, CheckInputs, GitRevCache, LiveCache, SourceInputs, pins_digest,
-};
+use crate::session::cache::{CheckCacheKey, CheckInputs, GitRevCache, LiveCache, SourceInputs};
 use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
+use crate::spec_tree::SpecTree;
 use crate::vet::{VetOptions, VetReport};
 
 pub use self::reports::{
@@ -347,26 +346,22 @@ impl Engine {
                     return Ok(report);
                 }
             };
-        let cache_key = if prv_diags.is_empty() && !meta.has_active_changes {
-            pins_digest(&self.config.repo_root).map(|pins_digest| CheckCacheKey {
-                spec_fingerprint: meta.spec_fingerprint,
-                index_generation: meta.index_generation,
-                pins_digest,
-                base_oid: pinned_base.map(|oid| oid.as_str().to_owned()),
-                base_display: base.as_str().to_owned(),
-                strict: opts.strict,
-                allow_spec_edit: opts.allow_spec_edit,
-                incremental: opts.incremental,
-                review: opts.review,
-            })
-        } else {
-            None
-        };
+        let cache_key = (prv_diags.is_empty() && !meta.has_active_changes).then(|| CheckCacheKey {
+            spec: meta.spec,
+            index_generation: meta.index_generation,
+            base_oid: pinned_base.map(|oid| oid.as_str().to_owned()),
+            base_display: base.as_str().to_owned(),
+            strict: opts.strict,
+            allow_spec_edit: opts.allow_spec_edit,
+            incremental: opts.incremental,
+            review: opts.review,
+        });
         if let Some(key) = &cache_key
             && let Some(report) = self.live.cached_check(key)
         {
             return Ok(report);
         }
+        let pins = self.live.spec().pins();
         let CheckInputs {
             snapshot,
             workspace,
@@ -382,8 +377,8 @@ impl Engine {
             ownership,
             snapshot,
         )
-        .with_path_ignore(&config.exclude);
-        let pins = SpecDir::new(&self.config.repo_root).read_pins();
+        .with_path_ignore(&config.exclude)
+        .with_pins(pins.as_ref().ok().cloned().flatten());
         let (mut report, changed_files) = Self::evaluate_check_bound(
             &self.config.repo_root,
             &mut self.git_cache,
@@ -560,7 +555,9 @@ impl Engine {
         let snapshot = git
             .revision_check_snapshot(&repo, &root_tree, repo_files, &ws.graph, &index)
             .map_err(EngineError::Git)?;
-        let pins = GitRepo::read_check_pins_in_tree(&ael_tree);
+        let pins = SpecTree::read_commit(&repo, &ael_tree)
+            .map_err(EngineError::Git)?
+            .pins();
         let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot)
             .with_pins(pins.as_ref().ok().cloned().flatten());
 

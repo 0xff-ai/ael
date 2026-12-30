@@ -264,7 +264,6 @@ impl WorkspaceLayout {
             gen_dir,
             enabled_packs,
             deps,
-            portable: false,
         })
     }
 

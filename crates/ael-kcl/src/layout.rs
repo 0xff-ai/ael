@@ -58,7 +58,6 @@ pub(crate) struct PreparedWorkspace {
     pub(crate) gen_dir: PathBuf,
     pub(crate) enabled_packs: BTreeSet<PackId>,
     pub(crate) deps: BTreeMap<String, PathBuf>,
-    pub(crate) portable: bool,
 }
 
 /// Optional `[ael]` configuration section inside `<ael_dir>/kcl.mod`.
@@ -610,6 +609,19 @@ mod tests {
             })
             .collect();
         assert_eq!(live_rels, vec!["main.k", "system.k", "target/mod.k"]);
+    }
+
+    #[test]
+    fn malformed_experimental_gates_are_named_in_the_error() {
+        for gate in ["pack:bogus", "badgate", "lang:Rust", "lang:1x", "lang:"] {
+            let manifest: KclManifest =
+                toml::from_str(&format!("[ael]\nexperimental = [\"{gate}\"]")).unwrap();
+            let error = manifest.experimental_gates().unwrap_err().to_string();
+            assert!(
+                error.contains(gate) && error.contains("[ael] experimental"),
+                "{error}"
+            );
+        }
     }
 
     /// Loading a workspace fails for a symlinked `.ael/`, subdirectory or `.k` file.

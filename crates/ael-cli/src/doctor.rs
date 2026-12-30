@@ -122,7 +122,7 @@ pub(crate) fn run(
     // strictly read-only against the user's home directory.
     unsafe {
         std::env::set_var("KCL_PKG_PATH", scratch.path());
-        std::env::set_var("AEL_NO_CACHE", "1");
+        std::env::set_var("XDG_CACHE_HOME", scratch.path());
     }
     let kcl = kcl_check();
     let git = git_check(&root);

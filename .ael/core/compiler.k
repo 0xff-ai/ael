@@ -53,21 +53,21 @@ ael.Operation("load_workspace") {
     preserves = [ref.Invariant("package_isolation")]
     binds = [
         impl.Bind {
-            code = [impl.Symbol("load_workspace"), impl.Symbol("WorkspaceLayout::compile"), impl.Symbol("load_portable")]
+            code = [impl.Symbol("load_workspace"), impl.Symbol("WorkspaceLayout::compile")]
             verifiers = [
                 impl.Symbol("kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade")
-                impl.Symbol("cache_invalidates_on_sources_manifests_and_local_dependencies")
+                impl.Symbol("packages_in_the_kcl_vendor_directory_are_ignored")
             ]
-            gaps = [impl.Gap {reason = "Sequential edits cannot detect a cache entry compiled from different bytes during a concurrent save."}]
+            gaps = [impl.Gap {reason = "These fixtures declare no local dependency, so they would miss one that resolves to the wrong directory."}]
         }
     ]
 }
 
 ael.Decision("compile_snapshot") {
     title = "Compile the hashed inputs"
-    statement = "Eligible Unix cache misses compile a private snapshot of the workspace inputs used to derive the cache key."
-    rationale = "Reading files again by path could associate a later edit with an earlier digest and return it to unrelated sessions."
-    affects = [ref.Operation("load_workspace")]
+    statement = "The engine reads the authored files once, compiles a private copy of those bytes and stores the result by compiler version and Git tree ID, leaving out pins and generated schemas."
+    rationale = "Reading files again by path could associate a later edit with an earlier ID and return it to unrelated sessions. One ID serves the worktree, commits, the session and the stored results."
+    affects = [ref.Operation("load_workspace"), ref.Operation("refresh_inputs")]
     motivated_by = [ref.Requirement("deterministic_verification")]
 }
 
