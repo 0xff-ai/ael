@@ -25,12 +25,12 @@ const artifactSchema = z.discriminatedUnion('status', [
 ]);
 
 /** The fields of a `workflow_run` event payload that this script reads. */
-const EventPayload = z.object({
+export const EventPayload = z.object({
   workflow_run: z
     .object({
       head_sha: z.string().optional(),
       html_url: z.string().optional(),
-      pull_requests: z.array(z.object({ number: z.number() })).optional(),
+      pull_requests: z.array(z.object({ number: z.number() })).nullish(),
     })
     .optional(),
 });

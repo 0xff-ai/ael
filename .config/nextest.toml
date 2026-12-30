@@ -1,9 +1,14 @@
 # Repository configuration for `cargo-nextest` (`cargo nextest run --workspace`).
 experimental = ["setup-scripts"]
 
-# AEL keeps its files below `target/` instead of in the developer's state directory.
+# AEL keeps its files in a short per-checkout temp dir instead of the developer's state directory.
+# Keeping the path under /tmp avoids overflowing Unix domain socket SUN_LEN (104/108 bytes).
 [scripts.setup.test-state]
-command = 'sh -c "echo XDG_STATE_HOME=$PWD/target/test-state >> $NEXTEST_ENV"'
+command = [
+  "sh",
+  "-c",
+  'set -- $(printf "%s" "$PWD" | cksum); printf "XDG_STATE_HOME=/tmp/ael-ts-%s-%s\n" "$(id -u)" "$1" >> "$NEXTEST_ENV"',
+]
 
 [[profile.default.scripts]]
 platform = "cfg(unix)"

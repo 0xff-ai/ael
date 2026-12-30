@@ -434,7 +434,17 @@ fn component_symbol_ambiguity_requires_qualification_while_operation_uses_owned_
             bind_symbols(EntityKind::Operation, "op", &["run", "helper"]),
         ],
     );
-    let diags = BoundWorkspace::in_memory(&g, &idx).verify_anchors();
+    let bound = BoundWorkspace::in_memory(&g, &idx);
+    assert!(matches!(
+        bound
+            .resolve_symbol_for(
+                &EntityKey::new(EntityKind::Component, "a"),
+                &SymbolRef::new("run")
+            )
+            .0,
+        AnchorResolution::Ambiguous
+    ));
+    let diags = bound.verify_anchors();
     let [broken] = diags.as_slice() else {
         panic!("{diags:?}");
     };

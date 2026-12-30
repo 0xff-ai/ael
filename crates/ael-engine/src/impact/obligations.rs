@@ -79,7 +79,10 @@ impl SnapshotBindings {
                                 resolved: true,
                                 non_callable_type: !span.kind().is_callable(),
                                 pin_state: crate::drift::pin::compare_code_symbol_pin(
-                                    pin, entity, span,
+                                    bound.graph(),
+                                    pin,
+                                    entity,
+                                    span,
                                 ),
                             },
                             false,
@@ -143,7 +146,10 @@ impl SnapshotBindings {
                             },
                             resolved: true,
                             pin_state: crate::drift::pin::compare_verifier_symbol_pin(
-                                pin, entity, span,
+                                bound.graph(),
+                                pin,
+                                entity,
+                                span,
                             ),
                         }
                     }

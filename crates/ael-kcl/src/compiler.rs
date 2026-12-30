@@ -249,7 +249,11 @@ pub(crate) fn compile_dir(ael_dir: &Path) -> Result<Workspace> {
 /// Returns an error if `ael_dir` holds a symlink, an invalid `kcl.mod`, an unknown pack or a
 /// dependency outside `ael_dir`.
 pub fn prepare_for_editors(ael_dir: &Path) -> Result<()> {
-    match WorkspaceLayout::discover(ael_dir)?.prepare() {
+    let layout = WorkspaceLayout::discover(ael_dir)?;
+    if layout.is_empty() {
+        return Ok(());
+    }
+    match layout.prepare() {
         Err(err) if !is_readonly_io(&err) => Err(err),
         _ => Ok(()),
     }

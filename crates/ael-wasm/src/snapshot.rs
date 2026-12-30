@@ -175,7 +175,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
                 if let Some(file) = projection
                     .pins
                     .as_ref()
-                    .and_then(|pins| pins.entities.get(&entity.key)?.code_file(sym))
+                    .and_then(|pins| pins.entry_for(&entity.key, &ws.graph)?.code_file(sym))
                 {
                     bindings_by_file
                         .entry(file)
@@ -357,7 +357,11 @@ impl SnapshotProjection<'_> {
         verifier: &'v VerifierRef,
     ) -> Option<&'v str> {
         match verifier {
-            VerifierRef::Symbol(sym) => self.pins.as_ref()?.entities.get(owner)?.verifier_file(sym),
+            VerifierRef::Symbol(sym) => self
+                .pins
+                .as_ref()?
+                .entry_for(owner, &self.ws.graph)?
+                .verifier_file(sym),
             VerifierRef::File(_) => verifier.file_path(),
         }
     }

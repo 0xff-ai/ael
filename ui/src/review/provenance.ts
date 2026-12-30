@@ -57,11 +57,14 @@ export function historySummary(rows: readonly ProvenanceRow[]): HistorySummary {
   for (const row of rows) {
     tally.set(row.commit.event, (tally.get(row.commit.event) ?? 0) + 1);
   }
+  const latestDate = first === undefined || first.date === '' ? undefined : first.date;
+  const latestAuthor =
+    first === undefined || first.commit.author === '' ? undefined : first.commit.author;
   return {
-    latest: first && {
-      date: first.date === '' ? undefined : first.date,
-      author: first.commit.author === '' ? undefined : first.commit.author,
-    },
+    latest:
+      latestDate !== undefined || latestAuthor !== undefined
+        ? { date: latestDate, author: latestAuthor }
+        : undefined,
     events: EVENTS.flatMap((event) => {
       const count = tally.get(event);
       return count === undefined ? [] : [[event, count] as [ProvenanceEvent, number]];

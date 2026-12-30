@@ -2300,6 +2300,140 @@ fn id_overrides_and_reserved_prefixes_are_rejected() {
 }
 
 #[test]
+fn multilevel_and_conditional_subclasses_seal_ids() {
+    let valid = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/kinds.k
+            import ael
+            schema Service[slug: str](ael.Component):
+                id = "svc_${slug}"
+            schema SubService[slug: str](Service):
+                tier?: str
+            schema Conditional[slug: str](ael.Component):
+                if slug.startswith("svc_"):
+                    id = slug
+                else:
+                    id = "svc_${slug}"
+            schema Suffixed[slug: str](Service):
+                id = "${id}_v2"
+
+            //- .ael/system.k
+            import ext.kinds
+            kinds.SubService("api") { title = "API", statement = "Serves.", tier = "edge" }
+            kinds.Conditional("worker") { title = "Worker", statement = "Runs." }
+            kinds.Conditional("svc_cron") { title = "Cron", statement = "Schedules." }
+            kinds.Suffixed("billing") { title = "Billing", statement = "Bills." }
+        "#,
+    );
+    let ws = load_workspace(valid.root()).unwrap();
+    assert!(
+        ws.graph.diagnostics.is_empty(),
+        "{:?}",
+        ws.graph.diagnostics
+    );
+    for id in [
+        "component.svc_api",
+        "component.svc_worker",
+        "component.svc_cron",
+        "component.svc_billing_v2",
+    ] {
+        assert!(
+            ws.graph
+                .entities
+                .contains_key(&id.parse::<EntityKey>().unwrap()),
+            "missing {id}"
+        );
+    }
+
+    check(
+        r#"
+            //- .ael/ext/kinds.k
+            import ael
+            schema Service[slug: str](ael.Component):
+                id = "svc_${slug}"
+            schema SubService[slug: str](Service):
+                tier?: str
+
+            //- .ael/system.k
+            import ael
+            import ext.kinds
+            kinds.SubService("api") {
+                id = "other" # error: spec/schema cannot override `id` on `kinds.SubService`
+                title = "API", statement = "Serves."
+            }
+            _cfg = { id = "spoof", title = "S", statement = "S." }
+            ael.Component { **_cfg } # error: spec/schema `ael.Component` requires an entity id constructor argument
+            _dict = { "__ael_ctor_id": "y" for _ in [1] } # error: spec/schema reserved `__ael_` prefix
+        "#,
+    );
+}
+
+#[test]
+fn single_file_relative_private_schema_and_elif_waiver_discovery() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/a.k
+            import ael
+            schema _Base(ael.Regime):
+                unused_a?: [str]
+            schema Svc[slug: str](ael.Component):
+                id = "svc_${slug}"
+
+            //- .ael/ext/b.k
+            schema Foo(_Base):
+                local_field?: [str]
+            schema _Base:
+                other?: str
+
+            //- .ael/sub/helpers.k
+            import ael
+            schema LocalComp[slug: str](ael.Component):
+                id = "local_${slug}"
+
+            //- .ael/sub/main.k
+            import .helpers
+            import ext.a
+            helpers.LocalComp("one") { title = "One", statement = "One." }
+            a.Svc("two") { title = "Two", statement = "Two." }
+
+            //- .ael/system.k
+            import ext
+            ext.Svc("three") { title = "Three", statement = "Three." }
+
+            //- .ael/changes/c.k
+            import ael.change
+            import ael.ref
+            _mode = 2
+            change.Change("c") {
+                title = "C", statement = "C.", rationale = "R."
+                waivers = [
+                    if _mode == 1:
+                        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("svc_two")], reason = "r1" }
+                    elif _mode == 2:
+                        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("missing_comp")], reason = "r2" }
+                    else:
+                        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("svc_three")], reason = "r3" }
+                ]
+            }
+        "#,
+    );
+    let ws = load_workspace(repo.root()).unwrap();
+    assert!(
+        !ws.graph
+            .diagnostics
+            .iter()
+            .any(|d| d.rule == Rule::LintUnusedRegimeField && d.message.contains("local_field"))
+    );
+    let diag = ws
+        .graph
+        .diagnostics
+        .iter()
+        .find(|d| d.message.contains("missing_comp"))
+        .unwrap();
+    assert_eq!(diag.loc.as_ref().map(|l| l.line), Some(10));
+}
+
+#[test]
 fn generated_entities_get_exact_file_and_line_provenance() {
     let repo = TestRepo::from_fixture(
         r#"

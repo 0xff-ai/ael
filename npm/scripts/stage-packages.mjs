@@ -17,7 +17,7 @@ export function rewriteReadme(content, version) {
   const rawAssetsBase = `https://raw.githubusercontent.com/0xff-ai/ael/v${version}/assets/`;
   const blobBase = `https://github.com/0xff-ai/ael/blob/v${version}/`;
   return content
-    .replaceAll(/(src(?:set)?="|href=")assets\//g, `$1${rawAssetsBase}`)
+    .replaceAll(/(src(?:set)?="|href="|\]\()(?:\.\/)?assets\//g, `$1${rawAssetsBase}`)
     .replaceAll(/(\]\(|href=")(?!https?:|#|mailto:|[)"])(?:\.\/)?/g, `$1${blobBase}`);
 }
 

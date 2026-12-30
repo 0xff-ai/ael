@@ -103,6 +103,7 @@ public class Suite {
     [TestCase(1)] public void NunitCase(int n) {}
     [TestCaseSource(nameof(Rows))] public void NunitSource(int n) {}
     [TestOf(typeof(Suite))] public void NunitTestOf() {}
+    [Test, TestOf(typeof(Suite))] public void NunitTestWithTestOf() {}
     [TestMethod] public void MsTest() {}
     [DataTestMethod, DataRow(1)] public void MsTestData(int n) {}
     [DataTestMethodAttribute] public void MsTestLongName(int n) {}
@@ -114,5 +115,5 @@ public class Suite {
         .filter(|s| s.kind() == Method && !s.is_test())
         .map(|s| s.qualified.as_str())
         .collect();
-    assert_eq!(production, ["Suite::Production"]);
+    assert_eq!(production, ["Suite::NunitTestOf", "Suite::Production"]);
 }

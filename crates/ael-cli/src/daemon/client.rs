@@ -68,7 +68,14 @@ impl DaemonPaths {
     }
 
     pub(crate) fn create_dir(&self) -> Result<()> {
-        create_dir(&self.dir).with_context(|| format!("creating {}", self.dir.display()))
+        create_dir(&self.dir).with_context(|| format!("creating {}", self.dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("setting permissions on {}", self.dir.display()))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn dir(&self) -> &Path {
@@ -128,9 +135,23 @@ impl DaemonClient {
     /// Whether a process has the socket open, even one that does not answer. Unlike the recorded
     /// PID, this cannot match an unrelated process after a crash or a reboot.
     async fn is_listening(&self) -> bool {
-        let connected = timeout(PROBE_TIMEOUT, connect(&self.socket)).await;
-        !matches!(connected, Ok(Err(error))
-            if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused))
+        #[cfg(unix)]
+        if fs::symlink_metadata(&self.socket)
+            .is_ok_and(|meta| !std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()))
+        {
+            return false;
+        }
+        !matches!(
+            timeout(PROBE_TIMEOUT, connect(&self.socket)).await,
+            Ok(Err(error))
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound
+                        | ErrorKind::ConnectionRefused
+                        | ErrorKind::InvalidInput
+                        | ErrorKind::AddrNotAvailable
+                )
+        )
     }
 
     pub(crate) async fn health(&self) -> Result<DaemonInfo> {
@@ -350,13 +371,28 @@ pub(crate) async fn delete_unused_daemon_dirs(current: DaemonPaths) {
     let daemons = current.dir.parent().map(fs::read_dir);
     for entry in daemons.into_iter().flatten().flatten().flatten() {
         let paths = DaemonPaths { dir: entry.path() };
-        let locked = || File::open(paths.lock()).is_ok_and(|lock| lock.try_lock().is_err());
-        if unused_for(&paths.dir) > Some(UNUSED_DIR_LIMIT)
-            && !DaemonClient::new(paths.socket()).is_listening().await
-            && !locked()
-        {
-            let _ = fs::remove_dir_all(&paths.dir);
+        if paths.dir == current.dir || unused_for(&paths.dir) <= Some(UNUSED_DIR_LIMIT) {
+            continue;
         }
+        // Hold the startup lock across the liveness check and removal so a concurrent
+        // `acquire_daemon` cannot spawn a server inside a directory being deleted.
+        let Ok(lock) = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(paths.lock())
+        else {
+            continue;
+        };
+        if lock.try_lock().is_err() || DaemonClient::new(paths.socket()).is_listening().await {
+            continue;
+        }
+        #[cfg(windows)]
+        drop(lock);
+        let _ = fs::remove_dir_all(&paths.dir);
+        #[cfg(unix)]
+        drop(lock);
     }
 }
 

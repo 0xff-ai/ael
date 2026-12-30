@@ -75,12 +75,15 @@ for (const file of files.filter(isUi)) {
 const findings: string[] = [];
 for (const file of files.filter(isTest)) {
   const source = readFileSync(file, 'utf8');
-  /** The names of the calls that enclose the current node, innermost last. */
-  const calls: string[] = [];
+  /** The calls that enclose the current node, innermost last, with where their arguments begin. */
+  const calls: { name: string; argsStart: number }[] = [];
   new Visitor({
     CallExpression: ({ callee }) => {
       const isNamed = callee.type === 'MemberExpression' && !callee.computed;
-      calls.push(isNamed && callee.property.type === 'Identifier' ? callee.property.name : '');
+      calls.push({
+        name: isNamed && callee.property.type === 'Identifier' ? callee.property.name : '',
+        argsStart: callee.end,
+      });
     },
     'CallExpression:exit': () => {
       calls.pop();
@@ -91,9 +94,10 @@ for (const file of files.filter(isTest)) {
         return;
       }
       const expected = normalize(raw);
+      const active = calls.filter((call) => node.start >= call.argsStart);
       const compared =
-        calls.some((call) => PAGE_CALLS.includes(call)) ||
-        (expected.includes(' ') && calls.some((call) => VALUE_CALLS.includes(call)));
+        active.some((call) => PAGE_CALLS.includes(call.name)) ||
+        (expected.includes(' ') && active.some((call) => VALUE_CALLS.includes(call.name)));
       const match = compared && copySource.entries().find(([copy]) => overlaps(copy, expected));
       if (match) {
         const line = source.slice(0, node.start).split('\n').length;

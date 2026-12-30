@@ -410,9 +410,10 @@ use ael_engine::spec_fs::windows::{open_file, pin_directory};
 
 #[cfg(windows)]
 pub(crate) fn directory_lock(dir: &Path) -> Result<File> {
-    let paths = crate::daemon::client::DaemonPaths::new(dir)?;
-    paths.create_dir()?;
-    let file = open_file(&paths.dir().join("config.lock"), true)?;
+    let hash = blake3::hash(dir.as_os_str().as_encoded_bytes()).to_hex();
+    let locks_dir = ael_engine::state_dir::state_dir()?.join("locks");
+    ael_engine::state_dir::create_dir(&locks_dir)?;
+    let file = open_file(&locks_dir.join(format!("{}.lock", &hash[..16])), true)?;
     file.lock()?;
     Ok(file)
 }

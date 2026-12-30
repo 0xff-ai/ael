@@ -340,7 +340,6 @@ fn has_test_attribute(node: Node<'_>, source: &str) -> bool {
                             | "TestCaseSource"
                             | "TestMethod"
                             | "DataTestMethod"
-                            | "TestOf"
                     )
                 })
         })

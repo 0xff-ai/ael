@@ -13,7 +13,7 @@ use crate::render::{
     format_component_use_inline, format_direct_and_transitive, holds_in_detail, kind_label,
     owner_tag, tradeoff_details,
 };
-use ael_engine::{AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
+use ael_engine::{AnchorBindingKind, AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
 use ael_model::views::{CodeSnippet, OperationFootprint, ResolvedAnchor};
 
 fn shared_claims(env: &ContextEnvelope) -> BTreeSet<&EntityKey> {
@@ -287,15 +287,11 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     let mut related_anchors: Vec<&ResolvedAnchor> = env
         .resolved_anchors
         .iter()
-        .filter(|a| a.pinned != Some(AnchorPinKind::Verifier))
+        .filter(|a| a.kind == AnchorBindingKind::Code)
         .collect();
     related_anchors.sort_by_key(|a| {
         let root_rank = u8::from(!root_set.contains(&a.entity));
-        let pin_rank = match a.pinned {
-            Some(AnchorPinKind::Signature) => 0u8,
-            None => 1,
-            Some(AnchorPinKind::Verifier) => 2,
-        };
+        let pin_rank = u8::from(a.pinned != Some(AnchorPinKind::Signature));
         (root_rank, pin_rank, &a.file, a.start_line, &a.anchor)
     });
     let shown_has_pinned = related_anchors.iter().any(|a| a.pinned.is_some())
@@ -769,7 +765,11 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
 
     // Index all resolved verifier anchors by (entity, anchor).
     let mut resolved_lookup: BTreeMap<(&EntityKey, &str), Vec<&ResolvedAnchor>> = BTreeMap::new();
-    for a in &env.resolved_anchors {
+    for a in env
+        .resolved_anchors
+        .iter()
+        .filter(|a| a.kind == AnchorBindingKind::Verifier)
+    {
         resolved_lookup
             .entry((&a.entity, a.anchor.as_str()))
             .or_default()

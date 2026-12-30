@@ -4,9 +4,10 @@
 use std::fs;
 
 use ael_engine::{
-    DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, PINS_REL_PATH, ProvenanceEvent,
+    DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, Engine, EngineConfig, GitRev, PINS_REL_PATH,
+    ProvenanceEvent,
 };
-use ael_model::{AgentDiagnostic, Rule, Severity};
+use ael_model::{AgentDiagnostic, PinState, Rule, Severity};
 use ael_testkit::{TestRepo, kcl};
 
 use crate::{accepted_opts, open_engine};
@@ -150,6 +151,51 @@ fn pin_lists_a_signature_that_changed_under_an_old_key() {
         .partition(|item| item.contains("renamed to"));
     assert_eq!((renamed.len(), changed.len()), (2, 1), "{delta:?}");
     assert!(changed[0].contains("operation.run"), "{delta:?}");
+}
+
+#[test]
+fn diff_and_contract_match_legacy_owner_qualified_pin_keys() {
+    let (repo, _) = repo_with_old_pins();
+    let mut engine = open_engine(&repo);
+
+    let [before_contract] = crate::index_config::contracts(&mut engine, ["src/lib.rs"]);
+    let before_run = before_contract
+        .anchors
+        .iter()
+        .find(|a| a.symbol.ends_with("run"))
+        .expect("run anchor");
+    assert_eq!(before_run.pin_state, PinState::Match);
+
+    repo.write("src/lib.rs", &LIB.replace("x: i32", "x: i64"));
+    let mut engine = open_engine(&repo);
+
+    let [after_contract] = crate::index_config::contracts(&mut engine, ["src/lib.rs"]);
+    let after_run = after_contract
+        .anchors
+        .iter()
+        .find(|a| a.symbol.ends_with("run"))
+        .expect("run anchor");
+    assert_eq!(after_run.pin_state, PinState::SignatureChanged);
+
+    let diff = engine.diff(&GitRev::head(), &DiffTarget::Worktree).unwrap();
+    assert!(
+        diff.drift_findings
+            .iter()
+            .any(|d| d.rule == Rule::DriftSignatureChanged
+                && d.entity
+                    .as_ref()
+                    .is_some_and(|e| e.to_string() == "operation.run")),
+        "{:#?}",
+        diff.drift_findings
+    );
+    assert!(
+        !diff
+            .pinned_changes
+            .iter()
+            .any(|c| c.entity.to_string() == "operation.core::run"),
+        "legacy base pin key must normalize instead of reporting removed/repointed: {:#?}",
+        diff.pinned_changes
+    );
 }
 
 #[test]

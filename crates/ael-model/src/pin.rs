@@ -65,11 +65,19 @@ pub struct Pinfile {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WirePinfile {
     #[serde(default = "default_pin_scheme")]
     scheme: u32,
     #[serde(default)]
     entities: BTreeMap<String, WirePinnedEntity>,
+}
+
+fn deserialize_present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    let _ = serde::de::IgnoredAny::deserialize(deserializer)?;
+    Ok(true)
 }
 
 #[derive(Deserialize)]
@@ -81,8 +89,8 @@ struct WirePinnedEntity {
     verifier_files: BTreeMap<String, PinnedFile>,
     #[serde(default)]
     verifier_symbols: BTreeMap<String, PinnedSymbol>,
-    #[serde(default)]
-    labels: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    labels: bool,
 }
 
 fn parse_pin_key(key: &str) -> Result<(&str, &str), ModelParseError> {
@@ -114,7 +122,7 @@ impl TryFrom<WirePinfile> for Pinfile {
             },
         ) in wire.entities
         {
-            let has_labels = labels.is_some();
+            let has_labels = labels;
             let entry = PinnedEntity {
                 signatures,
                 verifier_files,

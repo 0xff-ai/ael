@@ -16,6 +16,9 @@ describe('relationGroups', () => {
         const groups = relationGroups(detail);
         for (const group of groups) {
           expect(group.id).toBe(`${group.dir}.${group.rel}`);
+          expect(group.verb).toBe(
+            group.dir === 'in' ? relationPhrase(group.rel) : activeVerb(group.rel),
+          );
         }
         const shown = groups.flatMap((g) => g.refs.map((k) => `${g.id} ${keyOf(k)}`));
         const edges = new Set([
@@ -31,6 +34,7 @@ describe('relationGroups', () => {
     for (const rel of CORE_EDGE_RELS) {
       expect(activeVerb(rel), rel).not.toBe(relationPhrase(rel));
     }
+    expect(activeVerb('owner')).not.toBe(relationPhrase('owner'));
   });
 });
 

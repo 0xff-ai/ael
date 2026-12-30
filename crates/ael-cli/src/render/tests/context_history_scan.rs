@@ -1554,4 +1554,111 @@ fn scan_and_vet_render_path_missing_and_past_end_notices_cleanly() {
         &["The offset is past the end of this section (1 item total)."],
         &["## Component cohesion", "| Component |"],
     );
+
+    // Past-end pagination suppresses sibling coverage subsections and orphan cycle subsections.
+    let (_cycle_repo, mut cycle_engine) = engine_with(
+        &kcl(r#"
+            ael.Component("a") {
+                title = "A"
+                statement = "Owns a."
+                binds = [impl.Bind { code = [impl.Glob("src/a/**"), impl.Glob("src/shared/**")] }]
+            }
+            ael.Component("b") {
+                title = "B"
+                statement = "Owns b."
+                binds = [impl.Bind { code = [impl.Glob("src/b/**"), impl.Glob("src/shared/**")] }]
+            }
+        "#),
+        &[
+            (
+                "src/a/mod.rs",
+                "use crate::b::b_fn;\npub fn a_fn() { b_fn(); }\n",
+            ),
+            (
+                "src/b/mod.rs",
+                "use crate::a::a_fn;\npub fn b_fn() { a_fn(); }\n",
+            ),
+            ("src/shared/common.rs", "pub fn shared() {}\n"),
+            ("src/loose/orphan.rs", "pub fn orphan() {}\n"),
+        ],
+    );
+    for (section, expected_total) in [("coverage", 1), ("multi-owned", 1), ("cohesion", 2)] {
+        let report = cycle_engine
+            .vet(&ael_engine::VetOptions {
+                section: Some(section.to_owned()),
+                offset: 99,
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        let md = render::vet(&report, false);
+        let noun = if expected_total == 1 { "item" } else { "items" };
+        assert_md(
+            &md,
+            &[&format!(
+                "The offset is past the end of this section ({expected_total} {noun} total)."
+            )],
+            &[
+                "## Coverage",
+                "### Unowned files",
+                "### Multi-owned files",
+                "## Component cohesion",
+                "### Declared-component import cycles",
+            ],
+        );
+    }
+}
+
+#[test]
+fn context_separates_unpinned_verifiers_from_code_anchors_by_binding_kind() {
+    let (_repo, mut engine) = engine_with(
+        &kcl(r#"
+            ael.Component("core") {
+                title = "Core"
+                statement = "Owns core."
+                binds = [impl.Bind { code = [impl.Glob("src/**")] }]
+            }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Run"
+                statement = "Runs a job."
+                binds = [
+                    impl.Bind {
+                        code = [impl.Symbol("run")]
+                        verifiers = [impl.Symbol("test_run"), impl.Symbol("run")]
+                    }
+                ]
+            }
+        "#),
+        &[
+            ("src/lib.rs", "pub fn run() {}\n"),
+            (
+                "tests/spec.rs",
+                "#[test]\nfn test_run() {}\n\n#[test]\nfn run() {}\n",
+            ),
+        ],
+    );
+    // Deliberately unpinned so both resolved anchors have `pinned == None`.
+    // `test_run` resolves as a verifier (`tests/spec.rs`) and must stay out of code anchors;
+    // `run` resolves as code (`src/lib.rs`) while its verifier is ambiguous, so `src/lib.rs`
+    // must not be attached to `symbol:run` under `Verify after editing`.
+    let env = inspect(&mut engine, &["operation.run"], ContextOptions::default());
+    let md = render::context(&env);
+    let (verify_section, anchors_section) = md
+        .split_once("## Anchors & behavior")
+        .expect("both sections rendered");
+    assert_md(
+        verify_section,
+        &[
+            "## Verify after editing",
+            "`symbol:test_run` (`tests/spec.rs:2-2`)",
+            "- `symbol:run` — verifies `operation.run`",
+        ],
+        &["src/lib.rs"],
+    );
+    assert_md(
+        anchors_section,
+        &["`run` (`operation.run`) → `src/lib.rs:1-1`"],
+        &["tests/spec.rs", "test_run"],
+    );
 }

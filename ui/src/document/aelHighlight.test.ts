@@ -253,6 +253,26 @@ describe('analyzeAelLines', () => {
     expect(meta[1]?.blockStart).toBe(false);
     expect(meta[4]?.blockStart).toBe(true);
   });
+
+  it('ignores ref and impl calls embedded inside string literals', () => {
+    const meta = analyzeAelLines([
+      'ael.Component("api") {',
+      "    statement = \"See ref.Component('wal') and impl.File('src/wal.rs').\"",
+      '    forbids = [',
+      '        ref.Component(',
+      '            "ui", reason = "Do not call ref.Component(\'wal\') here."',
+      '        )',
+      '    ]',
+      '    uses = [ref.Component("wal")]',
+      '}',
+    ]);
+    expect(meta[1]?.links.size).toBe(0);
+    expect(meta[4]?.forbid).toBe(false);
+    expect(meta[4]?.links.size).toBe(0);
+    expect([...(meta[7]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.wal' },
+    ]);
+  });
 });
 
 describe('leadingSpaces', () => {

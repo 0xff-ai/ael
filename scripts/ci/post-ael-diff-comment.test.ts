@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { COMMENT_MARKER, formatDiffComment } from './post-ael-diff-comment.ts';
+import { COMMENT_MARKER, EventPayload, formatDiffComment } from './post-ael-diff-comment.ts';
 
 const clean = { status: 'clean', exitCode: 0 };
 const previous = `${COMMENT_MARKER}\nwarning`;
@@ -55,4 +55,15 @@ test('untrusted artifact markup cannot introduce links, mentions or another mark
     const artifact = { status: 'review', exitCode: 0, body: `${COMMENT_MARKER}\n${payload}` };
     expect(render(artifact, previous)).toBeUndefined();
   }
+});
+
+test('workflow_run payload accepts null pull_requests', () => {
+  const parsed = EventPayload.parse({
+    workflow_run: {
+      head_sha: 'abc',
+      html_url: 'https://github.com/org/repo/actions/runs/1',
+      pull_requests: null,
+    },
+  });
+  expect(parsed.workflow_run?.pull_requests).toBeNull();
 });

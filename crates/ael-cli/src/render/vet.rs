@@ -112,6 +112,18 @@ impl VetTemplate<'_> {
         self.show("coverage") || self.show("multi-owned")
     }
 
+    fn show_unowned(&self) -> bool {
+        self.show("coverage") && !self.report.unowned_prefixes.items.is_empty()
+    }
+
+    fn show_multi_owned(&self) -> bool {
+        self.show("multi-owned") && !self.report.multi_owned.items.is_empty()
+    }
+
+    fn has_past_end(&self) -> bool {
+        self.report.selected_section_past_end().is_some()
+    }
+
     fn section_command(&self, section: &str) -> String {
         let mut cmd = format!("ael vet --section {section}");
         for component in &self.report.focus_components {

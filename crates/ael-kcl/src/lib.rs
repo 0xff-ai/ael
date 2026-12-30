@@ -25,7 +25,7 @@ pub use compiler::{
     load_ignore_patterns, load_workspace, load_workspace_from_ael_dir, load_workspace_with_timeout,
     prepare_for_editors, render_manifest,
 };
-pub use layout::KclManifest;
+pub use layout::{KclManifest, is_redirect};
 pub use schema_doc::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
     OntologyReference, SchemaDoc, TypeAliasDoc, load_ontology_reference,
