@@ -1,4 +1,4 @@
-// `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on-breaking`
+// `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on=breaking`
 // prints, in its tiers and order: Gate, Breaking changes, Contract text changed, Pinned changes,
 // Active changes, then semantic changes, impacted invariants and decisions,
 // and code reconciliation & drift. HEAD → worktree by default: what an agent hands over for
@@ -11,13 +11,12 @@ import type { ReactNode } from 'react';
 import { checkQuery, renderedDiffQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { DiffReport } from '../../ael/schema';
 import { carried, type ShellSearch, shellSearch } from '../../ael/search';
-import { CapsLabel } from '../../atoms';
+import { CapsLabel, ErrorMessage } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
 import { ChangeEnvelope, StatusPlate } from '../../review';
 import { MarkdownView } from '../../review/MarkdownView';
 import { Document, DocumentRow, SubjectHeader, useSetSearch } from '../document';
-import { ErrorMessage } from '../states';
 import { revisionItems, withCurrent } from './revisions';
 
 const WORKTREE = 'worktree';
@@ -182,11 +181,20 @@ function Ruled({ label, children }: { label: string; children: ReactNode }) {
 /** The handoff: the check against the same base, its verdict and link. */
 function Handoff({ ws, base }: { ws: string; base: string }) {
   const run = { base: base === 'HEAD' ? undefined : base };
-  const check = useQuery(checkQuery(ws, run)).data;
+  const { data: check, error } = useQuery(checkQuery(ws, run));
   return (
     <Ruled label="Handoff">
       <div className="flex flex-col gap-2">
-        {check !== undefined && <StatusPlate check={check} />}
+        {check !== undefined ? (
+          <StatusPlate check={check} />
+        ) : (
+          error !== null && (
+            <div className="flex flex-col gap-1.5">
+              <p className="t-body">Could not run the check.</p>
+              <ErrorMessage error={error} />
+            </div>
+          )
+        )}
         <Link
           to="/w/$ws/check"
           params={{ ws }}

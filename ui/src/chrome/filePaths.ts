@@ -4,15 +4,16 @@
 import type { GitStatusEntry } from '@pierre/trees';
 import { keyOf } from '../ael/keys';
 import type { DiffMark } from '../ael/marks';
+import { isGlobPattern } from '../ael/paths';
 import type { AgentDiagnostic, RepoScan, ResolvedAnchor, ShowEntityDetail } from '../ael/schema';
 
-/** Characters that make a path a glob, which names many files and is no row of its own. */
-const GLOB = /[*?[\]{}]/;
-
-/** A workspace-relative file path, or null for a glob, a directory or an absolute path. */
+/**
+ * An exact workspace-relative file path, or null for a directory or an absolute path. Brackets are
+ * ordinary characters in one (`app/[id]/page.tsx`): only the caller knows a path from a pattern.
+ */
 export function filePath(raw: string): string | null {
   const path = raw.trim().replace(/^(\.\/)+/, '');
-  if (path === '' || path.endsWith('/') || path.startsWith('/') || GLOB.test(path)) return null;
+  if (path === '' || path.endsWith('/') || path.startsWith('/')) return null;
   // A qualified symbol (`crate::module::test`) names code, not a file.
   if (path.includes('::')) return null;
   if (path.split('/').some((part) => part === '' || part === '.' || part === '..')) return null;
@@ -22,7 +23,9 @@ export function filePath(raw: string): string | null {
 /** A file named by a binding target, or none when the target names symbols or packages. */
 function refFiles(r: { kind: string; path?: string; pattern?: string }): string[] {
   if (r.kind === 'file') return r.path === undefined ? [] : [r.path];
-  if (r.kind === 'glob') return r.pattern === undefined ? [] : [r.pattern];
+  if (r.kind === 'glob') {
+    return r.pattern === undefined || isGlobPattern(r.pattern) ? [] : [r.pattern];
+  }
   return [];
 }
 

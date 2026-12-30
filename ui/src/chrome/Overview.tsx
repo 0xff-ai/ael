@@ -5,7 +5,7 @@ import type { Graph } from '../ael/graph';
 import { keyOf, LAYER_ORDER, type Layer, layerOf } from '../ael/keys';
 import type { CheckReport, MapComponent, MapReport } from '../ael/schema';
 import { atDocument, carried, shellSearch } from '../ael/search';
-import { CapsLabel, FileLink, useScope } from '../atoms';
+import { CapsLabel, ErrorMessage, FileLink, useScope } from '../atoms';
 import { BoundaryMatrix } from '../diagrams';
 import { TONE } from '../reading/tone';
 import { ContextView, CoverageMeter, StatusPlate } from '../review';
@@ -22,11 +22,14 @@ export function Overview({
   graph,
   map,
   check,
+  checkError,
 }: {
   graph: Graph;
   map: MapReport;
   /** Absent while loading. */
   check?: CheckReport;
+  /** Present when the background check failed. */
+  checkError?: unknown;
 }) {
   const roots = map.components.filter((c) => c.parent == null);
   const stubs = (components: readonly MapComponent[]) =>
@@ -40,7 +43,7 @@ export function Overview({
           {owns.length > 0 && (
             <span className="flex min-w-0 flex-wrap gap-x-3 pl-6 sm:pl-0">
               {owns.map((glob) => (
-                <FileLink key={glob} path={glob} />
+                <FileLink key={glob} path={glob} pattern />
               ))}
             </span>
           )}
@@ -50,13 +53,20 @@ export function Overview({
   return (
     <div className="flex flex-col gap-6">
       <ContextView context={map.context} showSystemTitle={false} />
-      {check !== undefined && (
+      {check !== undefined ? (
         <div className="flex flex-col gap-3">
           <StatusPlate check={check} />
           {check.status === 'evaluated' && (
             <CoverageMeter coverage={check.coverage} label={check.coverage_label} />
           )}
         </div>
+      ) : (
+        checkError != null && (
+          <div role="alert" className="flex flex-col gap-1.5">
+            <p className="t-body">Could not run the check.</p>
+            <ErrorMessage error={checkError} />
+          </div>
+        )
       )}
       <FacetLegend graph={graph} />
       {roots.length > 0 && (
@@ -120,7 +130,7 @@ function GraphLink() {
       search={(prev) => ({ ...carried(shellSearch.parse(prev)), view: 'graph' as const })}
       className="t-label underline decoration-accent decoration-[1.5px] underline-offset-[3px]"
     >
-      Graph
+      System map
     </Link>
   );
 }

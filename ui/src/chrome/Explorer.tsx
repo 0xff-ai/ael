@@ -305,7 +305,7 @@ function EntityRows({
           onClick={() => ctx.onFollow?.()}
           data-nav-key={key}
           aria-current={isCurrent ? 'page' : undefined}
-          title={words.length > 0 ? words.join(',') : undefined}
+          title={words.length > 0 ? words.join(', ') : undefined}
           style={{ paddingLeft: indent(depth) + TWISTY }}
           className={`flex h-6 items-center gap-1.5 whitespace-nowrap pr-3 focus-inset pointer-coarse:h-10 ${isCurrent ? 'bg-invert text-on-invert' : 'text-ink'}`}
         >

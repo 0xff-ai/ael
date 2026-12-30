@@ -18,6 +18,7 @@ import {
 } from '../ael/schema';
 import {
   Anchor,
+  ErrorMessage,
   ForbidIcon,
   HoldsIn,
   isForbidRel,
@@ -346,11 +347,20 @@ function Code({ d }: { d: ShowEntityDetail }) {
 function Provenance({ d }: { d: ShowEntityDetail }) {
   const { ws } = useScope();
   const key = keyOf(d.entity.key);
-  const { data } = useQuery(historyQuery(ws, key));
+  const { data, error } = useQuery(historyQuery(ws, key));
   return (
     <Labelled label="history" inline={false}>
       {data === undefined ? (
-        <Note>{d.entity.loc === undefined ? '' : `${d.entity.loc.file}:${d.entity.loc.line}`}</Note>
+        error !== null ? (
+          <div className="flex flex-col gap-1">
+            <p className="t-note">Could not read the history.</p>
+            <ErrorMessage error={error} />
+          </div>
+        ) : (
+          <Note>
+            {d.entity.loc === undefined ? '' : `${d.entity.loc.file}:${d.entity.loc.line}`}
+          </Note>
+        )
       ) : (
         <ProvenanceLedger git={data.git} id={d.entity.key.id} />
       )}

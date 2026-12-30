@@ -44,7 +44,15 @@ function newestSource(root: string): { path: string; mtimeMs: number } {
     if (stat.mtimeMs > newest.mtimeMs) newest = { path, mtimeMs: stat.mtimeMs };
   };
 
-  for (const top of ['Cargo.toml', 'Cargo.lock', 'ontology', 'handbook', 'skills/'])
+  for (const top of [
+    'Cargo.toml',
+    'Cargo.lock',
+    'rust-toolchain.toml',
+    'schema',
+    'handbook',
+    'skills/',
+    'npm/pi-ael/ael.ts',
+  ])
     visit(join(root, top));
   const cratesDir = join(root, 'crates');
   if (existsSync(cratesDir)) {

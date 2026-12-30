@@ -1,17 +1,18 @@
-// AEL-semantic KCL tokenizer compatible with `@pierre/highlights/core` (`ThemedToken[][]`).
-// Mirrors the canonical scopes in `editors/textmate/ael.tmLanguage.json` using the Workbench's
-// `--ael-*` theme tokens so Light and Dark themes adapt automatically without re-tokenizing:
-//
-// - Entity declarations take their 4-facet layer color (Intent, Architecture, Behavior, Reasoning)
-// - `forbids` takes the coral forbid token
-// - Scaffolding punctuation and `ref.<Kind>(` wrappers dim to `tertiary` so nouns and prose lead
-// - Prose strings and entity IDs stay crisp `ink`
+// AEL-semantic KCL highlighter powered directly by `editors/textmate/ael.tmLanguage.json` via
+// `@shikijs/primitive` + `@shikijs/engine-javascript`. One canonical TextMate grammar serves both
+// editors and the Workbench, styled with `--ael-*` CSS variables so Light and Dark themes adapt
+// without re-tokenizing.
 import type { ThemedToken } from '@pierre/highlights/core';
+import { createJavaScriptRegexEngine } from '@shikijs/engine-javascript';
+import {
+  codeToTokensBase,
+  createShikiPrimitive,
+  type LanguageRegistration,
+  type ThemeRegistration,
+} from '@shikijs/primitive';
+import aelGrammar from '../../../editors/textmate/ael.tmLanguage.json';
 import { parseKey } from '../ael/keys';
-
-/** FontStyle bitmask matching `@pierre/highlights/core` (`1` = italic, `2` = bold). */
-const ITALIC = 1;
-const BOLD = 2;
+import { isGlobPattern } from '../ael/paths';
 
 const C = {
   ink: 'var(--ael-ink)',
@@ -26,33 +27,95 @@ const C = {
   binding: 'var(--ael-binding)',
 } as const;
 
-/** Colour of `ael.<Kind>`, and of the reference `ref.<Kind>` with its id. */
-const KIND_COLOR: Record<string, string> = {
-  System: C.ink,
-  Term: C.ink,
-  Requirement: C.intent,
-  Invariant: C.intent,
-  Component: C.architecture,
-  Extern: C.architecture,
-  Interface: C.architecture,
-  State: C.architecture,
-  Operation: C.behavior,
-  Flow: C.behavior,
-  Phase: C.behavior,
-  Transition: C.behavior,
-  Step: C.behavior,
-  Regime: C.intent,
-  Decision: C.reasoning,
-  Tradeoff: C.reasoning,
-  Assumption: C.reasoning,
+const AEL_THEME: ThemeRegistration = {
+  name: 'ael',
+  type: 'light',
+  fg: C.secondary,
+  bg: 'var(--ael-ground)',
+  settings: [
+    {
+      scope: 'comment.line.number-sign.ael',
+      settings: { foreground: C.tertiary, fontStyle: 'italic' },
+    },
+    {
+      scope: [
+        'string.quoted.docstring.multi.ael',
+        'string.quoted.docstring.multi.ael constant.character.escape.ael',
+      ],
+      settings: { foreground: C.secondary, fontStyle: 'italic' },
+    },
+    { scope: 'keyword.control.ael', settings: { foreground: C.secondary, fontStyle: 'bold' } },
+    { scope: 'keyword.control.forbid.ael', settings: { foreground: C.forbid, fontStyle: 'bold' } },
+    {
+      scope: ['support.namespace.ael', 'punctuation.accessor.ael', 'punctuation.separator.ael'],
+      settings: { foreground: C.tertiary },
+    },
+    {
+      scope: ['support.namespace.bind.ael', 'entity.name.type.anchor.ael'],
+      settings: { foreground: C.binding },
+    },
+    { scope: 'entity.name.type.bind.ael', settings: { foreground: C.binding, fontStyle: 'bold' } },
+    {
+      scope: ['entity.name.type.context.ael', 'entity.name.type.change.ael'],
+      settings: { foreground: C.ink, fontStyle: 'bold' },
+    },
+    { scope: 'entity.name.type.intent.ael', settings: { foreground: C.intent, fontStyle: 'bold' } },
+    {
+      scope: ['entity.name.type.architecture.ael', 'entity.name.type.extension.ael'],
+      settings: { foreground: C.architecture, fontStyle: 'bold' },
+    },
+    {
+      scope: 'entity.name.type.behavior.ael',
+      settings: { foreground: C.behavior, fontStyle: 'bold' },
+    },
+    {
+      scope: 'entity.name.type.reasoning.ael',
+      settings: { foreground: C.reasoning, fontStyle: 'bold' },
+    },
+    { scope: 'entity.name.type.ref.intent.ael', settings: { foreground: C.intent } },
+    { scope: 'entity.name.type.ref.architecture.ael', settings: { foreground: C.architecture } },
+    { scope: 'entity.name.type.ref.behavior.ael', settings: { foreground: C.behavior } },
+    { scope: 'entity.name.type.ref.reasoning.ael', settings: { foreground: C.reasoning } },
+    {
+      scope: 'variable.other.ref.intent.ael',
+      settings: { foreground: C.intent, fontStyle: 'bold' },
+    },
+    {
+      scope: 'variable.other.ref.architecture.ael',
+      settings: { foreground: C.architecture, fontStyle: 'bold' },
+    },
+    {
+      scope: 'variable.other.ref.behavior.ael',
+      settings: { foreground: C.behavior, fontStyle: 'bold' },
+    },
+    {
+      scope: 'variable.other.ref.reasoning.ael',
+      settings: { foreground: C.reasoning, fontStyle: 'bold' },
+    },
+    { scope: 'variable.other.property.ael', settings: { foreground: C.field } },
+    {
+      scope: ['string.quoted.double.ael', 'string.quoted.single.ael'],
+      settings: { foreground: C.ink },
+    },
+    {
+      scope: ['constant.language.ael', 'constant.numeric.ael'],
+      settings: { foreground: C.architecture },
+    },
+  ],
 };
+
+const aelShiki = createShikiPrimitive({
+  themes: [AEL_THEME],
+  langs: [{ ...(aelGrammar as unknown as LanguageRegistration), name: 'ael' }],
+  engine: createJavaScriptRegexEngine(),
+});
 
 /** Clickable target inside an AEL `.k` line, keyed by token character offset on that line. */
 export type AelLink = { kind: 'entity'; key: string } | { kind: 'file'; path: string };
 
 /** Per-line structural hints for Level 1 AEL typesetting (100% verbatim source). */
 export interface AelLineMeta {
-  /** Top-level `ael.*(` or `ext.*(` declaration (gets a subtle chapter hairline). */
+  /** Top-level `ael.*`, `ext.*` or `change.*` declaration (gets a subtle chapter hairline). */
   blockStart: boolean;
   /** Line opens `forbids =` or names a target in its list (gets a 2 px coral left gutter bar). */
   forbid: boolean;
@@ -60,333 +123,103 @@ export interface AelLineMeta {
   links: ReadonlyMap<number, AelLink>;
 }
 
-const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)/;
-const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
+const ITALIC_FONT_STYLE = 1;
+const TOP_DECL = /^(?:ael|ext|change)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)/;
+const FORBIDS_FIELD = /^\s*forbids\s*(?:\+|:|\|)?=(?!=)/;
 // `ref.Component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
-const REF = /\bref\.([A-Z][A-Za-z]*)\("([^"]+)"(?=\)|\s*,)/g;
-const IMPL_PATH = /\bimpl\.(?:File|Glob)\(\s*"([^"]+)"/g;
+const REF = /\bref\.([A-Z][A-Za-z]*)\(\s*("[^"]+"|'[^']+')(?=\s*[),])/g;
+const IMPL_PATH = /\bimpl\.(File|Glob)\(\s*("[^"]+"|'[^']+')/g;
+const PUNCT_RUN = /[{}[\]()=:,.]|[^ {}[\]()=:,.]+|\s+/g;
 
 /** Extracts clickable `ref.<Kind>("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
 export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
-  let inDocstring = false;
+  if (lines.length === 0) return [];
+  // Reuse the TextMate grammar so docstrings and `#` comments (the only italic tokens in
+  // `AEL_THEME`) are masked with same-length spaces without maintaining a second lexer.
+  const tokenized = codeToTokensBase(aelShiki, lines.join('\n'), { lang: 'ael', theme: 'ael' });
   let seenBlock = false;
   /** Open brackets of the `forbids` value that spans the current line. */
   let forbidsDepth = 0;
-  return lines.map((line) => {
+  return lines.map((_, i) => {
+    const tokens = tokenized[i] ?? [];
     const links = new Map<number, AelLink>();
-    if (inDocstring) {
-      if (line.includes('"""')) inDocstring = false;
-      return { blockStart: false, forbid: false, links };
-    }
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith('"""')) {
-      const rest = trimmed.slice(3);
-      if (!rest.includes('"""')) inDocstring = true;
-      return { blockStart: false, forbid: false, links };
-    }
-    const commentAt = findCommentStart(line);
-    const code = commentAt === -1 ? line : line.slice(0, commentAt);
+    const code = tokens
+      .map((t) =>
+        ((t.fontStyle ?? 0) & ITALIC_FONT_STYLE) !== 0 ? ' '.repeat(t.content.length) : t.content,
+      )
+      .join('');
+    if (code.trim() === '') return { blockStart: false, forbid: false, links };
 
     for (const m of code.matchAll(REF)) {
       // An `ael.Extern` is an entity of kind `component`.
       const kind = m[1] === 'Extern' ? 'component' : m[1]?.toLowerCase();
-      const key = `${kind}.${m[2]}`;
+      const quoted = m[2];
+      if (quoted === undefined) continue;
+      const key = `${kind}.${quoted.slice(1, -1)}`;
       // `ref.Phase` names a phase of the enclosing state, which is not an entity and has no page.
       if (parseKey(key) === null) continue;
-      links.set((m.index ?? 0) + m[0].indexOf('"'), { kind: 'entity', key });
+      links.set((m.index ?? 0) + m[0].length - quoted.length, { kind: 'entity', key });
     }
 
     for (const m of code.matchAll(IMPL_PATH)) {
-      const path = m[1];
-      if (path === undefined || path.includes('*') || path.includes('?')) continue;
-      const quoted = `"${path}"`;
-      const qOffset = (m.index ?? 0) + m[0].indexOf(quoted);
-      links.set(qOffset, { kind: 'file', path });
+      const targetKind = m[1];
+      const quoted = m[2];
+      if (quoted === undefined) continue;
+      const path = quoted.slice(1, -1);
+      // `impl.File` is always an exact file path even with `[id]` or `?`; `impl.Glob` links only
+      // when it carries no glob metacharacters.
+      if (targetKind === 'Glob' && isGlobPattern(path)) continue;
+      links.set((m.index ?? 0) + m[0].length - quoted.length, { kind: 'file', path });
     }
 
-    const isDecl = TOP_DECL.test(line);
+    const isDecl = TOP_DECL.test(code);
     const blockStart = isDecl && seenBlock;
     if (isDecl) seenBlock = true;
     const opensForbids = forbidsDepth === 0 && FORBIDS_FIELD.test(code);
     const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.(?:Component|Extern)\(/.test(code));
-    if (opensForbids || forbidsDepth > 0)
-      forbidsDepth = Math.max(0, forbidsDepth + netBrackets(code));
+    if (opensForbids || forbidsDepth > 0) {
+      let delta = 0;
+      for (const t of tokens) {
+        if (t.color !== C.tertiary || t.fontStyle) continue;
+        for (const ch of t.content) {
+          if (ch === '[' || ch === '(' || ch === '{') delta++;
+          else if (ch === ']' || ch === ')' || ch === '}') delta--;
+        }
+      }
+      forbidsDepth = Math.max(0, forbidsDepth + delta);
+    }
     return { blockStart, forbid, links };
   });
 }
 
-/** Opening minus closing brackets in `code`, outside string literals. */
-function netBrackets(code: string): number {
-  let depth = 0;
-  for (const m of code.matchAll(/"(?:[^"\\]|\\.)*"|[[({]|[\])}]/g)) {
-    if ('[({'.includes(m[0])) depth++;
-    else if ('])}'.includes(m[0])) depth--;
-  }
-  return depth;
-}
-
-function findCommentStart(line: string): number {
-  let inStr = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inStr) {
-      if (ch === '\\') i++;
-      else if (ch === '"') inStr = false;
-    } else if (ch === '"') {
-      inStr = true;
-    } else if (ch === '#') {
-      return i;
-    }
-  }
-  return -1;
-}
-
 /**
- * Tokenizes AEL/KCL source into `@pierre/highlights`-compatible `ThemedToken[][]`.
- * Every character of `code` is preserved verbatim in order with accurate `offset`s.
+ * Tokenizes AEL/KCL source into `@pierre/highlights`-compatible `ThemedToken[][]` with 0-based
+ * per-line offsets, driven by `editors/textmate/ael.tmLanguage.json`.
  */
 export function tokenizeAel(code: string): ThemedToken[][] {
-  const lines = code.split('\n');
-  let inDocstring = false;
+  const lines = codeToTokensBase(aelShiki, code, { lang: 'ael', theme: 'ael' });
   return lines.map((line) => {
-    const tokens: ThemedToken[] = [];
-    const push = (content: string, offset: number, color: string, fontStyle?: number) => {
-      if (content.length === 0) return;
-      tokens.push(
-        fontStyle === undefined
-          ? { content, offset, color }
-          : { content, offset, color, fontStyle },
-      );
-    };
-
-    if (inDocstring) {
-      const end = line.indexOf('"""');
-      if (end === -1) {
-        push(line, 0, C.secondary, ITALIC);
-        return tokens;
+    const out: ThemedToken[] = [];
+    let offset = 0;
+    for (const raw of line) {
+      const fontStyle = raw.fontStyle ? raw.fontStyle : undefined;
+      // TextMate's binary tokenizer coalesces adjacent tokens with identical styles (e.g. `ref.`
+      // or `)],`). Keep punctuation and namespace identifiers separate for structural wrapping.
+      const parts =
+        raw.color === C.tertiary && fontStyle === undefined && raw.content.length > 1
+          ? (raw.content.match(PUNCT_RUN) ?? [raw.content])
+          : [raw.content];
+      for (const content of parts) {
+        out.push(
+          fontStyle === undefined
+            ? { content, offset, color: raw.color }
+            : { content, offset, color: raw.color, fontStyle },
+        );
+        offset += content.length;
       }
-      push(line.slice(0, end + 3), 0, C.secondary, ITALIC);
-      inDocstring = false;
-      if (end + 3 < line.length) {
-        tokenizeCodeSlice(line, end + 3, push);
-      }
-      return tokens;
     }
-
-    let i = 0;
-    while (i < line.length) {
-      // Triple-quoted docstring
-      if (line.startsWith('"""', i)) {
-        const close = line.indexOf('"""', i + 3);
-        if (close === -1) {
-          push(line.slice(i), i, C.secondary, ITALIC);
-          inDocstring = true;
-          break;
-        }
-        push(line.slice(i, close + 3), i, C.secondary, ITALIC);
-        i = close + 3;
-        continue;
-      }
-      const nextDoc = line.indexOf('"""', i);
-      const end = nextDoc === -1 ? line.length : nextDoc;
-      tokenizeCodeSlice(line.slice(i, end), i, push);
-      i = end;
-    }
-    return tokens;
+    return out;
   });
-}
-
-function tokenizeCodeSlice(
-  slice: string,
-  baseOffset: number,
-  push: (content: string, offset: number, color: string, fontStyle?: number) => void,
-) {
-  let i = 0;
-  // When we just tokenized `ref.<Kind>` before `("id")`,
-  // color that quoted reference id in the target kind's 4-facet layer color.
-  let pendingRefColor: string | undefined;
-  let pendingRefParens = false;
-  while (i < slice.length) {
-    const ch = slice[i] as string;
-
-    // Whitespace
-    if (ch === ' ' || ch === '\t') {
-      let j = i + 1;
-      while (j < slice.length && (slice[j] === ' ' || slice[j] === '\t')) j++;
-      push(slice.slice(i, j), baseOffset + i, C.ink);
-      i = j;
-      continue;
-    }
-
-    // Comment
-    if (ch === '#') {
-      push(slice.slice(i), baseOffset + i, C.tertiary, ITALIC);
-      break;
-    }
-
-    // Double-quoted string: layer-colored for `ref.<Kind>("id")`, crisp `ink` for prose/ids.
-    if (ch === '"') {
-      let j = i + 1;
-      while (j < slice.length) {
-        if (slice[j] === '\\') {
-          j += 2;
-        } else if (slice[j] === '"') {
-          j++;
-          break;
-        } else {
-          j++;
-        }
-      }
-      if (pendingRefColor !== undefined && pendingRefParens) {
-        push(slice.slice(i, j), baseOffset + i, pendingRefColor, BOLD);
-        pendingRefColor = undefined;
-        pendingRefParens = false;
-      } else {
-        push(slice.slice(i, j), baseOffset + i, C.ink);
-      }
-      i = j;
-      continue;
-    }
-
-    // Scaffolding punctuation — dimmed to `tertiary`
-    if ('{}[]()=,:'.includes(ch)) {
-      if (ch === '(' && pendingRefColor !== undefined) {
-        pendingRefParens = true;
-      } else if (ch !== '(') {
-        pendingRefColor = undefined;
-        pendingRefParens = false;
-      }
-      push(ch, baseOffset + i, C.tertiary);
-      i++;
-      continue;
-    }
-
-    // Numbers
-    if (ch >= '0' && ch <= '9') {
-      pendingRefColor = undefined;
-      pendingRefParens = false;
-      let j = i + 1;
-      while (
-        j < slice.length &&
-        (((slice[j] as string) >= '0' && (slice[j] as string) <= '9') || slice[j] === '.')
-      ) {
-        j++;
-      }
-      push(slice.slice(i, j), baseOffset + i, C.architecture);
-      i = j;
-      continue;
-    }
-
-    // Qualified names & identifiers (`ael.Component`, `ref.Component`, `impl.Bind`, fields)
-    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_') {
-      pendingRefColor = undefined;
-      pendingRefParens = false;
-      const rest = slice.slice(i);
-
-      // `ael.<Kind>`
-      const aelMatch = /^(ael)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
-      if (aelMatch !== null) {
-        const ns = aelMatch[1] as string;
-        const name = aelMatch[3] as string;
-        push(ns, baseOffset + i, C.tertiary);
-        push('.', baseOffset + i + ns.length, C.tertiary);
-        const nameOff = baseOffset + i + ns.length + 1;
-        if (KIND_COLOR[name] !== undefined) {
-          push(name, nameOff, KIND_COLOR[name] as string, BOLD);
-        } else {
-          push(name, nameOff, C.secondary);
-        }
-        i += aelMatch[0].length;
-        continue;
-      }
-
-      // `impl.<Schema>` (`impl.Bind`, `impl.Glob`, `impl.Symbol`, `impl.File`)
-      const implMatch = /^(impl)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
-      if (implMatch !== null) {
-        const ns = implMatch[1] as string;
-        const name = implMatch[3] as string;
-        push(ns, baseOffset + i, C.binding);
-        push('.', baseOffset + i + ns.length, C.tertiary);
-        push(name, baseOffset + i + ns.length + 1, C.binding, name === 'Bind' ? BOLD : undefined);
-        i += implMatch[0].length;
-        continue;
-      }
-
-      // `security.Bind`, the binding of an optional pack
-      const packBind = /^([a-z_]+)(\.)(Bind)\b/.exec(rest);
-      if (packBind !== null) {
-        const pack = packBind[1] as string;
-        push(pack, baseOffset + i, C.binding);
-        push('.', baseOffset + i + pack.length, C.tertiary);
-        push('Bind', baseOffset + i + pack.length + 1, C.binding, BOLD);
-        i += packBind[0].length;
-        continue;
-      }
-
-      // `ext.<Subtype>`
-      const extMatch = /^(ext)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
-      if (extMatch !== null) {
-        const ns = extMatch[1] as string;
-        const name = extMatch[3] as string;
-        push(ns, baseOffset + i, C.tertiary);
-        push('.', baseOffset + i + ns.length, C.tertiary);
-        push(name, baseOffset + i + ns.length + 1, C.architecture, BOLD);
-        i += extMatch[0].length;
-        continue;
-      }
-
-      // `ref.<Kind>`: dim `ref.`, highlight the `<Kind>` class name in its facet colour,
-      // and colour the following quoted id in the same facet colour (bold).
-      const refMatch = /^(ref)(\.)([A-Za-z_]+)/.exec(rest);
-      if (refMatch !== null) {
-        const refKind = refMatch[3] as string;
-        const color = KIND_COLOR[refKind];
-        pendingRefColor = color;
-        push('ref', baseOffset + i, C.tertiary);
-        push('.', baseOffset + i + 3, C.tertiary);
-        push(refKind, baseOffset + i + 4, color ?? C.secondary);
-        i += refMatch[0].length;
-        continue;
-      }
-
-      const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
-      const word = wordMatch?.[0] ?? ch;
-      const after = slice.slice(i + word.length);
-      if (
-        word === 'import' ||
-        word === 'as' ||
-        word === 'schema' ||
-        word === 'rule' ||
-        word === 'check'
-      ) {
-        push(word, baseOffset + i, C.secondary, BOLD);
-      } else if (word === 'True' || word === 'False' || word === 'None') {
-        push(word, baseOffset + i, C.architecture);
-      } else if (word === 'forbids' && /^\s*=(?!=)/.test(after)) {
-        push(word, baseOffset + i, C.forbid, BOLD);
-      } else if (/^\s*=(?!=)/.test(after)) {
-        // Dedicated schema field key color (`title`, `parent`, `statement`, `uses`, `purpose`, ...)
-        push(word, baseOffset + i, C.field);
-      } else {
-        push(word, baseOffset + i, C.secondary);
-      }
-      i += word.length;
-      continue;
-    }
-
-    if (ch === '.') {
-      pendingRefColor = undefined;
-      pendingRefParens = false;
-      push('.', baseOffset + i, C.tertiary);
-      i++;
-      continue;
-    }
-
-    pendingRefColor = undefined;
-    pendingRefParens = false;
-    push(ch, baseOffset + i, C.tertiary);
-    i++;
-  }
 }
 
 /**

@@ -5,10 +5,9 @@ import type { ReactNode } from 'react';
 import { renderedContextQuery, staticDemo } from '../../ael/api';
 import type { ContextEnvelope, ContextScope } from '../../ael/schema';
 import { type ShellSearch, shellSearch } from '../../ael/search';
-import { CapsLabel } from '../../atoms';
+import { CapsLabel, ErrorMessage } from '../../atoms';
 import { SWITCH } from '../../chrome/controls';
 import { MarkdownView } from '../../review/MarkdownView';
-import { ErrorMessage } from '../states';
 
 export function ScopeSelect({
   value,

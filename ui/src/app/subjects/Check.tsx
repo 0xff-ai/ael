@@ -7,12 +7,11 @@ import { Link } from '@tanstack/react-router';
 import { checkQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { CheckReport } from '../../ael/schema';
 import { type ShellSearch, shellSearch } from '../../ael/search';
-import { CapsLabel, Mono } from '../../atoms';
+import { CapsLabel, ErrorMessage, Mono } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
 import { ChangeEnvelope, CoverageMeter, DiagnosticList, StatusPlate } from '../../review';
 import { Document, DocumentRow, SubjectHeader, useSetSearch } from '../document';
-import { ErrorMessage } from '../states';
 import { revisionItems, withCurrent } from './revisions';
 
 export function CheckSubject({ ws, search }: { ws: string; search: ShellSearch }) {

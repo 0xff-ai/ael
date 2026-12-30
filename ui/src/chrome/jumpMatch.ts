@@ -36,9 +36,13 @@ function rank(d: ShowEntityDetail, q: string): number | undefined {
   return undefined;
 }
 
-export function jumpResults(graph: Graph, query: string): JumpItem[] {
+export function jumpResults(
+  graph: Graph,
+  query: string,
+  extraFiles: readonly string[] = [],
+): JumpItem[] {
   const raw = query.trim();
-  if (raw.startsWith('/')) return files(graph, raw.slice(1).trim());
+  if (raw.startsWith('/')) return files(graph, raw.slice(1).trim(), extraFiles);
   const q = normalise(raw);
   if (q === '') {
     return graph.all
@@ -58,11 +62,16 @@ export function jumpResults(graph: Graph, query: string): JumpItem[] {
   return [...entities, ...rules].slice(0, JUMP_LIMIT);
 }
 
-/** The typed path (the file lens asks the engine about it), then spec files that contain it. */
-function files(graph: Graph, path: string): JumpItem[] {
+/** The typed path (the file lens asks the engine about it), then known spec and source files that contain it. */
+function files(graph: Graph, path: string, extraFiles: readonly string[]): JumpItem[] {
   if (path === '') return [];
   const needle = path.toLowerCase();
-  const known = [...new Set(graph.all.flatMap((d) => (d.entity.loc ? [d.entity.loc.file] : [])))]
+  const known = [
+    ...new Set([
+      ...graph.all.flatMap((d) => (d.entity.loc ? [d.entity.loc.file] : [])),
+      ...extraFiles,
+    ]),
+  ]
     .filter((f) => f !== path && f.toLowerCase().includes(needle))
     .sort();
   return [path, ...known].slice(0, JUMP_LIMIT).map((p) => ({ type: 'file', path: p }));
