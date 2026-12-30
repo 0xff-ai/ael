@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
 
-use ael_model::{CodeRef, Entity, VerifierRef};
+use ael_model::{AnchorBindingKind, CodeRef, Entity, VerifierRef};
 
 use crate::bound::{AnchorLoc, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::context::{
@@ -33,7 +33,9 @@ impl ContextBuilder<'_> {
             ) else {
                 continue;
             };
-            let pinned_entity = self.pinfile.and_then(|pin| pin.entities.get(&entity.key));
+            let pinned_entity = self
+                .pinfile
+                .and_then(|pin| pin.entry_for(&entity.key, graph));
 
             if entity.key.kind.is_anchorable() {
                 for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
@@ -53,6 +55,7 @@ impl ContextBuilder<'_> {
                                 matched_spans.push((
                                     &entity.key,
                                     sym.to_string(),
+                                    AnchorBindingKind::Code,
                                     span,
                                     pinned,
                                     sym.purpose.clone(),
@@ -63,6 +66,7 @@ impl ContextBuilder<'_> {
                                 unresolved.insert(UnresolvedAnchor {
                                     entity: entity.key.clone(),
                                     anchor: sym.to_string(),
+                                    kind: AnchorBindingKind::Code,
                                 });
                             }
                         }
@@ -91,6 +95,7 @@ impl ContextBuilder<'_> {
                             matched_spans.push((
                                 &entity.key,
                                 sym.to_string(),
+                                AnchorBindingKind::Verifier,
                                 span,
                                 pinned,
                                 sym.purpose.clone(),
@@ -102,6 +107,7 @@ impl ContextBuilder<'_> {
                                 unresolved.insert(UnresolvedAnchor {
                                     entity: entity.key.clone(),
                                     anchor: sym.to_string(),
+                                    kind: AnchorBindingKind::Verifier,
                                 });
                             }
                         }
@@ -112,7 +118,7 @@ impl ContextBuilder<'_> {
 
         let unique_files: BTreeSet<&str> = matched_spans
             .iter()
-            .map(|(_, _, span, ..)| span.file.as_str())
+            .map(|(_, _, _, span, ..)| span.file.as_str())
             .collect();
         let file_vec: Vec<&str> = unique_files.into_iter().collect();
         let dirty_by_file = self
@@ -122,13 +128,14 @@ impl ContextBuilder<'_> {
             .unwrap_or_default();
 
         let mut resolved = BTreeSet::new();
-        for (entity_key, anchor, span, pinned, purpose, foreign_owners) in matched_spans {
+        for (entity_key, anchor, kind, span, pinned, purpose, foreign_owners) in matched_spans {
             let dirty = dirty_by_file
                 .get(span.file.as_str())
                 .is_some_and(|lines| span.intersects_lines(lines));
             resolved.insert(ResolvedAnchor {
                 entity: entity_key.clone(),
                 anchor,
+                kind,
                 file: span.file.as_str().to_string(),
                 start_line: span.start_line(),
                 end_line: span.end_line(),
@@ -161,13 +168,7 @@ impl ContextBuilder<'_> {
             .filter(|a| root_keys.contains(&a.entity))
             .collect();
         // Prioritize code anchors ahead of verifier anchors for deterministic, high-signal snippets.
-        eligible.sort_by_key(|a| {
-            let pin_rank = match a.pinned {
-                Some(AnchorPinKind::Signature) | None => 0u8,
-                Some(AnchorPinKind::Verifier) => 1,
-            };
-            (pin_rank, &a.file, a.start_line, &a.anchor)
-        });
+        eligible.sort_by_key(|a| (a.kind, &a.file, a.start_line, &a.anchor));
 
         let mut seen_spans = BTreeSet::new();
         // Anchors are grouped by file within each priority. Keep only the current file.

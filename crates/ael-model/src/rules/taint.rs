@@ -243,9 +243,22 @@ impl<'a> TaintSolver<'a> {
     }
 
     fn flow_root_taint(&self, flow: &FlowSpec) -> Taint {
-        let tainted = flow.triggered_by.iter().any(|trigger| {
-            matches!(&trigger.source, TriggerSource::Operation(op) if self.op_introduces_taint(&op.key()))
-        });
+        let tainted = flow
+            .triggered_by
+            .iter()
+            .any(|trigger| match &trigger.source {
+                TriggerSource::Operation(op) => self.op_introduces_taint(&op.key()),
+                TriggerSource::State(state) => {
+                    let k = state.key();
+                    self.graph.entities.contains_key(&k)
+                        && self.graph.data_integrity(&k) == DataIntegrity::Untrusted
+                }
+                TriggerSource::Component(cmp) => {
+                    let k = cmp.key();
+                    self.graph.entities.contains_key(&k)
+                        && self.graph.component_privilege(&k) == Privilege::Untrusted
+                }
+            });
         if tainted {
             Taint::Tainted
         } else {

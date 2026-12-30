@@ -1017,6 +1017,7 @@ export const ResolvedAnchor = z.strictObject({
   entity: EntityKey,
   file: z.string(),
   foreign_owners: z.array(EntityKey).optional(),
+  kind: AnchorBindingKind,
   pinned: z.enum(['signature', 'verifier']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),
@@ -1051,7 +1052,11 @@ export const ParsedTradeoff = z.strictObject({
 });
 export type ParsedTradeoff = z.infer<typeof ParsedTradeoff>;
 
-export const UnresolvedAnchor = z.strictObject({ anchor: z.string(), entity: EntityKey });
+export const UnresolvedAnchor = z.strictObject({
+  anchor: z.string(),
+  entity: EntityKey,
+  kind: AnchorBindingKind,
+});
 export type UnresolvedAnchor = z.infer<typeof UnresolvedAnchor>;
 
 export const ContextEnvelope = z.strictObject({

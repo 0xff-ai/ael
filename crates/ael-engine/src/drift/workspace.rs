@@ -148,9 +148,13 @@ impl<'a> CodeDriftComparer<'a> {
             unreachable!("workspace drift requires a base index")
         };
         let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
-        evidence
-            .semantic_changes()
-            .apply_check_policy(evidence.base, pin, diagnostics, groups);
+        evidence.semantic_changes().apply_check_policy(
+            evidence.base,
+            self.after.graph(),
+            pin,
+            diagnostics,
+            groups,
+        );
     }
 
     fn has_potential_base_drift(&self, ignore: &IgnoreFilter, pin: Option<&Pinfile>) -> bool {

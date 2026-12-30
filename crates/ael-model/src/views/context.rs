@@ -376,12 +376,22 @@ pub enum AnchorPinKind {
     Verifier,
 }
 
+/// Whether an anchor comes from `impl.Bind.code` or `impl.Bind.verifiers`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum AnchorBindingKind {
+    Code,
+    Verifier,
+}
+
 /// Live code location for a declared component, operation, check, or symbol anchor.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ResolvedAnchor {
     pub entity: EntityKey,
     pub anchor: String,
+    pub kind: AnchorBindingKind,
     pub file: String,
     pub start_line: usize,
     pub end_line: usize,
@@ -405,6 +415,7 @@ pub struct ResolvedAnchor {
 pub struct UnresolvedAnchor {
     pub entity: EntityKey,
     pub anchor: String,
+    pub kind: AnchorBindingKind,
 }
 
 /// Precomputed component dependency edges embedded for self-contained rendering.
