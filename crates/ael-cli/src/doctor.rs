@@ -122,14 +122,10 @@ pub(crate) fn run(
     let scratch = builder
         .prefix("ael-doctor-")
         .tempdir()
-        .context("creating KCL scratch directory")?;
+        .context("creating scratch directory")?;
     // SAFETY: CLI dispatch reaches this command on the main thread before any threads
-    // start. Isolate the embedded compiler's vendor and state paths so `ael doctor` stays
-    // strictly read-only against the user's home directory.
-    unsafe {
-        std::env::set_var("KCL_PKG_PATH", scratch.path());
-        std::env::set_var("XDG_STATE_HOME", scratch.path());
-    }
+    // start. `ael doctor` stores nothing in the user's state directory.
+    unsafe { std::env::set_var("XDG_STATE_HOME", scratch.path()) };
     let kcl = kcl_check();
     let git = git_check(&root);
     let mut corpus = inspect_corpus(&root);
@@ -153,7 +149,7 @@ pub(crate) fn run(
         ok: results.iter().all(|check| check.status != Status::Fail),
         checks: results,
     };
-    scratch.close().context("removing KCL scratch directory")?;
+    scratch.close().context("removing scratch directory")?;
     if json || pretty {
         write_json(out, &report, pretty)?;
     } else {

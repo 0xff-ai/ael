@@ -4687,6 +4687,7 @@ fn state_goes_below_home_with_0700_permissions() {
         ael!(&repo)
             .args(args)
             .env("HOME", home.path())
+            .env_remove("KCL_PKG_PATH")
             .env_remove("XDG_STATE_HOME")
             .env_remove("AEL_NO_DAEMON")
             .stdin(json!({"session_id": "home", "cwd": repo.root()}).to_string())
@@ -4696,6 +4697,9 @@ fn state_goes_below_home_with_0700_permissions() {
     let status: Value = ael(&["serve", "--status", "--json"]).json();
     ael(&["serve", "--stop"]);
 
+    let created = fs::read_dir(home.path()).unwrap();
+    let created: Vec<_> = created.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(created, [".local"]);
     let state = home.path().join(".local/state/ael");
     let daemon = Path::new(status["socket"].as_str().unwrap())
         .parent()
