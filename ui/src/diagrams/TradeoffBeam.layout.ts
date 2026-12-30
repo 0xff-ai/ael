@@ -125,12 +125,12 @@ export function layoutTradeoffBeam(
   let y = rail + FULCRUM + UNDER_DY;
   for (const row of rows) {
     labels.push(textLabel(row.label, 'caps', 0, y, measure, { h: LINE.body }));
-    if (row.text !== undefined) {
+    if (row.text === undefined) {
+      y = refRow(row.refs ?? [], lane, y, width).bottom + ROW_GAP;
+    } else {
       const text = paragraph(row.text, 'body', lane, y, width - lane, measure);
       labels.push(text);
       y += text.box.h + ROW_GAP;
-    } else {
-      y = refRow(row.refs ?? [], lane, y, width).bottom + ROW_GAP;
     }
   }
 

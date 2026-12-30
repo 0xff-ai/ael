@@ -33,8 +33,10 @@ describe('AEL TextMate grammar schema coverage', () => {
       }
       const ns = namespaceForSchemaFile(rel);
       const src = readFileSync(join(schemaRoot, rel), 'utf8');
-      for (const match of src.matchAll(/^schema ([A-Z][A-Za-z0-9_]*)\b/gm)) {
-        const name = match[1] as string;
+      for (const [, name] of src.matchAll(/^schema ([A-Z][A-Za-z0-9_]*)\b/gm)) {
+        if (name === undefined) {
+          continue;
+        }
         const qualified = `${ns}.${name}`;
         if (!isHighlighted(`${qualified} {}`, name)) {
           missing.push(qualified);
@@ -49,8 +51,10 @@ describe('AEL TextMate grammar schema coverage', () => {
     const refSrc = readFileSync(join(schemaRoot, 'ael/ref/ref.k'), 'utf8');
     const missing: string[] = [];
 
-    for (const match of refSrc.matchAll(/^([A-Z][A-Za-z0-9_]*)\s*=\s*lambda\b/gm)) {
-      const name = match[1] as string;
+    for (const [, name] of refSrc.matchAll(/^([A-Z][A-Za-z0-9_]*)\s*=\s*lambda\b/gm)) {
+      if (name === undefined) {
+        continue;
+      }
       if (!isHighlighted(`ref.${name}("x")`, name)) {
         missing.push(`ref.${name}`);
       }

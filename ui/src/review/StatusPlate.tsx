@@ -1,4 +1,5 @@
 import { CheckCircleIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { CheckReport } from '../ael/schema';
 import { HazardSwatch } from '../atoms';
 import { statusOf } from './status';
@@ -39,7 +40,7 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
             className={compact ? 'text-on-bar-secondary' : 'text-secondary'}
             aria-hidden
           />
-          <span className={tiny ? 'sr-only' : `t-body ${ink}`}>All rules pass</span>
+          <span className={tiny ? 'sr-only' : clsx('t-body', ink)}>All rules pass</span>
           {!tiny && <Waived count={status.waived} compact={compact} />}
         </p>
       );
@@ -57,12 +58,15 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
           {errors > 0 && (
             <span className="flex items-center gap-1.5">
               <HazardSwatch onBar={compact} />
-              <span className={`t-strong ${ink}`}>{tally(errors, 'error')}</span>
+              <span className={clsx('t-strong', ink)}>{tally(errors, 'error')}</span>
             </span>
           )}
           {warnings > 0 && (
             <span
-              className={`t-strong px-1.5 outline-[1.5px] -outline-offset-[1.5px] outline-solid ${compact ? 'text-on-bar outline-on-bar' : 'text-ink outline-ink'}`}
+              className={clsx(
+                't-strong px-1.5 outline-[1.5px] -outline-offset-[1.5px] outline-solid',
+                compact ? 'text-on-bar outline-on-bar' : 'text-ink outline-ink',
+              )}
             >
               {tally(warnings, 'warning')}
             </span>

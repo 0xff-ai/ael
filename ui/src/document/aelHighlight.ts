@@ -164,9 +164,9 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     const links = new Map<number, AelLink>();
     const code = tokens
       .map((token) =>
-        ((token.fontStyle ?? 0) & ITALIC_FONT_STYLE) !== 0
-          ? ' '.repeat(token.content.length)
-          : token.content,
+        ((token.fontStyle ?? 0) & ITALIC_FONT_STYLE) === 0
+          ? token.content
+          : ' '.repeat(token.content.length),
       )
       .join('');
     if (code.trim() === '') {

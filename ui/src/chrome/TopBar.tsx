@@ -3,6 +3,7 @@
 // on-bar without knowing it sits there. Portalled popups (the workspace list) are outside it.
 import { Select } from '@base-ui/react/select';
 import { CaretDownIcon, GitBranchIcon, ListIcon, MagnifyingGlassIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import { workspaceLabel } from '../ael/github';
 import type { CheckReport, GitState } from '../ael/schema';
 import { Glide } from '../atoms';
@@ -63,7 +64,7 @@ export function TopBar({
   const plate = shown === undefined ? null : renderStatusPlate(shown, compact, onStatus);
   if (compact) {
     return (
-      <div className={`flex h-10 items-center gap-2 bg-bar px-2 text-ink ${ON_BAR}`}>
+      <div className={clsx('flex h-10 items-center gap-2 bg-bar px-2 text-ink', ON_BAR)}>
         {onMenu !== undefined && (
           <button
             type="button"
@@ -91,7 +92,10 @@ export function TopBar({
   }
   return (
     <div
-      className={`grid h-10 grid-cols-[minmax(0,1fr)_400px_minmax(max-content,1fr)] items-center gap-6 bg-bar px-4 text-ink ${ON_BAR}`}
+      className={clsx(
+        'grid h-10 grid-cols-[minmax(0,1fr)_400px_minmax(max-content,1fr)] items-center gap-6 bg-bar px-4 text-ink',
+        ON_BAR,
+      )}
     >
       <div className="flex min-w-0 items-center gap-3">
         <span className="t-strong tracking-[0.04em]">AEL</span>

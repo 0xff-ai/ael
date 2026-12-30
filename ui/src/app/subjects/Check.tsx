@@ -4,6 +4,7 @@
 import { Toggle } from '@base-ui/react/toggle';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import { checkQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { CheckReport } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
@@ -91,7 +92,7 @@ function CheckBody({
     return <p className="t-note">Running the check…</p>;
   }
   return (
-    <div className={`flex flex-col gap-6 ${isPlaceholderData ? 'opacity-60' : ''}`}>
+    <div className={clsx('flex flex-col gap-6', isPlaceholderData && 'opacity-60')}>
       <Verdict check={check} />
       <Findings ws={ws} check={check} rule={rule} />
       {check.status === 'evaluated' && check.active_changes.length > 0 && (

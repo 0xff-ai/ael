@@ -50,19 +50,17 @@ export function atPerspective(
     (fromMapView || search.view === 'graph' || search.view === perspective.id);
   return {
     ...carried(search),
-    ...(keepMap
-      ? {
-          scope: search.scope,
-          overlays: search.overlays,
-          open: search.open,
-          ports: search.ports,
-          spot: search.spot,
-          contextScope: search.contextScope,
-          snippets: search.snippets,
-        }
-      : {}),
+    ...(keepMap && {
+      scope: search.scope,
+      overlays: search.overlays,
+      open: search.open,
+      ports: search.ports,
+      spot: search.spot,
+      contextScope: search.contextScope,
+      snippets: search.snippets,
+    }),
     view: perspective.id,
-    ...(key !== undefined ? { at: key } : {}),
+    at: key,
   };
 }
 

@@ -58,7 +58,7 @@ const relRank = (rel: string): number =>
 
 const distinctSources = (edges: Edge[]): EntityKey[] => {
   const seen = new Map(edges.map((edge) => [keyOf(edge.src), edge.src]));
-  return [...seen.values()].sort(byKey);
+  return Array.from(seen.values()).sort(byKey);
 };
 
 /**
@@ -70,7 +70,7 @@ export function referencedBy(incoming: Edge[]): RelationGroup[] {
     incoming.filter((edge) => edge.rel !== 'affects'),
     (edge) => edge.rel,
   );
-  return [...byRel]
+  return Array.from(byRel)
     .sort(([a], [b]) => relRank(a) - relRank(b) || compareCodeUnits(a, b))
     .map(([rel, edges]) => ({ rel, phrase: relationPhrase(rel), refs: distinctSources(edges) }));
 }
@@ -149,7 +149,7 @@ export function codeAnchors(
         file: hit.file,
         start: hit.start_line,
         end: hit.end_line,
-        ...(hit.pinned === undefined ? {} : { pinned: hit.pinned }),
+        ...(hit.pinned !== undefined && { pinned: hit.pinned }),
       };
     }
     if (unresolved.some((anchor) => anchor.anchor === symbol)) {

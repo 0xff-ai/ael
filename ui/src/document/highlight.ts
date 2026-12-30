@@ -21,7 +21,7 @@ const BY_EXTENSION: Record<string, Grammar> = {
   rs: 'rust',
   c: 'c',
   h: 'c',
-  ...(staticDemo ? { js: 'typescript', jsx: 'tsx' } : {}),
+  ...(staticDemo && { js: 'typescript', jsx: 'tsx' }),
   ts: 'typescript',
   mts: 'typescript',
   cts: 'typescript',

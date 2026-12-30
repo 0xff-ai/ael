@@ -141,7 +141,7 @@ function toElk(box: LayoutBox): ElkNode {
       // without transposing `nodeSize.minimum`, so `(minHeight, minWidth)` enforces visual `(w, h)`.
       'elk.nodeSize.minimum': `(${box.h + INSET}, ${box.w})`,
     },
-    children: [...box.members].sort(byKey).map(toElk),
+    children: box.members.toSorted(byKey).map(toElk),
   };
 }
 
@@ -150,8 +150,8 @@ export async function layoutAtlas(input: {
   links: readonly LayoutLink[];
   frame?: boolean;
 }): Promise<AtlasGeometry> {
-  const nodes = [...input.nodes].sort(byKey);
-  const links = [...input.links].sort((a, b) => compareCodeUnits(a.id, b.id));
+  const nodes = input.nodes.toSorted(byKey);
+  const links = input.links.toSorted((a, b) => compareCodeUnits(a.id, b.id));
   const sideKeys = new Set(nodes.filter((n) => n.side).map((n) => n.key));
   const main = nodes.filter((n) => !n.side);
   const framed = input.frame === true && main.length > 0;
@@ -230,8 +230,8 @@ export async function layoutAtlas(input: {
       placed.push({
         key: child.id,
         box,
-        ...(head === undefined ? {} : { label: { x: box.x, y: box.y, w: box.w, h: head } }),
-        ...(parent === undefined ? {} : { parent }),
+        ...(head !== undefined && { label: { x: box.x, y: box.y, w: box.w, h: head } }),
+        parent,
         side: sideKeys.has(child.id),
       });
       walk(child, child.id);
@@ -243,7 +243,7 @@ export async function layoutAtlas(input: {
     height: Math.ceil(out.height ?? 0),
     nodes: placed,
     edges: routed.sort((a, b) => compareCodeUnits(a.id, b.id)),
-    ...(frame === undefined ? {} : { frame }),
+    frame,
   };
 }
 

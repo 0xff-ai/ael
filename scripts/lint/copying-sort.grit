@@ -1,0 +1,7 @@
+// `toSorted` copies and sorts an array in one call. Other iterables need `Array.from` first.
+or {
+  `[...$list].sort()`,
+  `[...$list].sort($compare)`
+} as $call where {
+  register_diagnostic(span=$call, message="Use list.toSorted() for an array, or Array.from(iterable).sort() for a Set, Map or iterator.")
+}

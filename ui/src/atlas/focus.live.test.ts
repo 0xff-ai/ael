@@ -63,7 +63,7 @@ describe('highlightOf', () => {
       (edge) => edge.src === 'component.ael_engine' || edge.dst === 'component.ael_engine',
     );
     expect(own.length).toBeGreaterThan(0);
-    expect([...h.edges].sort()).toEqual(own.map((edge) => edge.id).sort());
+    expect(Array.from(h.edges).sort()).toEqual(own.map((edge) => edge.id).sort());
     for (const edge of own) {
       expect(h.keys.has(edge.src) && h.keys.has(edge.dst)).toBe(true);
     }

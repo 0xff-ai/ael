@@ -1,3 +1,4 @@
+import { clsx } from 'clsx';
 import type { Rule, Severity } from '../ael/schema';
 import { HazardSwatch } from './HazardSwatch';
 
@@ -19,14 +20,18 @@ export function RuleMark({ rule, severity, waived = false }: RuleMarkProps) {
     return (
       <span className="inline-flex items-center gap-1.5">
         <HazardSwatch waived={waived} />
-        <span className={`t-mono ${tone}`}>{rule}</span>
+        <span className={clsx('t-mono', tone)}>{rule}</span>
         <span className="sr-only"> ({label})</span>
       </span>
     );
   }
   return (
     <span
-      className={`t-mono inline-block px-1.5 outline-[1.5px] -outline-offset-[1.5px] ${waived ? 'outline-tertiary outline-dashed' : 'outline-ink outline-solid'} ${tone}`}
+      className={clsx(
+        't-mono inline-block px-1.5 outline-[1.5px] -outline-offset-[1.5px]',
+        waived ? 'outline-tertiary outline-dashed' : 'outline-ink outline-solid',
+        tone,
+      )}
     >
       {rule}
       <span className="sr-only"> ({label})</span>

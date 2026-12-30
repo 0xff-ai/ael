@@ -32,7 +32,7 @@ export const compareCodeUnits = (left: string, right: string): number =>
 /** Kind order, then id: the order the graph lists entities in. */
 export const byKey = (a: EntityKey, b: EntityKey): number => {
   const kindOrder = (KIND_RANK.get(a.kind) ?? 0) - (KIND_RANK.get(b.kind) ?? 0);
-  return kindOrder !== 0 ? kindOrder : compareCodeUnits(a.id, b.id);
+  return kindOrder === 0 ? compareCodeUnits(a.id, b.id) : kindOrder;
 };
 
 export const LAYER_ORDER = [

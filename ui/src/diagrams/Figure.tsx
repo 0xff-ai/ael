@@ -1,6 +1,7 @@
 // The one renderer of a diagram's geometry: SVG for strokes and rectangles, absolutely placed
 // HTML for labels. It draws exactly the boxes the layout computed and does no arithmetic of
 // its own, so what the property tests check is what the page shows.
+import { clsx } from 'clsx';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import type { EntityKey } from '../ael/keys';
@@ -54,7 +55,10 @@ function RectShape({ rect }: { rect: Rect }) {
         y={box.y + inset}
         width={box.w - 2 * inset}
         height={box.h - 2 * inset}
-        className={`${fill === 'none' ? 'fill-none' : FILL[fill]} ${outline === undefined ? '' : STROKE_PAINT[outline]}`}
+        className={clsx(
+          fill === 'none' ? 'fill-none' : FILL[fill],
+          outline !== undefined && STROKE_PAINT[outline],
+        )}
         strokeWidth={outline === undefined ? 0 : STROKE}
       />
       {slash === true && outline !== undefined && (
@@ -123,7 +127,11 @@ function LabelView({ label }: { label: Label }) {
       return (
         <div
           style={{ ...place(box), lineHeight }}
-          className={`${ROLE_CLASS[content.role]} whitespace-nowrap ${content.tone === 'secondary' ? 'text-secondary' : ''}`}
+          className={clsx(
+            ROLE_CLASS[content.role],
+            'whitespace-nowrap',
+            content.tone === 'secondary' && 'text-secondary',
+          )}
         >
           {content.lines.map((line, i) => (
             // Lines of one paragraph can repeat; their order is their identity.

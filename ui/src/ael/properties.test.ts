@@ -256,7 +256,7 @@ function syntheticGraphGen(allowCycles: boolean) {
           title: `Entity ${i}`,
           statement: `Statement ${i}`,
           body: stubBody(kind),
-          ...(loc === undefined ? {} : { loc }),
+          loc,
         },
         outgoing: [],
         incoming: [],
@@ -458,7 +458,7 @@ describe('Hegel properties: orderDocument', () => {
             expect(section.id, 'an element id stem').toMatch(/^\S+$/);
             expect(section.title).not.toBe('');
           }
-          const last = path[path.length - 1];
+          const last = path.at(-1);
           const lead = last?.lead;
           const held = last?.items.some((d) => keyOf(d.entity.key) === key) ?? false;
           expect(
@@ -496,7 +496,7 @@ describe('Hegel properties: orderDocument', () => {
         }
         const owner = home(entity.key);
         const path = sectionPath(sections, keyOf(entity.key));
-        const last = path[path.length - 1];
+        const last = path.at(-1);
         if (owner !== undefined && graph.get(owner) !== undefined) {
           expect(last?.lead?.entity.key, `${keyOf(entity.key)} nests under its owner`).toEqual(
             owner,
@@ -518,7 +518,7 @@ describe('Hegel properties: orderDocument', () => {
         const sections = orderDocument(graph, order);
         const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
         expect(new Set(placed).size).toBe(placed.length);
-        expect([...placed].sort()).toEqual(expectedKeys);
+        expect(placed.toSorted()).toEqual(expectedKeys);
         expect(hasNonEmptySections(sections)).toBe(true);
         const ids = collectSectionIds(sections);
         expect(new Set(ids).size).toBe(ids.length);
@@ -547,14 +547,14 @@ describe('Hegel properties: orderDocument', () => {
           graph.all.flatMap((d) => (d.entity.loc === undefined ? [] : [d.entity.loc.file])),
         ),
       ];
-      expect(named.map((s) => s.file)).toEqual([...paths].sort());
+      expect(named.map((s) => s.file)).toEqual(paths.toSorted());
       for (const section of named) {
         expect(section.title).toBe(section.file);
         for (const detail of section.items) {
           expect(detail.entity.loc?.file).toBe(section.file);
         }
         const lines = section.items.map((d) => d.entity.loc?.line ?? 0);
-        expect(lines).toEqual([...lines].sort((a, b) => a - b));
+        expect(lines).toEqual(lines.toSorted((a, b) => a - b));
       }
       // Only entities the engine gave no location need the unplaced section; they keep graph order.
       const unplaced = sections.filter((s) => s.file === null);
@@ -574,7 +574,7 @@ describe('Hegel properties: orderDocument', () => {
         const sections = orderDocument(graph, order);
         const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
         expect(new Set(placed).size).toBe(placed.length);
-        expect([...placed].sort()).toEqual(expectedKeys);
+        expect(placed.toSorted()).toEqual(expectedKeys);
         expect(hasNonEmptySections(sections)).toBe(true);
         const ids = collectSectionIds(sections);
         expect(new Set(ids).size).toBe(ids.length);
@@ -673,12 +673,14 @@ describe('Hegel properties: moves between subjects', () => {
       place: 'map',
       parse: () => base,
     });
-    const inPlace = calls[0] as {
-      to: string;
-      params: Record<string, string>;
-      resetScroll?: boolean;
-      search: (prev: unknown) => ShellSearch;
-    };
+    const [inPlace] = calls as [
+      {
+        to: string;
+        params: Record<string, string>;
+        resetScroll?: boolean;
+        search: (prev: unknown) => ShellSearch;
+      },
+    ];
     expect(inPlace.to).toBe('/w/$ws');
     expect(inPlace.params).toEqual({ ws: 'self' });
     expect(inPlace.resetScroll).toBe(false);
@@ -690,12 +692,15 @@ describe('Hegel properties: moves between subjects', () => {
       place: undefined,
       parse: () => base,
     });
-    const toPage = calls[1] as {
-      to: string;
-      params: Record<string, string>;
-      resetScroll?: boolean;
-      search: (prev: unknown) => ShellSearch;
-    };
+    const [, toPage] = calls as [
+      unknown,
+      {
+        to: string;
+        params: Record<string, string>;
+        resetScroll?: boolean;
+        search: (prev: unknown) => ShellSearch;
+      },
+    ];
     expect(toPage.to).toBe('/w/$ws/e/$key');
     expect(toPage.params).toEqual({ ws: 'self', key: target });
     expect('resetScroll' in toPage).toBe(false);
@@ -708,12 +713,16 @@ describe('Hegel properties: moves between subjects', () => {
       parse: () => base,
       atCustomPlace: (s, k) => ({ ...carried(s), view: 'custom', at: k }),
     });
-    const custom = calls[2] as {
-      to: string;
-      params: Record<string, string>;
-      resetScroll?: boolean;
-      search: (prev: unknown) => ShellSearch;
-    };
+    const [, , custom] = calls as [
+      unknown,
+      unknown,
+      {
+        to: string;
+        params: Record<string, string>;
+        resetScroll?: boolean;
+        search: (prev: unknown) => ShellSearch;
+      },
+    ];
     expect(custom.to).toBe('/w/$ws');
     expect(custom.resetScroll).toBe(false);
     expect(custom.search(base)).toEqual({ ...carried(base), view: 'custom', at: target });

@@ -172,7 +172,7 @@ async function exportWorkspace(base, id, root) {
   }
 
   const fileIndex = {};
-  for (const file of [...files].sort()) {
+  for (const file of Array.from(files).sort()) {
     const real = await realpath(join(root, file)).catch((error) => {
       if (error.code !== 'ENOENT') {
         throw error;

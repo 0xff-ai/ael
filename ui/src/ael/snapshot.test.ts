@@ -260,7 +260,7 @@ it.each(Object.entries(LOAD_ERRORS))('retries after %s', async (failure, expecte
         return this.dispatchEvent(new Event(failure));
       }
       const data = { id, ok: !fail, error: 'syntax', bundle: fixture };
-      this.dispatchEvent(new MessageEvent('message', { data }));
+      return this.dispatchEvent(new MessageEvent('message', { data }));
     }
   }
   vi.stubGlobal('Worker', Worker);

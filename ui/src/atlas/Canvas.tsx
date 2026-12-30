@@ -22,6 +22,7 @@ import {
   ShieldWarningIcon,
 } from '@phosphor-icons/react';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { match, P } from 'ts-pattern';
@@ -38,7 +39,7 @@ import { KindIcon } from '../atoms/KindIcon';
 import { layerText } from '../atoms/layer';
 import { useScope } from '../atoms/scope';
 import type { Box, Point } from '../diagrams/geometry';
-import { STROKE } from '../diagrams/geometry';
+import { adjacentPairs, STROKE } from '../diagrams/geometry';
 import type { AtlasGeometry, PlacedNode } from './elk';
 import { elbow, FRAME_HEAD } from './elk';
 import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './focus';
@@ -417,13 +418,10 @@ export function Canvas(props: CanvasProps) {
 
   const highlighting = props.highlight.keys.size > 0;
   const [hovered, setHovered] = useState<string>();
-  const handleHover = useCallback(
-    (key: string | undefined) => {
-      setHovered(key);
-      onHover(key);
-    },
-    [onHover],
-  );
+  const handleHover = (key: string | undefined) => {
+    setHovered(key);
+    onHover(key);
+  };
   const anchor = hovered ?? props.selected;
   const { forbidsByNode, litKeys } = useMemo(() => {
     const forbids = new Map<string, ForbidRole>();
@@ -519,12 +517,21 @@ export function Canvas(props: CanvasProps) {
             props.onSelect(undefined);
           }
         }}
-        className={`relative h-full w-full touch-none select-none overflow-clip ${props.onPick === undefined ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair outline-[1.5px] outline-accent outline-dashed -outline-offset-4'}`}
+        className={clsx(
+          'relative h-full w-full touch-none select-none overflow-clip',
+          props.onPick === undefined
+            ? 'cursor-grab active:cursor-grabbing'
+            : 'cursor-crosshair outline-[1.5px] outline-accent outline-dashed -outline-offset-4',
+        )}
       >
         <div
           data-atlas-view
           data-scale={view.k.toFixed(3)}
-          className={`absolute top-0 left-0 origin-top-left ${view.smooth ? 'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out' : ''}`}
+          className={clsx(
+            'absolute top-0 left-0 origin-top-left',
+            view.smooth &&
+              'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out',
+          )}
           style={{
             width: geometry.width,
             height: geometry.height,
@@ -549,7 +556,11 @@ export function Canvas(props: CanvasProps) {
               <div
                 key={placedNode.key}
                 aria-hidden
-                className={`pointer-events-none absolute border ${LAYER_BORDER[layerOfNode(atlasNodes, placedNode.key)]} ${frameDim(props, placedNode.key, highlighting)}`}
+                className={clsx(
+                  'pointer-events-none absolute border',
+                  LAYER_BORDER[layerOfNode(atlasNodes, placedNode.key)],
+                  frameDim(props, placedNode.key, highlighting),
+                )}
                 style={{
                   ...place({
                     ...placedNode.box,
@@ -571,7 +582,10 @@ export function Canvas(props: CanvasProps) {
             // Over the edges: those entering from above pass under the title.
             <span
               aria-hidden
-              className={`pointer-events-none absolute bg-ground px-1 ${frameTitle.mono ? 't-mono' : 't-strong'}`}
+              className={clsx(
+                'pointer-events-none absolute bg-ground px-1',
+                frameTitle.mono ? 't-mono' : 't-strong',
+              )}
               style={{
                 left: geometry.frame.x + 10,
                 top: geometry.frame.y + 6,
@@ -727,13 +741,13 @@ function dim(
   litKeys: ReadonlySet<string>,
 ): string {
   const outOfFocus = highlighting && !litKeys.has(key);
-  return outOfFocus || outOfSpot(canvasProps, key) ? 'opacity-20' : '';
+  return clsx((outOfFocus || outOfSpot(canvasProps, key)) && 'opacity-20');
 }
 
 /** An open container's frame keeps its members' context: it fades less. */
 function frameDim(canvasProps: CanvasProps, key: string, highlighting: boolean): string {
   const outOfFocus = highlighting && !canvasProps.highlight.keys.has(key);
-  return outOfFocus || outOfSpot(canvasProps, key) ? 'opacity-35' : '';
+  return clsx((outOfFocus || outOfSpot(canvasProps, key)) && 'opacity-35');
 }
 
 // ---------------------------------------------------------------- nodes
@@ -851,8 +865,8 @@ function NodeView({
   // half takes the faded frame's colour, and only its ink fades.
   const filled = spot !== undefined && spot !== 'out';
   const notchFill = filled ? SPOT_FILL[spot] : 'bg-(image:--notch) text-ink';
-  const notchInk = faded === '' ? '' : '*:opacity-20';
-  const notch = surface === undefined ? '' : `${notchFill} ${notchInk}`;
+  const notchInk = faded !== '' && '*:opacity-20';
+  const notch = surface !== undefined && clsx(notchFill, notchInk);
   const below =
     surface === undefined || frameDim(canvasProps, key, highlighting) === ''
       ? `var(${surface?.body})`
@@ -863,8 +877,8 @@ function NodeView({
       : ({
           '--notch': `linear-gradient(var(${surface.outer}) 50%, ${below} 50%)`,
         } as CSSProperties);
-  const border = container ? '' : cardBorder(kind, forbidden, node.stub, spot);
-  const fill = container ? '' : cardFill(spot, forbidden, node.stub);
+  const border = !container && cardBorder(kind, forbidden, node.stub, spot);
+  const fill = !container && cardFill(spot, forbidden, node.stub);
   const iconTone = spot === undefined ? undefined : ICON_TONE[spot];
 
   const words = [
@@ -900,11 +914,17 @@ function NodeView({
     });
   };
 
-  const button = `touch-hit flex w-7 shrink-0 items-center justify-center ${container ? 'hover:bg-selection' : `border-l-[1.5px] ${LAYER_BORDER[layerOf(kind)]} hover:bg-selection`} focus-visible:outline-2 focus-visible:outline-accent`;
-  const textTone = inverse ? '' : 'text-secondary';
+  const button = clsx(
+    'touch-hit flex w-7 shrink-0 items-center justify-center',
+    container
+      ? 'hover:bg-selection'
+      : clsx('border-l-[1.5px]', LAYER_BORDER[layerOf(kind)], 'hover:bg-selection'),
+    'focus-visible:outline-2 focus-visible:outline-accent',
+  );
+  const textTone = clsx(!inverse && 'text-secondary');
   const face = (
     <>
-      <KindIcon kind={kind} className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`} />
+      <KindIcon kind={kind} className={clsx('shrink-0', !container && 'mt-0.5', iconTone)} />
       <span className="flex min-w-0 flex-1 flex-col">
         {(card.kind !== undefined || card.owner !== undefined) && (
           <span className="t-note truncate leading-[18px]">
@@ -921,14 +941,17 @@ function NodeView({
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: a title's lines never reorder
             key={i}
-            className={`truncate leading-[18px] ${card.mono ? 't-mono' : 't-strong'}`}
+            className={clsx('truncate leading-[18px]', card.mono ? 't-mono' : 't-strong')}
           >
             {line}
           </span>
         ))}
         {node.parts !== undefined && (
           <span
-            className={`t-mono flex items-center gap-2.5 whitespace-nowrap leading-4 ${textTone}`}
+            className={clsx(
+              't-mono flex items-center gap-2.5 whitespace-nowrap leading-4',
+              textTone,
+            )}
           >
             <span>{partsText(node.parts)}</span>
             {(node.rolled?.uses ?? 0) > 0 && (
@@ -938,7 +961,7 @@ function NodeView({
               </span>
             )}
             {(node.rolled?.forbids ?? 0) > 0 && (
-              <span className={`flex items-center gap-[3px] ${inverse ? '' : 'text-forbid'}`}>
+              <span className={clsx('flex items-center gap-[3px]', !inverse && 'text-forbid')}>
                 <ProhibitIcon size={12} aria-hidden />
                 {node.rolled?.forbids}
               </span>
@@ -1003,7 +1026,14 @@ function NodeView({
   );
   return (
     <div
-      className={`absolute flex items-stretch ${container ? '' : 'border-[1.5px]'} ${border} ${fill} ${container ? '' : faded} ${selected && !container ? 'outline-[1.5px] outline-accent outline-offset-[3px]' : ''}`}
+      className={clsx(
+        'absolute flex items-stretch',
+        !container && 'border-[1.5px]',
+        border,
+        fill,
+        !container && faded,
+        selected && !container && 'outline-[1.5px] outline-accent outline-offset-[3px]',
+      )}
       style={container ? { ...place(box), ...notchStyle } : place(box)}
       data-atlas-node
       data-lit={litState(highlighting, lit)}
@@ -1049,7 +1079,7 @@ function NodeView({
         // with it.
         <span
           aria-hidden
-          className={`pointer-events-none absolute inset-x-0 bottom-0 ${faded}`}
+          className={clsx('pointer-events-none absolute inset-x-0 bottom-0', faded)}
           style={{ top: box.h / 2 }}
         >
           {decor}
@@ -1085,16 +1115,21 @@ function NodeView({
         aria-current={selected ? 'true' : undefined}
         aria-label={words.join(', ')}
         title={title}
-        className={`flex min-w-0 flex-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${container ? 'items-center pl-2' : 'items-start gap-1.5 px-2.5 py-[3.5px]'}`}
+        className={clsx(
+          'flex min-w-0 flex-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent',
+          container ? 'items-center pl-2' : 'items-start gap-1.5 px-2.5 py-[3.5px]',
+        )}
       >
         {container ? (
-          <span className={`flex h-5 min-w-0 items-center gap-1.5 px-1.5 ${notch}`}>{face}</span>
+          <span className={clsx('flex h-5 min-w-0 items-center gap-1.5 px-1.5', notch)}>
+            {face}
+          </span>
         ) : (
           face
         )}
       </Link>
       {container ? (
-        <span className={`mr-2 flex h-5 self-center ${notch}`}>{controls}</span>
+        <span className={clsx('mr-2 flex h-5 self-center', notch)}>{controls}</span>
       ) : (
         controls
       )}
@@ -1121,7 +1156,10 @@ function Corner({
   }
   return (
     <span
-      className={`pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink ${placement}`}
+      className={clsx(
+        'pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink',
+        placement,
+      )}
     >
       <Glyphs marks={marks} trust={trust} />
     </span>
@@ -1199,9 +1237,7 @@ interface DrawnEdge {
 
 /** Whether orthogonal polyline `pts` crosses the interior of any box in `obstacles`. */
 function hitsObstacle(pts: readonly Point[], obstacles: readonly Box[]): boolean {
-  for (let i = 1; i < pts.length; i++) {
-    const segmentStart = pts[i - 1] as Point;
-    const segmentEnd = pts[i] as Point;
+  for (const [segmentStart, segmentEnd] of adjacentPairs(pts)) {
     const minX = Math.min(segmentStart.x, segmentEnd.x);
     const maxX = Math.max(segmentStart.x, segmentEnd.x);
     const minY = Math.min(segmentStart.y, segmentEnd.y);
@@ -1323,10 +1359,8 @@ function drawnEdges(edgeProps: EdgeLayerProps): DrawnEdge[] {
           out.push({ edge, points: pts, lit, bypass: true });
         }
       }
-    } else if (resting.has(edge.id)) {
-      if (route !== undefined && route.length >= 2) {
-        out.push({ edge, points: route, lit, bypass: false });
-      }
+    } else if (resting.has(edge.id) && route !== undefined && route.length >= 2) {
+      out.push({ edge, points: route, lit, bypass: false });
     }
   }
   // Lit edges over the rest.
@@ -1373,12 +1407,12 @@ function Edges(edgeProps: EdgeLayerProps) {
     >
       {edges.map(({ edge, points, curve, lit, bypass }) => {
         const crossing = edgeProps.trust?.crossings.has(edge.id) ?? false;
-        const faded =
-          (edgeProps.highlighting && !lit) ||
-          outOfSpot(edgeProps, edge.src) ||
-          outOfSpot(edgeProps, edge.dst)
-            ? 'opacity-15'
-            : '';
+        const faded = clsx(
+          ((edgeProps.highlighting && !lit) ||
+            outOfSpot(edgeProps, edge.src) ||
+            outOfSpot(edgeProps, edge.dst)) &&
+            'opacity-15',
+        );
         const outgoing = edgeProps.anchor !== undefined && edge.src === edgeProps.anchor;
         const incoming =
           edgeProps.anchor !== undefined && edge.dst === edgeProps.anchor && !outgoing;
@@ -1463,9 +1497,7 @@ const overlaps = (first: Box, second: Box) =>
 function longestRun(points: readonly Point[]): [Point, Point] | undefined {
   let best: [Point, Point] | undefined;
   let len = -1;
-  for (let i = 1; i < points.length; i++) {
-    const segmentStart = points[i - 1] as Point;
-    const segmentEnd = points[i] as Point;
+  for (const [segmentStart, segmentEnd] of adjacentPairs(points)) {
     const segmentLength =
       Math.abs(segmentStart.x - segmentEnd.x) + Math.abs(segmentStart.y - segmentEnd.y);
     if (segmentLength > len) {
@@ -1478,19 +1510,21 @@ function longestRun(points: readonly Point[]): [Point, Point] | undefined {
 
 /** Converts an orthogonal polyline into a smooth SVG path with `radius` px rounded corners. */
 function roundedOrthoPath(points: readonly Point[], radius = 6): string {
-  const first = points[0];
+  const [first, second] = points;
   if (first === undefined) {
     return '';
   }
-  if (points.length === 2) {
-    const second = points[1] as Point;
+  if (points.length === 2 && second !== undefined) {
     return `M ${first.x} ${first.y} L ${second.x} ${second.y}`;
   }
   let path = `M ${first.x} ${first.y}`;
   for (let i = 1; i < points.length - 1; i++) {
-    const prev = points[i - 1] as Point;
-    const curr = points[i] as Point;
-    const next = points[i + 1] as Point;
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = points[i + 1];
+    if (prev === undefined || curr === undefined || next === undefined) {
+      continue;
+    }
     const inLength = Math.hypot(curr.x - prev.x, curr.y - prev.y);
     const outLength = Math.hypot(next.x - curr.x, next.y - curr.y);
     const cornerRadius = Math.min(radius, inLength / 2, outLength / 2);
@@ -1504,8 +1538,10 @@ function roundedOrthoPath(points: readonly Point[], radius = 6): string {
     const afterY = curr.y + ((next.y - curr.y) / outLength) * cornerRadius;
     path += ` L ${beforeX} ${beforeY} Q ${curr.x} ${curr.y} ${afterX} ${afterY}`;
   }
-  const last = points[points.length - 1] as Point;
-  path += ` L ${last.x} ${last.y}`;
+  const last = points.at(-1);
+  if (last !== undefined) {
+    path += ` L ${last.x} ${last.y}`;
+  }
   return path;
 }
 
@@ -1550,7 +1586,7 @@ export function EdgeLine({
       <>
         <path
           d={path}
-          className={`fill-none ${STROKE_CLASS[paint]}`}
+          className={clsx('fill-none', STROKE_CLASS[paint])}
           strokeWidth={hatched ? Math.max(1, width * 0.85) : width}
           strokeDasharray={hatched ? '4 3' : DASH[rel]}
           strokeLinecap={hatched ? 'butt' : 'round'}
@@ -1558,7 +1594,7 @@ export function EdgeLine({
         {hatched && (
           <path
             d={path}
-            className={`fill-none ${STROKE_CLASS[paint]}`}
+            className={clsx('fill-none', STROKE_CLASS[paint])}
             strokeWidth={Math.max(5.5, width * 4.5)}
             strokeDasharray="1.25 6.75"
             strokeLinecap="butt"
@@ -1574,8 +1610,8 @@ export function EdgeLine({
   }
   const first = points[0];
   const second = points[1];
-  const last = points[points.length - 1];
-  const before = points[points.length - 2];
+  const last = points.at(-1);
+  const before = points.at(-2);
   if (first === undefined || second === undefined || last === undefined || before === undefined) {
     return null;
   }
@@ -1584,7 +1620,7 @@ export function EdgeLine({
     <>
       <path
         d={path}
-        className={`fill-none ${STROKE_CLASS[paint]}`}
+        className={clsx('fill-none', STROKE_CLASS[paint])}
         strokeWidth={hatched ? Math.max(1, width * 0.85) : width}
         strokeDasharray={hatched ? '4 3' : DASH[rel]}
         strokeLinecap={hatched ? 'butt' : 'round'}
@@ -1593,7 +1629,7 @@ export function EdgeLine({
       {hatched && (
         <path
           d={path}
-          className={`fill-none ${STROKE_CLASS[paint]}`}
+          className={clsx('fill-none', STROKE_CLASS[paint])}
           strokeWidth={Math.max(5.5, width * 4.5)}
           strokeDasharray="1.25 6.75"
           strokeLinecap="butt"
@@ -1637,7 +1673,7 @@ function End({
       return (
         <polygon
           points={`${at(0, 0)} ${at(8, 4.5)} ${at(8, -4.5)}`}
-          className={`fill-ground ${stroke}`}
+          className={clsx('fill-ground', stroke)}
           strokeWidth={STROKE}
         />
       );
@@ -1645,7 +1681,7 @@ function End({
       return (
         <polygon
           points={`${at(0, 3)} ${at(6, 3)} ${at(6, -3)} ${at(0, -3)}`}
-          className={`fill-ground ${stroke}`}
+          className={clsx('fill-ground', stroke)}
           strokeWidth={STROKE}
         />
       );
@@ -1653,7 +1689,7 @@ function End({
       return (
         <polyline
           points={`${at(6, 4)} ${at(2, 4)} ${at(2, -4)} ${at(6, -4)}`}
-          className={`fill-none ${stroke}`}
+          className={clsx('fill-none', stroke)}
           strokeWidth={STROKE}
         />
       );
@@ -1727,10 +1763,10 @@ function ZoomControls({
       >
         <PlusIcon size={14} aria-hidden />
       </button>
-      <button type="button" onClick={onFit} className={`${button} border-resting border-l`}>
+      <button type="button" onClick={onFit} className={clsx(button, 'border-resting border-l')}>
         Fit
       </button>
-      <button type="button" onClick={onReset} className={`${button} border-resting border-l`}>
+      <button type="button" onClick={onReset} className={clsx(button, 'border-resting border-l')}>
         Reset
       </button>
     </div>

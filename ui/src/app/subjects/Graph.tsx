@@ -8,6 +8,7 @@ import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode, RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { carriedQuery, useGraph, useMapReport } from '../../ael/api';
@@ -256,7 +257,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
                 }
               }
             }}
-            className={`${SEGMENTS} ${stacked ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}
+            className={clsx(SEGMENTS, stacked ? 'shrink-0 flex-nowrap' : 'flex-wrap')}
           >
             {OVERLAYS.filter((o) => o !== 'trust' || trustable).map((overlay: Overlay) => (
               <Toggle key={overlay} value={overlay} className={SEGMENT}>
@@ -292,10 +293,10 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
               if (!on) {
                 setPicking(false);
                 set((prev) => ({ ...prev, spot: undefined }));
-              } else if (at !== undefined) {
-                set((prev) => ({ ...prev, spot: at }));
-              } else {
+              } else if (at === undefined) {
                 setPicking(true);
+              } else {
+                set((prev) => ({ ...prev, spot: at }));
               }
             }}
             className={SWITCH}
@@ -337,7 +338,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
       spotlight={spotlight !== undefined}
       trust={trust === undefined ? [] : [...new Set([...trust.glyphs.values()].flat())]}
       crossings={trust !== undefined && trust.crossings.size > 0}
-      findings={[...marks.values()].some((m) => m.findings > 0)}
+      findings={marks.values().some((m) => m.findings > 0)}
     />
   );
 
@@ -538,7 +539,7 @@ function Levels({
               /
             </span>
             {i === chain.length - 1 ? (
-              <span className={`${cls} min-w-0 break-words font-medium`} aria-current="page">
+              <span className={clsx(cls, 'min-w-0 break-words font-medium')} aria-current="page">
                 {title.text}
               </span>
             ) : (
@@ -546,7 +547,7 @@ function Levels({
                 to="/w/$ws"
                 params={{ ws }}
                 search={to(componentKey)}
-                className={`${link} ${cls} min-w-0 break-words`}
+                className={clsx(link, cls, 'min-w-0 break-words')}
               >
                 {title.text}
               </Link>
@@ -720,7 +721,7 @@ function Key({
     for (const cls of ['root', 'kept', 'related'] as const) {
       items.push(
         <KeyItem key={cls} label={SPOT_LABEL[cls]}>
-          <span aria-hidden className={`inline-block h-3 w-5 ${SPOT_SWATCH[cls]}`} />
+          <span aria-hidden className={clsx('inline-block h-3 w-5', SPOT_SWATCH[cls])} />
         </KeyItem>,
       );
     }
@@ -777,7 +778,7 @@ function KeyItem({
   return (
     <li className="flex items-center gap-1.5">
       {children}
-      <span className={`t-label ${tone === 'forbid' ? 'text-forbid' : 'text-secondary'}`}>
+      <span className={clsx('t-label', tone === 'forbid' ? 'text-forbid' : 'text-secondary')}>
         {label}
       </span>
     </li>
@@ -825,11 +826,11 @@ function CrossCutting({
               const spot = spotlight === undefined ? undefined : spotClass(spotlight, key);
               const essential = spotlight?.essential.has(key) ?? false;
               const faded =
-                (highlighting && !highlight.has(key)) || spot === 'out' ? 'opacity-35' : '';
-              const fill = spot === undefined ? '' : SPOT_FILL[spot];
+                ((highlighting && !highlight.has(key)) || spot === 'out') && 'opacity-35';
+              const fill = spot !== undefined && SPOT_FILL[spot];
               const entityMarks = marks.get(key);
               return (
-                <li key={key} className={`relative ${faded}`}>
+                <li key={key} className={clsx('relative', faded)}>
                   {essential && (
                     <span
                       aria-hidden
@@ -870,13 +871,20 @@ function CrossCutting({
                       .filter((w) => w !== undefined)
                       .join(',')}
                     title={title.text}
-                    className={`flex h-7 min-w-0 items-center gap-1.5 px-1.5 outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-10 ${fill} ${selected === key ? 'underline decoration-accent decoration-[1.5px] underline-offset-[3px]' : ''}`}
+                    className={clsx(
+                      'flex h-7 min-w-0 items-center gap-1.5 px-1.5 outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-10',
+                      fill,
+                      selected === key &&
+                        'underline decoration-accent decoration-[1.5px] underline-offset-[3px]',
+                    )}
                   >
                     <KindIcon
                       kind={detail.entity.key.kind}
                       className={spot === undefined ? undefined : SPOT_ICON_INK[spot]}
                     />
-                    <span className={`min-w-0 flex-1 truncate ${title.mono ? 't-mono' : 't-body'}`}>
+                    <span
+                      className={clsx('min-w-0 flex-1 truncate', title.mono ? 't-mono' : 't-body')}
+                    >
                       {title.text}
                     </span>
                     <Glyphs marks={entityMarks} trust={[]} />

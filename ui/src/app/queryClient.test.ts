@@ -6,7 +6,7 @@ import { shouldRetry } from './queryClient';
 const offline = new NetworkError('/api/w/self/graph', new TypeError('fetch'));
 const unparseable = (() => {
   try {
-    z.string().parse(1);
+    return z.string().parse(1);
   } catch (e) {
     return e;
   }

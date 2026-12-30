@@ -5,6 +5,7 @@
 // words under `hidden="until-found"`: the browser's find still reaches them, and a match
 // mounts the passage it lands in. Without IntersectionObserver (a test DOM) every passage
 // mounts, as before.
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import {
   createContext,
@@ -313,7 +314,7 @@ export function Windowed({
       }}
       id={itemId(entityKey)}
       data-placeholder={entityKey}
-      className={`-my-1.5 overflow-hidden text-transparent ${ITEM_SCROLL}`}
+      className={clsx('-my-1.5 overflow-hidden text-transparent', ITEM_SCROLL)}
       style={{
         height: held ?? estimateHeight(detail, graph, win?.width() ?? 0, incoming, lead),
       }}

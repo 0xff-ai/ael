@@ -1,5 +1,6 @@
 // A section of the reading document: its heading (or, in component order, its lead entity at
 // heading size), its items, then its subsections.
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
@@ -37,9 +38,7 @@ const JUMP_MARGIN = 'scroll-mt-[calc(var(--page-top)+56px)]';
 
 function Title({ section, className }: { section: Section; className: string }) {
   return (
-    <span
-      className={`${section.file !== undefined ? 'font-mono! text-[0.8em]!' : ''} ${className}`}
-    >
+    <span className={clsx(section.file !== undefined && 'font-mono! text-[0.8em]!', className)}>
       {section.title}
     </span>
   );
@@ -50,8 +49,8 @@ function Dots({ section, tag }: { section: Section; tag?: string }) {
   const color = tone(section.layer).text;
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      <span aria-hidden style={DOT_RULE} className={`min-w-4 flex-1 ${color}`} />
-      {tag !== undefined && <span className={`t-caps shrink-0 ${color}`}>{tag}</span>}
+      <span aria-hidden style={DOT_RULE} className={clsx('min-w-4 flex-1', color)} />
+      {tag !== undefined && <span className={clsx('t-caps shrink-0', color)}>{tag}</span>}
     </span>
   );
 }
@@ -139,12 +138,20 @@ export function DocSection({
       <section
         id={sectionId(section.id)}
         aria-label={section.title}
-        className={`flex ${JUMP_MARGIN} flex-col gap-4 ${depth === 0 ? 'pt-9 first:pt-0' : 'pt-4'}`}
+        className={clsx(
+          'flex',
+          JUMP_MARGIN,
+          'flex-col gap-4',
+          depth === 0 ? 'pt-9 first:pt-0' : 'pt-4',
+        )}
       >
         {heading}
         {(items !== false || subsections.length > 0) && (
           <div
-            className={`relative flex flex-col gap-5 before:absolute before:inset-y-0 before:w-px before:bg-resting before:content-[''] ${HOSTED[item]}`}
+            className={clsx(
+              "relative flex flex-col gap-5 before:absolute before:inset-y-0 before:w-px before:bg-resting before:content-['']",
+              HOSTED[item],
+            )}
           >
             {items}
             {subsections}
@@ -158,7 +165,7 @@ export function DocSection({
     <section
       id={sectionId(section.id)}
       aria-label={section.title}
-      className={`flex ${JUMP_MARGIN} flex-col ${top} ${below}`}
+      className={clsx('flex', JUMP_MARGIN, 'flex-col', top, below)}
     >
       {heading}
       {items}

@@ -195,7 +195,7 @@ function byFile(graph: Graph): Section[] {
     title: file,
     file,
     // Stable sort: entities on the same line keep graph order.
-    items: [...(files.get(file) ?? [])].sort((a, b) => line(a) - line(b)),
+    items: (files.get(file) ?? []).toSorted((a, b) => line(a) - line(b)),
     sections: [],
   }));
   const unplaced = files.get(null);

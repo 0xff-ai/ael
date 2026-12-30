@@ -204,7 +204,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
       to: '.',
       search: (prev) => ({
         ...atDocument(shellSearch.parse(prev), key),
-        ...(!single ? { spec: undefined } : {}),
+        ...(!single && { spec: undefined }),
       }),
       replace: true,
       resetScroll: false,

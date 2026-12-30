@@ -42,7 +42,7 @@ function buildDirectoryTree(files: Record<string, Uint8Array>): Map<string, Inod
       }
       current = dir.contents;
     }
-    const leaf = parts[parts.length - 1];
+    const leaf = parts.at(-1);
     if (leaf !== undefined) {
       current.set(leaf, new File(bytes));
     }

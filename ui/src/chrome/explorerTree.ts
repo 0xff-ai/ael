@@ -97,7 +97,7 @@ function fromSection(section: Section, nested: boolean): ExplorerNode {
     type: 'group',
     id: section.id,
     title: section.title,
-    layer: !nested ? section.layer : undefined,
+    layer: nested ? undefined : section.layer,
     nested,
     path: section.file !== undefined && section.file !== null,
     children: rawChildren,

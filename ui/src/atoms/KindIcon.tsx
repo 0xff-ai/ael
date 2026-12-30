@@ -11,6 +11,7 @@ import {
   SignpostIcon,
   TargetIcon,
 } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { EntityKind } from '../ael/keys';
 import { layerText } from './layer';
 
@@ -42,7 +43,7 @@ export function KindIcon({ kind, size = 14, className }: KindIconProps) {
       size={size}
       weight="regular"
       aria-hidden
-      className={`shrink-0 ${className ?? layerText(kind)}`}
+      className={clsx('shrink-0', className ?? layerText(kind))}
       data-kind={kind}
     />
   );

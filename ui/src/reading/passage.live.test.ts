@@ -17,7 +17,7 @@ describe('passage', () => {
         expect(new Set(ins).size).toBe(ins.length);
         expect(new Set(outs).size).toBe(outs.length);
         expect(ins.filter((f) => outs.includes(f))).toEqual([]);
-        expect([...ins, ...outs].sort()).toEqual([...presentFields(detail)].sort());
+        expect([...ins, ...outs].toSorted()).toEqual(presentFields(detail).toSorted());
       }
     },
   );
@@ -91,7 +91,7 @@ describe('passage', () => {
       const { inline, folded } = passage(detail, 'prose');
       for (const list of [inline.map((b) => b.field), folded.map((f) => f.field)]) {
         const at = list.map((f) => order.indexOf(f));
-        expect(at).toEqual([...at].sort((a, b) => a - b));
+        expect(at).toEqual(at.toSorted((a, b) => a - b));
       }
     }
   });

@@ -2,6 +2,7 @@
 // and inside the docked `.ael | Summary` right-hand pane (`SpecPane`).
 import { XIcon } from '@phosphor-icons/react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import { useMemo } from 'react';
 import { regimesOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
@@ -98,15 +99,17 @@ export function EntitySummaryCard({
         aria-label={mapCard ? `${title.text} on the map` : `${title.text} summary`}
         data-map-card={mapCard ? entity : undefined}
         onPointerEnter={mapCard && !pinned ? onKeep : undefined}
-        className={`flex flex-col ${mapCard ? 'gap-2.5' : 'gap-3'}`}
+        className={clsx('flex flex-col', mapCard ? 'gap-2.5' : 'gap-3')}
       >
         <header className="flex items-start gap-2">
           <KindIcon kind={detail.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={`t-note leading-none ${layerText(detail.entity.key.kind)}`}>
+            <span className={clsx('t-note leading-none', layerText(detail.entity.key.kind))}>
               {kindLabel(detail.entity.key.kind)}
             </span>
-            <h2 className={`${title.mono ? 't-mono' : 't-strong'} break-words`}>{title.text}</h2>
+            <h2 className={clsx(title.mono ? 't-mono' : 't-strong', 'break-words')}>
+              {title.text}
+            </h2>
             <span className="t-mono-s break-all text-tertiary">{entity}</span>
           </div>
           {pinned && onClose !== undefined && (
@@ -122,7 +125,7 @@ export function EntitySummaryCard({
           )}
         </header>
         {detail.entity.statement !== '' && (
-          <p className={`t-body text-pretty ${mapCard ? 'line-clamp-4' : ''}`}>
+          <p className={clsx('t-body text-pretty', mapCard && 'line-clamp-4')}>
             {detail.entity.statement}
           </p>
         )}
@@ -130,7 +133,7 @@ export function EntitySummaryCard({
         {node?.parts !== undefined && <p className="t-label">{partsText(node.parts)}</p>}
         {groups.map((group) => (
           <div key={group.label} className="flex flex-col gap-1">
-            <span className={`t-label ${group.tone === 'forbid' ? 'text-forbid' : ''}`}>
+            <span className={clsx('t-label', group.tone === 'forbid' && 'text-forbid')}>
               {group.label}
             </span>
             <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
@@ -142,7 +145,7 @@ export function EntitySummaryCard({
             </ul>
           </div>
         ))}
-        <div className={`flex flex-wrap gap-1.5 ${mapCard ? 'pt-0.5' : 'pt-1'}`}>
+        <div className={clsx('flex flex-wrap gap-1.5', mapCard ? 'pt-0.5' : 'pt-1')}>
           {onShowSpec !== undefined && (
             <button type="button" onClick={onShowSpec} className={action}>
               View in .ael

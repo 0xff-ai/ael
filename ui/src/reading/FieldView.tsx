@@ -1,5 +1,6 @@
 // Fields use run-in labels and references read as prose. Parse open values at the boundary.
 import { useQuery } from '@tanstack/react-query';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { Fragment } from 'react';
 import { match, P } from 'ts-pattern';
@@ -211,7 +212,10 @@ function BodyField({ detail, name }: { detail: ShowEntityDetail; name: string })
           items={Object.entries(named.data).map(([entryName, text]) => (
             <span key={entryName}>
               <code
-                className={`font-mono text-[12px] ${name === 'rejected_alternatives' ? 'text-secondary line-through' : ''}`}
+                className={clsx(
+                  'font-mono text-[12px]',
+                  name === 'rejected_alternatives' && 'text-secondary line-through',
+                )}
               >
                 {entryName}
               </code>{' '}
@@ -422,7 +426,10 @@ export function FieldView({ detail, field }: { detail: ShowEntityDetail; field: 
       return (
         <div className="@container">
           <figure
-            className={`max-w-full overflow-x-auto py-1 ${detail.entity.key.kind === 'operation' ? '@max-[639px]:hidden' : ''}`}
+            className={clsx(
+              'max-w-full overflow-x-auto py-1',
+              detail.entity.key.kind === 'operation' && '@max-[639px]:hidden',
+            )}
           >
             <Diagram detail={detail} />
           </figure>

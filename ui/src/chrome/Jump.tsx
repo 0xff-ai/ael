@@ -10,6 +10,7 @@ import {
   WarningDiamondIcon,
   XIcon,
 } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { KeyboardEvent } from 'react';
 import { useRef, useState } from 'react';
 import { match } from 'ts-pattern';
@@ -176,8 +177,10 @@ function Row({ item }: { item: JumpItem }) {
       return (
         <>
           <KindIcon kind={kind} />
-          <span className={`t-note w-[80px] shrink-0 ${layerText(kind)}`}>{kindLabel(kind)}</span>
-          <span className={`min-w-0 truncate ${title.mono ? 't-mono' : 't-body'}`}>
+          <span className={clsx('t-note w-[80px] shrink-0', layerText(kind))}>
+            {kindLabel(kind)}
+          </span>
+          <span className={clsx('min-w-0 truncate', title.mono ? 't-mono' : 't-body')}>
             {title.text}
           </span>
           <span className="t-mono-s ml-auto shrink-0 pl-3 text-tertiary max-lg:hidden">

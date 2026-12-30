@@ -5,6 +5,7 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import { contractQuery } from '../../ael/api';
 import type { ShellSearch } from '../../ael/search';
 import { ErrorMessage, Path } from '../../atoms';
@@ -86,7 +87,7 @@ export function FileSubject({
               choose(next);
             }
           }}
-          className={`${SEGMENTS} mt-2 self-start`}
+          className={clsx(SEGMENTS, 'mt-2 self-start')}
         >
           {TABS.map((option) => (
             <Toggle key={option} value={option} className={SEGMENT}>

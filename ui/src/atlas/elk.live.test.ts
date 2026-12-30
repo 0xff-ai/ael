@@ -48,7 +48,7 @@ describe('atlas layout', () => {
       { id: 'a uses d', src: 'a', dst: 'd', upper: 'a' },
     ];
     const one = await layoutAtlas({ nodes, links });
-    const two = await layoutAtlas({ nodes: [...nodes].reverse(), links: [...links].reverse() });
+    const two = await layoutAtlas({ nodes: nodes.toReversed(), links: links.toReversed() });
     expect(two).toEqual(one);
   });
 
@@ -248,8 +248,7 @@ describe('system view', () => {
     const reaches = (from: string, to: string) => {
       const seen = new Set<string>();
       const stack = [from];
-      while (stack.length > 0) {
-        const at = stack.pop() as string;
+      for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
         if (at === to) {
           return true;
         }

@@ -92,11 +92,11 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
     }
     seen.add(detailKey);
     out.push({ detail, depth });
-    for (const child of [...graph.children(detail.entity.key)].sort(byLoc)) {
+    for (const child of graph.children(detail.entity.key).toSorted(byLoc)) {
       visit(child, depth + 1);
     }
   };
-  const sorted = [...all].sort(byLoc);
+  const sorted = all.toSorted(byLoc);
   for (const detail of sorted) {
     if (!hasParent.has(keyOf(detail.entity.key))) {
       visit(detail, 0);
@@ -140,7 +140,7 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
     const external = rows[i]?.external === true;
     const name = textLabel(title.text, title.mono ? 'mono' : 'body', x, y, measure, {
       h: ROW_LABEL_H,
-      ...(external ? { tone: 'secondary' as const } : {}),
+      ...(external && { tone: 'secondary' as const }),
     });
     const note = external
       ? textLabel('external', 'note', x + name.box.w + NOTE_GAP, y, measure, { h: ROW_LABEL_H })

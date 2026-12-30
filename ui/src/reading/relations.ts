@@ -85,11 +85,11 @@ const relRank = (rel: string): number => {
 
 function groups(dir: 'out' | 'in', edges: readonly Edge[]): RelGroup[] {
   const byRel = Map.groupBy(edges, (e) => e.rel);
-  return [...byRel]
+  return Array.from(byRel)
     .sort(([a], [b]) => relRank(a) - relRank(b) || compareCodeUnits(a, b))
     .map(([rel, list]) => {
       const other = list.map((e) => (dir === 'out' ? e.dst : e.src));
-      const refs = [...new Map(other.map((k) => [keyOf(k), k])).values()].sort(byKey);
+      const refs = Array.from(new Map(other.map((k) => [keyOf(k), k])).values()).sort(byKey);
       const verb = dir === 'in' ? relationPhrase(rel) : activeVerb(rel);
       return { id: `${dir}.${rel}`, dir, rel, verb, refs };
     });

@@ -11,7 +11,7 @@ describe('keys', () => {
 
   it('groups every kind under a layer, layers in order', () => {
     const ranks = KIND_ORDER.map((kind) => LAYER_ORDER.indexOf(layerOf(kind)));
-    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(ranks).toEqual(ranks.toSorted((a, b) => a - b));
     expect(new Set(ranks)).toEqual(new Set(LAYER_ORDER.map((_, i) => i)));
   });
 

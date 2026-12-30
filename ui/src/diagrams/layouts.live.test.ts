@@ -62,9 +62,9 @@ it('draws the fixtures’ hard instances, under every measurer', () => {
   // A component that uses what it forbids: two marks on one cell of the matrix.
   const crossed = GRAPH_WORKSPACES.filter((ws) => {
     const marks = new Set(expectedMarks(componentSpecs(ws)));
-    return [...marks].some(
-      (m) => m.includes(' uses ') && marks.has(m.replace(' uses ', ' forbids ')),
-    );
+    return marks
+      .values()
+      .some((m) => m.includes(' uses ') && marks.has(m.replace(' uses ', ' forbids ')));
   });
   expect(crossed).not.toEqual([]);
 });
@@ -179,7 +179,7 @@ describe('layoutFlowLine', () => {
       // Within the declared width, the steps stacked top to bottom.
       expect(drawing.width).toBe(FLOW_WIDTH);
       const ys = drawing.rows.map((r) => r.y);
-      expect(ys).toEqual([...ys].sort((a, b) => a - b));
+      expect(ys).toEqual(ys.toSorted((a, b) => a - b));
       expect(new Set(ys).size).toBe(ys.length);
     },
   );
@@ -338,7 +338,7 @@ describe('layoutBoundaryMatrix', () => {
     (boundaryCase, drawing) => {
       const specs = componentSpecs(boundaryCase.ws);
       const order = drawing.rows.map((r) => keyOf(r.key));
-      expect([...order].sort()).toEqual([...specs.keys()].sort());
+      expect(order.toSorted()).toEqual(Array.from(specs.keys()).sort());
       // Every uses/forbids/contains relation between components exactly once, and nothing else.
       expect(drawing.marks.map((m) => `${order[m.row]} ${m.kind} ${order[m.col]}`).sort()).toEqual(
         expectedMarks(specs).sort(),
@@ -350,7 +350,7 @@ describe('layoutBoundaryMatrix', () => {
         }
       }
       const external = order.map((k) => specs.get(k)?.external === true);
-      expect(external).toEqual([...external].sort((a, b) => Number(a) - Number(b)));
+      expect(external).toEqual(external.toSorted((a, b) => Number(a) - Number(b)));
     },
   );
 });

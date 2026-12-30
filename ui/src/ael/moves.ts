@@ -11,7 +11,7 @@ export const carried = (search: ShellSearch): ShellSearch => ({
   theme: search.theme,
   marks: search.marks,
   order: search.order,
-  ...(search.spec !== undefined ? { spec: search.spec } : {}),
+  ...(search.spec !== undefined && { spec: search.spec }),
 });
 
 /** The document at `key`: its passage scrolled to and marked. */
@@ -26,17 +26,15 @@ export const atDocument = (search: ShellSearch, key: string): ShellSearch => ({
 /** The System Map with `key` selected, its own controls kept. */
 export const atMap = (search: ShellSearch, key: string | undefined): ShellSearch => ({
   ...carried(search),
-  ...(search.view === 'graph'
-    ? {
-        scope: search.scope,
-        overlays: search.overlays,
-        open: search.open,
-        ports: search.ports,
-        spot: search.spot,
-        contextScope: search.contextScope,
-        snippets: search.snippets,
-      }
-    : {}),
+  ...(search.view === 'graph' && {
+    scope: search.scope,
+    overlays: search.overlays,
+    open: search.open,
+    ports: search.ports,
+    spot: search.spot,
+    contextScope: search.contextScope,
+    snippets: search.snippets,
+  }),
   view: 'graph',
   at: key,
 });

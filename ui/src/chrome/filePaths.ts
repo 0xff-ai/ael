@@ -72,7 +72,7 @@ export function workspaceFiles(
       out.add(path);
     }
   }
-  return [...out].sort();
+  return Array.from(out).sort();
 }
 
 /**
@@ -107,7 +107,7 @@ export function fileStatuses(
       }
     }
   }
-  return [...status]
+  return Array.from(status)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([path, s]) => ({ path, status: s }));
 }
