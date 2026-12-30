@@ -21,8 +21,8 @@ import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ae
 import { registerViews, shellSearch, themeSearch } from '../ael/search';
 import { warmAtlas } from '../atlas/geometry';
 import { ThemeSync } from '../theme/theme';
-import type { WorkbenchPerspective } from '../Workbench';
-import { findPerspective } from '../Workbench';
+import type { WorkbenchPerspective } from './perspective';
+import { findPerspective } from './perspective';
 import { queryClient } from './queryClient';
 import { Shell } from './Shell';
 import {

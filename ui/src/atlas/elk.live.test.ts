@@ -194,7 +194,7 @@ describe('system view', () => {
   it('opens every container of a system small enough to read whole', () => {
     const graph = fixtureGraph('redis');
     const view = systemView(graph, undefined, undefined);
-    expect(view.open.has('component.persistence')).toBe(true);
+    expect(view.open).toContain('component.persistence');
   });
 
   it('opens only the primary root of self by default, and draws a flat system whole with interfaces', () => {
@@ -217,8 +217,8 @@ describe('system view', () => {
     expect(systemView(graph, 'none', undefined).open.size).toBe(0);
     const all = systemView(graph, 'all', undefined);
     expect(all.ports).toBe(true);
-    expect(all.open.has('component.core')).toBe(true);
-    expect(all.open.has('component.ext')).toBe(true);
+    expect(all.open).toContain('component.core');
+    expect(all.open).toContain('component.ext');
     const listed = systemView(graph, 'component.ext,component.nope', true);
     expect([...listed.open]).toEqual(['component.ext']);
     expect(listed.ports).toBe(true);
@@ -242,7 +242,7 @@ describe('system view', () => {
     const uses = projection.edges.filter((e) => e.rel === 'uses');
     const routedUses = uses.filter((e) => e.route);
     expect(routedUses.length).toBeGreaterThan(0);
-    expect(projection.edges.filter((e) => e.rel === 'forbids').every((e) => !e.route)).toBe(true);
+    expect(projection.edges.filter((e) => e.rel === 'forbids' && e.route)).toEqual([]);
     // Every reduced use is still reachable through the routed ones.
     const next = Map.groupBy(routedUses, (e) => e.src);
     const reaches = (from: string, to: string) => {
@@ -262,8 +262,7 @@ describe('system view', () => {
       }
       return false;
     };
-    for (const edge of uses.filter((u) => !u.route)) {
-      expect(reaches(edge.src, edge.dst), edge.id).toBe(true);
-    }
+    const reduced = uses.filter((u) => !u.route);
+    expect(reduced.filter((edge) => !reaches(edge.src, edge.dst))).toEqual([]);
   });
 });

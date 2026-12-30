@@ -14,9 +14,7 @@ describe('field placement', () => {
 
   it('takes the fields a section owns out of the table', () => {
     const bgsave = fixtureGraph('redis').get('operation.bgsave_cmd')?.entity;
-    if (bgsave === undefined) {
-      throw new Error('fixture lacks operation.bgsave_cmd');
-    }
+    expect.assert(bgsave !== undefined, 'redis has operation.bgsave_cmd');
     const tableFields = (owns?: readonly string[]) =>
       classifyFields(bgsave, owns).table.map((row) => row.field);
     expect(tableFields()).toEqual(expect.arrayContaining(['reads', 'writes']));

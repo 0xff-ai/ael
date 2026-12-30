@@ -13,7 +13,7 @@
   "linter": {
     "rules": {
       "preset": "recommended",
-      "suspicious": { "noExplicitAny": "error", "noShadow": "error" },
+      "suspicious": { "noExplicitAny": "error", "noImportCycles": "error", "noShadow": "error" },
       "style": {
         "noNegationElse": "error",
         "noNestedTernary": "error",

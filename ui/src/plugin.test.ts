@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { registerViews, shellSearch } from './ael/search';
-import { atPerspective, definePerspective, findPerspective } from './Workbench';
+import { atPerspective, definePerspective, findPerspective } from './app/perspective';
 
 describe('Workbench plugin API', () => {
   it('accepts registered perspective ids and preserves map controls', () => {

@@ -11,8 +11,8 @@ import { Overview } from '../../chrome/Overview';
 import { SpecPane } from '../../chrome/SpecPane';
 import { MapView } from '../../review/MapView';
 import { RepoScanView } from '../../review/RepoScanView';
-import { findPerspective, useWorkbenchPerspectives } from '../../Workbench';
 import { Document, DocumentRow, SubjectHeader } from '../document';
+import { findPerspective, useWorkbenchPerspectives } from '../perspective';
 import { DelayedReading } from '../states';
 import { GraphView } from './Graph';
 import { Monograph } from './Monograph';
@@ -85,7 +85,9 @@ function RepoScanPanel({ ws }: { ws: string }) {
       className="min-w-0 border-t border-rail pt-4"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="t-subtitle cursor-pointer">Repository scan</summary>
+      <summary data-testid="repository-scan" className="t-subtitle cursor-pointer">
+        Repository scan
+      </summary>
       {open && (
         <div className="pt-4">
           {scan.isPending && <DelayedReading />}

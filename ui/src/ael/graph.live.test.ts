@@ -35,9 +35,8 @@ describe('buildGraph', () => {
     const reads = self.outgoing('operation.run_check', 'reads');
     expect(reads.length).toBeGreaterThan(0);
     expect(reads).toEqual(all.filter((e) => e.rel === 'reads'));
-    for (const edge of self.incoming('state.engine_session')) {
-      expect(keyOf(edge.dst)).toBe('state.engine_session');
-    }
+    const targets = self.incoming('state.engine_session').map((edge) => keyOf(edge.dst));
+    expect(new Set(targets)).toEqual(new Set(['state.engine_session']));
   });
 
   it('lists child components through `parent` edges', () => {

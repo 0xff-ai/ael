@@ -17,10 +17,11 @@
     "preview": "vite preview --host 127.0.0.1 --port 5274 --strictPort",
     "gen:schema": "node scripts/gen-schema.ts",
     "typecheck": "tsc --noEmit -p .",
-    "lint": "biome check . && oxlint .",
+    "lint": "biome check . && oxlint . && node scripts/check-test-copy.ts",
     "check:dead": "knip",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
+    "test:browser": "vitest run --project browser",
     "test:discovery": "node scripts/check-test-discovery.ts",
     "mutants": "stryker run",
     "e2e": "playwright test",
@@ -61,6 +62,8 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "@vitest/browser-playwright": "5.1.2",
+    "eslint-plugin-playwright": "2.12.3",
     "knip": "6.56.0",
     "outtrue": "1.1.1",
     "oxc-transform-react": "^0.164.0",
@@ -68,6 +71,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "vitest-browser-react": "2.3.0"
   }
 }

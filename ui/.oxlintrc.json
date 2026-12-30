@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   // Biome is the main linter. Oxlint runs only outtrue: its accessibility rules, scroll containment
-  // in popups, and three rules that report Tailwind classes with no effect.
+  // in popups, and three rules that report Tailwind classes with no effect. In `e2e` it also runs
+  // the Playwright rules against races and missing assertions.
   "categories": { "correctness": "off" },
   "plugins": [],
   "jsPlugins": ["outtrue"],
@@ -48,5 +49,25 @@
     "outtrue/stable-live-region": "error",
     "outtrue/valid-transition-list": "error",
     "outtrue/visible-focus": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["e2e/**/*.ts"],
+      "jsPlugins": ["eslint-plugin-playwright"],
+      "rules": {
+        "playwright/expect-expect": "error",
+        "playwright/missing-playwright-await": "error",
+        "playwright/no-element-handle": "error",
+        "playwright/no-eval": "error",
+        "playwright/no-force-option": "error",
+        "playwright/no-networkidle": "error",
+        "playwright/no-page-pause": "error",
+        "playwright/no-useless-await": "error",
+        "playwright/no-wait-for-timeout": "error",
+        "playwright/prefer-native-locators": "error",
+        "playwright/prefer-to-have-count": "error",
+        "playwright/prefer-web-first-assertions": "error"
+      }
+    }
+  ]
 }

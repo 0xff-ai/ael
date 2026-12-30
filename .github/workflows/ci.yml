@@ -227,7 +227,9 @@ jobs:
           fi
 
       - name: Run browser tests
-        run: bun run --cwd ui e2e
+        run: |
+          bun run --cwd ui test:browser
+          bun run --cwd ui e2e
 
   # Pull requests run on Linux only. macOS is left to releases: the Intel job still needs a GitHub runner, and
   # GitHub often has none free and fails the job after 15 minutes, which would leave main red.

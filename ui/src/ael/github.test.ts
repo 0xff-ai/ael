@@ -62,10 +62,7 @@ async function captureError(run: () => Promise<unknown>): Promise<GithubFetchErr
     () => undefined,
     (reason: unknown) => reason,
   );
-  expect(error).toBeInstanceOf(GithubFetchError);
-  if (!(error instanceof GithubFetchError)) {
-    throw new Error('expected a GithubFetchError');
-  }
+  expect.assert(error instanceof GithubFetchError, `rejects with a GithubFetchError, got ${error}`);
   return error;
 }
 
@@ -296,6 +293,6 @@ describe('GitHub spec files', () => {
     expect(started).toBeLessThan(41);
     expect(requested).toHaveLength(started);
     expect(signals.length).toBeGreaterThan(0);
-    expect(signals.every((s) => s.aborted)).toBe(true);
+    expect(signals.filter((s) => !s.aborted)).toEqual([]);
   });
 });

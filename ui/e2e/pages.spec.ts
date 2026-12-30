@@ -55,7 +55,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   );
   await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(doc.getByTestId('system-map')).toBeVisible();
-  await doc.getByText('Repository scan', { exact: true }).click();
+  await doc.getByTestId('repository-scan').click();
   const scan = await (await page.request.get('./demo-data/w/self/scan.json')).json();
   await expect(
     doc.getByRole('listitem').filter({ hasText: scan.groups.items[0].group }).first(),

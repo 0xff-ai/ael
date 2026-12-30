@@ -44,9 +44,10 @@ function schemaFor(path: string): ZodType {
 
 describe('fixtures', () => {
   it('exist for every workspace', () => {
-    for (const ws of ['self', 'redis', 'sqlite', 'kubernetes', 'stripe']) {
-      expect(fixturePaths).toContain(`${ws}/graph.json`);
-    }
+    const graphs = ['self', 'redis', 'sqlite', 'kubernetes', 'stripe'].map(
+      (ws) => `${ws}/graph.json`,
+    );
+    expect(fixturePaths).toEqual(expect.arrayContaining(graphs));
   });
 
   it.each(fixturePaths)('%s parses strictly and holds no host paths', (path) => {
@@ -67,9 +68,7 @@ describe('strictness', () => {
     const graph = fixture('self/graph.json', GraphReport);
     const ctx = fixture('self/context/component.ael_engine.json', ContextEnvelope);
     const match = graph.matches.find(({ entity }) => 'Component' in entity.body);
-    if (!match || !('Component' in match.entity.body)) {
-      throw new Error('Expected a component');
-    }
+    expect.assert(match && 'Component' in match.entity.body, 'the self graph has a component');
     const component = match.entity.body.Component;
 
     const withForbid = (kind: 'component' | 'operation') => ({
@@ -91,9 +90,7 @@ describe('strictness', () => {
   it('rejects a flow step that runs a requirement in a graph report', () => {
     const graph = fixture('redis/graph.json', GraphReport);
     const match = graph.matches.find(({ entity }) => 'Flow' in entity.body);
-    if (!match || !('Flow' in match.entity.body)) {
-      throw new Error('Expected a flow');
-    }
+    expect.assert(match && 'Flow' in match.entity.body, 'the redis graph has a flow');
     const flow = match.entity.body.Flow;
 
     for (const [kind, accepted] of [
@@ -113,7 +110,7 @@ describe('strictness', () => {
   it('rejects source totals beyond the Rust integer range', () => {
     const source = { file: 'src/lib.rs', start: 1, end: 1, lines: ['pub fn run() {}'] };
     for (const total of [0, 2 ** 53, Number('18446744073709551615')]) {
-      expect(SourceSlice.safeParse({ ...source, total }).success).toBe(true);
+      expect(SourceSlice.safeParse({ ...source, total }).error).toBeUndefined();
     }
     expect(SourceSlice.safeParse({ ...source, total: 1e30 }).success).toBe(false);
   });
@@ -135,10 +132,7 @@ describe('strictness', () => {
 
   it('accepts AgentDiagnostic.doc, verify/rerun-required, EvaluatedCheck check counts, and ResolvedAnchor.pinned', () => {
     const check = fixture('self/check.json', CheckReport);
-    expect(check.status).toBe('evaluated');
-    if (check.status !== 'evaluated') {
-      return;
-    }
+    expect.assert(check.status === 'evaluated', 'the self check is evaluated');
     const extendedCheck = {
       ...check,
       resolved_verifiers: 4,
@@ -156,7 +150,7 @@ describe('strictness', () => {
         },
       ],
     };
-    expect(CheckReport.safeParse(extendedCheck).success).toBe(true);
+    expect(CheckReport.safeParse(extendedCheck).error).toBeUndefined();
 
     const ctx = fixture('self/context/component.ael_engine.json', ContextEnvelope);
     expect(ctx.resolved_anchors.length).toBeGreaterThan(0);
@@ -168,7 +162,7 @@ describe('strictness', () => {
           ...ctx.resolved_anchors.slice(1),
         ],
       };
-      expect(ContextEnvelope.safeParse(extendedCtx).success).toBe(true);
+      expect(ContextEnvelope.safeParse(extendedCtx).error).toBeUndefined();
     }
     const invalidPinCtx = {
       ...ctx,

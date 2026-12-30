@@ -56,7 +56,7 @@ describe('sidemapLayout', () => {
     const room = barRoom(WIDTH);
     expect(Math.max(...tall.rows.map((r) => r.bar))).toBe(room);
     for (const row of tall.rows) {
-      expect(Number.isInteger(row.bar)).toBe(true);
+      expect(row.bar).toBe(Math.round(row.bar));
       expect(row.bar).toBeGreaterThanOrEqual(Math.round(SIDEMAP.floor * room));
       expect(row.bar).toBeLessThanOrEqual(room);
     }
@@ -66,9 +66,7 @@ describe('sidemapLayout', () => {
 describe('rowAt and viewportBand', () => {
   it('hits a row over its box and finds nothing deep in a section gap', () => {
     const [first, second] = tall.rows;
-    if (first === undefined || second === undefined) {
-      throw new Error('rows');
-    }
+    expect.assert(first !== undefined && second !== undefined, 'the sidemap has two rows');
     expect(rowAt(tall, first.y)?.key).toBe(first.key);
     expect(rowAt(tall, first.y + LADDER[0].row)?.key).toBe(first.key);
     expect(rowAt(tall, second.y + 1)?.key).toBe(second.key);
@@ -77,15 +75,11 @@ describe('rowAt and viewportBand', () => {
       (r, i) => i > 0 && r.y - (tall.rows[i - 1]?.y ?? 0) > LADDER[0].row + LADDER[0].gap,
     );
     const before = tall.rows[boundary - 1];
-    if (before === undefined) {
-      throw new Error('two sections');
-    }
+    expect.assert(before !== undefined, 'the sidemap has two sections');
     expect(rowAt(tall, before.y + LADDER[0].row + LADDER[0].groupGap / 2)).toBeUndefined();
     // The band spans the first to the last row on screen.
     const [topRow, , bottomRow] = tall.rows;
-    if (topRow === undefined || bottomRow === undefined) {
-      throw new Error('rows');
-    }
+    expect.assert(topRow !== undefined && bottomRow !== undefined, 'the sidemap has three rows');
     expect(viewportBand(tall, new Set([topRow.key, bottomRow.key]))).toEqual({
       top: topRow.y,
       bottom: bottomRow.y + LADDER[0].row,
@@ -98,9 +92,7 @@ describe('deviceRect', () => {
   it.each([1, 1.5, 2, 3])('lands rows on whole device pixels at dpr %s', (dpr) => {
     for (const row of tall.rows) {
       const rect = deviceRect(SIDEMAP.inset, row.y, SIDEMAP.lead, LADDER[0].row, dpr);
-      for (const rectValue of rect) {
-        expect(Number.isInteger(rectValue)).toBe(true);
-      }
+      expect(rect).toEqual(rect.map(Math.round));
       expect(rect[2]).toBeGreaterThanOrEqual(1);
     }
   });

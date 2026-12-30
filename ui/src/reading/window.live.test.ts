@@ -6,13 +6,8 @@ import { relationGroups } from './relations';
 import { estimateHeight, searchText } from './window';
 
 const redis = fixtureGraph('redis');
-const bgsave = (() => {
-  const detail = redis.get('operation.bgsave_cmd');
-  if (detail === undefined) {
-    throw new Error('operation.bgsave_cmd');
-  }
-  return detail;
-})();
+const bgsave = redis.get('operation.bgsave_cmd');
+expect.assert(bgsave !== undefined, 'redis has operation.bgsave_cmd');
 
 describe('searchText', () => {
   it('holds the title, the statement and every relation line a placeholder stands for', () => {
@@ -23,15 +18,13 @@ describe('searchText', () => {
     }
     const incoming = relationGroups(bgsave).filter((g) => g.dir === 'in');
     expect(incoming.length).toBeGreaterThan(0);
-    for (const group of [...relationGroups(bgsave), ...incoming]) {
-      expect(text).toContain(group.verb);
-    }
+    const verbs = relationGroups(bgsave).map((group) => group.verb);
+    expect(verbs.filter((verb) => !text.includes(verb))).toEqual([]);
 
     // The margin shows incoming relations instead: the placeholder leaves them out.
     const withoutIncoming = searchText(bgsave, redis, false, 'full');
-    for (const group of incoming) {
-      expect(withoutIncoming).not.toContain(`${group.verb} `);
-    }
+    const incomingVerbs = incoming.map((group) => group.verb);
+    expect(incomingVerbs.filter((verb) => withoutIncoming.includes(`${verb} `))).toEqual([]);
   });
 });
 
@@ -50,9 +43,7 @@ describe('spreadOf', () => {
   const pages = Array.from({ length: 160 }, (_, i) => at(MARGIN_AT + i * 8));
   const [narrowest] = pages;
   const widest = pages.at(-1);
-  if (narrowest === undefined || widest === undefined) {
-    throw new Error('pages');
-  }
+  expect.assert(narrowest !== undefined && widest !== undefined, 'there are pages to compare');
 
   it('keeps text, gutter and margin on the page, and centres them where there is air', () => {
     for (const { width, left, text, margin } of pages) {

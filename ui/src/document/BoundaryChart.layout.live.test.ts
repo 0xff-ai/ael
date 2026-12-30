@@ -27,9 +27,7 @@ const boundaries = [
         .byKind('component')
         .map(({ entity }) => {
           const body = bodyOf(entity.body);
-          if (body.kind !== 'component') {
-            throw new Error(keyOf(entity.key));
-          }
+          expect.assert(body.kind === 'component', `${keyOf(entity.key)} is a component`);
           return { name: `${ws} ${keyOf(entity.key)}`, edges: boundaryEdges(body.spec) };
         }),
     ),

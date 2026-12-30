@@ -25,9 +25,7 @@ describe('historyParts', () => {
     expect(parts.decisions).toHaveLength(
       (historyReport.governing_decisions ?? []).length - shown.length,
     );
-    for (const decision of shown) {
-      expect(parts.decisions).not.toContainEqual(decision);
-    }
+    expect(parts.decisions).toEqual((historyReport.governing_decisions ?? []).slice(2));
     expect(parts.tradeoffs).toEqual(historyReport.tradeoffs ?? []);
   });
 

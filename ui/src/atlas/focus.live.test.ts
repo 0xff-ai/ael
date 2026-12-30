@@ -40,11 +40,11 @@ describe('highlightOf', () => {
       'component.ael_ast': [3],
       'component.ael_engine': [4],
     });
-    expect(h.keys.has('flow.check_pipeline')).toBe(true);
+    expect(h.keys).toContain('flow.check_pipeline');
     // An invariant lights what it scopes and what preserves it.
     const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'invariant.aof_always_durable');
-    expect(aof.keys.has('component.aof')).toBe(true);
-    expect(aof.keys.has('flow.before_sleep')).toBe(true);
+    expect(aof.keys).toContain('component.aof');
+    expect(aof.keys).toContain('flow.before_sleep');
     expect(aof.steps.size).toBe(0);
     // A step that is a component is numbered on that component.
     const stripe = highlightOf(
@@ -64,18 +64,17 @@ describe('highlightOf', () => {
     );
     expect(own.length).toBeGreaterThan(0);
     expect(Array.from(h.edges).sort()).toEqual(own.map((edge) => edge.id).sort());
-    for (const edge of own) {
-      expect(h.keys.has(edge.src) && h.keys.has(edge.dst)).toBe(true);
-    }
+    const ends = own.flatMap((edge) => [edge.src, edge.dst]);
+    expect([...h.keys]).toEqual(expect.arrayContaining(ends));
 
     const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'component.aof');
-    expect(aof.keys.has('invariant.aof_always_durable')).toBe(true);
-    expect(aof.keys.has('invariant.deterministic_propagation')).toBe(true);
+    expect(aof.keys).toContain('invariant.aof_always_durable');
+    expect(aof.keys).toContain('invariant.deterministic_propagation');
   });
 
   it('lights an operation as its component, and nothing for an unknown key', () => {
     const h = highlightOf(fixtureGraph('self'), system('self'), 'operation.run_check');
-    expect(h.keys.has('component.ael_engine')).toBe(true);
+    expect(h.keys).toContain('component.ael_engine');
     expect(highlightOf(fixtureGraph('self'), system('self'), 'component.nope').keys.size).toBe(0);
   });
 });
@@ -160,7 +159,7 @@ describe('visibleEdges', () => {
     const projection = system('self');
     const shown = visibleEdges(projection.edges, new Set());
 
-    expect(shown.some((edge) => edge.rel === 'forbids')).toBe(false);
+    expect(shown.map((edge) => edge.rel)).not.toContain('forbids');
     expect(shown.length).toBe(projection.edges.filter((edge) => edge.rel !== 'forbids').length);
     expect(visibleEdges(projection.edges, new Set(['boundaries']))).toEqual(projection.edges);
   });
