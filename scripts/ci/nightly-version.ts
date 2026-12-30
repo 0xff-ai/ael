@@ -6,22 +6,26 @@ import semver from 'semver';
 import { bumpCargoToml } from '../release.ts';
 
 /**
- * Version of a nightly build: `<next patch>-nightly.<YYYYMMDD>+<short sha>`.
+ * Version of a nightly build: `<next patch>-nightly.<YYYYMMDD>+<short sha>` after a stable release,
+ * or `<prerelease>.nightly.<YYYYMMDD>+<short sha>` during a prerelease window.
  *
- * It sorts after the release in Cargo.toml and before the next one. If Cargo.toml has a prerelease version,
- * the nightly version uses the same major, minor and patch. Throws if `cargoVersion` is not valid semver or
- * `sha` is not a full commit SHA.
+ * It sorts after the version in Cargo.toml and before the next release or prerelease. Throws if
+ * `cargoVersion` is not valid semver or `sha` is not a full commit SHA.
  */
 export function nightlyVersion(cargoVersion: string, date: Date, sha: string): string {
-  const next = semver.inc(cargoVersion, 'patch');
-  if (!next) {
+  const parsed = semver.parse(cargoVersion);
+  if (!parsed) {
     throw new Error(`Invalid semver version: ${cargoVersion}`);
   }
   if (!/^[0-9a-f]{40}$/.test(sha)) {
     throw new Error(`Expected a full commit SHA, got: ${sha}`);
   }
   const day = date.toISOString().slice(0, 10).replaceAll('-', '');
-  return `${next}-nightly.${day}+${sha.slice(0, 8)}`;
+  const prefix =
+    parsed.prerelease.length > 0
+      ? `${parsed.version}.nightly`
+      : `${parsed.major}.${parsed.minor}.${parsed.patch + 1}-nightly`;
+  return `${prefix}.${day}+${sha.slice(0, 8)}`;
 }
 
 if (import.meta.main) {

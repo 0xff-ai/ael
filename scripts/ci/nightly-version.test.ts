@@ -18,8 +18,12 @@ describe('nightlyVersion', () => {
     expect(semver.gt(next, nightlyVersion('0.3.0', DATE, SHA))).toBe(true);
   });
 
-  it('keeps the release number of a prerelease version', () => {
-    expect(nightlyVersion('0.4.0-rc.1', DATE, SHA)).toBe('0.4.0-nightly.20261231+6111887e');
+  it('sorts after a prerelease version and before the next prerelease or release', () => {
+    const version = nightlyVersion('0.4.0-rc.1', DATE, SHA);
+    expect(version).toBe('0.4.0-rc.1.nightly.20261231+6111887e');
+    expect(semver.gt(version, '0.4.0-rc.1')).toBe(true);
+    expect(semver.lt(version, '0.4.0-rc.2')).toBe(true);
+    expect(semver.lt(version, '0.4.0')).toBe(true);
   });
 
   it('rejects an invalid version or an abbreviated SHA', () => {
