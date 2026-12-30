@@ -11,7 +11,9 @@
 use std::path::Path;
 
 use ael_model::{Diagnostic, EntityKey, EntityKind, Rule, SourceLoc};
-use kcl_ast::ast::{CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, NodeRef};
+use kcl_ast::ast::{
+    CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, Identifier, NodeRef,
+};
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::{Map, Value};
 
@@ -326,19 +328,45 @@ impl MutSelfWalker for SiteWalker<'_> {
     }
 }
 
+/// Member name when `ident` is `<alias>.<member>` for an alias in `modules`.
+pub(crate) fn module_member<'a>(ident: &'a Identifier, modules: &[String]) -> Option<&'a str> {
+    match ident.names.as_slice() {
+        [module, member] if modules.contains(&module.node) => Some(member.node.as_str()),
+        _ => None,
+    }
+}
+
 /// Name of the `ael.ref` constructor that `call` calls: `Component` for `ref.Component(...)`.
 /// `None` for the schema of the same name in another module, such as `ael.Component(...)`.
 ///
 /// `ref_modules` holds the names under which the calling module imports `ael.ref`.
 pub(crate) fn ref_constructor<'a>(call: &'a CallExpr, ref_modules: &[String]) -> Option<&'a str> {
     match &call.func.node {
-        Expr::Identifier(ident) => match ident.names.as_slice() {
-            [module, constructor] if ref_modules.contains(&module.node) => {
-                Some(constructor.node.as_str())
-            }
-            _ => None,
-        },
+        Expr::Identifier(ident) => module_member(ident, ref_modules),
         _ => None,
+    }
+}
+
+/// Visit every config entry matching `key_name` inside `Config` and nested `ConfigIfEntry` blocks.
+pub(crate) fn visit_config_key<'a>(
+    expr: &'a Expr,
+    key_name: &str,
+    visit: &mut impl FnMut(&'a ConfigEntry),
+) {
+    let (items, orelse) = match expr {
+        Expr::Config(cfg) => (cfg.items.as_slice(), None),
+        Expr::ConfigIfEntry(if_entry) => (if_entry.items.as_slice(), if_entry.orelse.as_deref()),
+        _ => return,
+    };
+    for item in items {
+        if config_key(&item.node).as_deref() == Some(key_name) {
+            visit(&item.node);
+        } else if matches!(item.node.value.node, Expr::ConfigIfEntry(_)) {
+            visit_config_key(&item.node.value.node, key_name, visit);
+        }
+    }
+    if let Some(orelse) = orelse {
+        visit_config_key(&orelse.node, key_name, visit);
     }
 }
 

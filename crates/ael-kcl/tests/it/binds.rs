@@ -490,3 +490,55 @@ ael.Extern("smtp") {
         );
     }
 }
+
+#[test]
+fn detached_binds_in_if_unbraced_calls_and_core_bind_are_reported() {
+    crate::check(
+        r#"
+            //- .ael/kcl.mod
+            [package]
+            name = "fixture"
+            edition = "v0.11.2"
+            version = "0.0.1"
+
+            [dependencies]
+            ael = { path = ".gen/ael" }
+            packs = { path = ".gen/packs" }
+
+            [ael]
+            packs = ["security"]
+
+            [profile]
+            entries = []
+
+            //- .ael/system.k
+            import ael
+            import ael.impl
+            import ael.ref
+            import packs.security
+            ael.Component("core") { title = "Core", statement = "Runs." }
+            if True:
+                impl.Bind(ref.Component("core")) # error: spec/schema component.core
+            else:
+                security.Bind() # error: spec/schema `security.Bind` stands outside
+            ael.Bind {} # error: spec/schema `ael.Bind` stands outside
+        "#,
+    );
+}
+
+#[test]
+fn duplicate_impl_bind_does_not_pollute_anchor_locs() {
+    let workspace = compile(
+        "ael.Component(\"core\") {\n    title = \"Core\", statement = \"Runs.\"\n    binds = [\n        \
+         impl.Bind {\n            code = [impl.Glob(\"src/**\")]\n        }\n        \
+         impl.Bind {\n            code = [impl.Glob(\"src/**\"), impl.Glob(\"lib/**\")]\n        }\n    ]\n}\n",
+    );
+    let loc = |g| {
+        workspace
+            .graph
+            .code_loc(&key("component.core"), &CodeRef::Glob(GlobRef::new(g)))
+            .unwrap()
+            .line
+    };
+    assert_eq!((loc("src/**"), loc("lib/**")), (9, 8));
+}

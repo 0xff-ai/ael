@@ -19,18 +19,18 @@ schema Ref:
 
 schema RequirementRef(Ref):
     """Ref to `Requirement` (`ref.Requirement`)."""
-    kind = "requirement"
+    kind: "requirement" = "requirement"
 
 schema InvariantRef(Ref):
     """Ref to `Invariant` (`ref.Invariant`)."""
-    kind = "invariant"
+    kind: "invariant" = "invariant"
 
 schema InterfaceRef(Ref):
     """Ref to `Interface` (`ref.Interface`).
 
     `purpose` describes one `Component.uses` entry. AEL rejects it on a reference in any other field.
     """
-    kind = "interface"
+    kind: "interface" = "interface"
     purpose?: str # Why the component depends on this interface, in the present tense. Must be non-empty when set.
 
 schema StateRef(Ref):
@@ -38,7 +38,7 @@ schema StateRef(Ref):
 
     `condition` describes one `Flow.triggered_by` entry. AEL rejects it on a reference in any other field.
     """
-    kind = "state"
+    kind: "state" = "state"
     condition?: str # When a change of this state starts the flow, in the present tense. Must be non-empty when set.
 
 schema OperationRef(Ref):
@@ -46,24 +46,24 @@ schema OperationRef(Ref):
 
     `condition` describes one `Flow.triggered_by` entry. AEL rejects it on a reference in any other field.
     """
-    kind = "operation"
+    kind: "operation" = "operation"
     condition?: str # When this operation starts the flow, in the present tense. Must be non-empty when set.
 
 schema FlowRef(Ref):
     """Ref to `Flow` (`ref.Flow`)."""
-    kind = "flow"
+    kind: "flow" = "flow"
 
 schema DecisionRef(Ref):
     """Ref to `Decision` (`ref.Decision`)."""
-    kind = "decision"
+    kind: "decision" = "decision"
 
 schema TradeoffRef(Ref):
     """Ref to `Tradeoff` (`ref.Tradeoff`)."""
-    kind = "tradeoff"
+    kind: "tradeoff" = "tradeoff"
 
 schema AssumptionRef(Ref):
     """Ref to `Assumption` (`ref.Assumption`)."""
-    kind = "assumption"
+    kind: "assumption" = "assumption"
 
 schema ComponentRef(Ref):
     """Ref to `Component` (`ref.Component`).
@@ -71,7 +71,7 @@ schema ComponentRef(Ref):
     `purpose` describes one `Component.uses` entry, `per` and `reason` one `Component.forbids` entry. AEL rejects
     them on a reference in any other field.
     """
-    kind = "component"
+    kind: "component" = "component"
     per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
     reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
     purpose?: str # Why the component depends on this one, in the present tense. Must be non-empty when set.
@@ -82,7 +82,7 @@ schema ExternRef(Ref):
     `purpose`, `per` and `reason` mean the same as on a `ComponentRef` and are valid in the same fields. `condition`
     describes one `Flow.triggered_by` entry. An `Extern` owns no operations or states.
     """
-    kind = "component"
+    kind: "component" = "component"
     external: True = True # Tells this reference from a `ComponentRef`. AEL compares it with the declaration, then drops it.
     per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
     reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.

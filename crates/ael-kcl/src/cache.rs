@@ -58,7 +58,7 @@ mod native {
     }
 
     fn load_portable(ael_dir: &Path) -> Option<Workspace> {
-        if env::var_os("AEL_NO_CACHE").as_deref() == Some("1".as_ref())
+        if no_cache_enabled()
             || env::var_os("KCL_DEBUG_ERROR").is_some()
             || !fs::symlink_metadata(ael_dir).ok()?.is_dir()
         {
@@ -227,6 +227,7 @@ mod native {
             let mut hasher = blake3::Hasher::new();
             hash_field(&mut hasher, FORMAT);
             hash_field(&mut hasher, env!("CARGO_PKG_VERSION").as_bytes());
+            hash_field(&mut hasher, env!("AEL_KCL_COMPILER_HASH").as_bytes());
             hash_field(&mut hasher, env::consts::ARCH.as_bytes());
             hash_field(&mut hasher, env::consts::OS.as_bytes());
             // Entries with unmapped imports are reusable only without ambient packages.
@@ -268,6 +269,15 @@ mod native {
             }
             Ok(root)
         }
+    }
+
+    fn no_cache_enabled() -> bool {
+        env::var("AEL_NO_CACHE").is_ok_and(|value| {
+            let trimmed = value.trim();
+            trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+        })
     }
 
     fn hash_field(hasher: &mut blake3::Hasher, bytes: &[u8]) {

@@ -3,11 +3,13 @@
 //! An evaluated reference does not record where it was written. The parsed source does, so the
 //! compiler matches the two.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Component, Path};
 
 use ael_model::{EntityKey, EntityKind, SourceLoc};
 use kcl_ast::ast::{
-    CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, LambdaExpr, NodeRef, SchemaExpr,
+    AssignStmt, CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, LambdaExpr, NodeRef,
+    SchemaExpr, Stmt, UnificationStmt,
 };
 use kcl_ast::walker::MutSelfWalker;
 
@@ -21,12 +23,45 @@ pub(crate) struct ReferenceSite {
     pub(crate) constructor: String,
     /// Target ID, when written as a string literal.
     pub(crate) target: Option<String>,
-    /// Innermost field around the call, such as `uses`.
+    /// Declaration-level field around the call, such as `uses`, `steps`, `transitions`, `sides`,
+    /// `sanitizes`, `scope`, or `forbids_per`.
     pub(crate) field: Option<String>,
     /// Line of the outermost schema expression around the call. `None` for a call outside any
     /// declaration, such as in a shared variable or a lambda.
     declaration: Option<u64>,
+    /// True when the call occurs inside a lambda expression.
+    in_lambda: bool,
+    /// True when the call is in `.ael/ext/**/*.k`.
+    in_ext: bool,
+    /// True when the call is in `.ael/changes/**/*.k`.
+    in_change: bool,
+    /// True when the call is inside a KCL-private `_`-prefixed top-level binding.
+    in_private_binding: bool,
     pub(crate) loc: SourceLoc,
+}
+
+impl ReferenceSite {
+    /// True when this site is inside the declaration at `declared`.
+    pub(crate) fn is_inside(&self, declared: &SourceLoc) -> bool {
+        self.loc.file == declared.file && self.declaration == Some(declared.line)
+    }
+
+    /// True when this site stands outside every declaration in a module that `declared` can reach
+    /// (same file, public `.ael/ext/` binding, or another live file in the same directory).
+    pub(crate) fn is_reachable_outside(&self, declared: &SourceLoc) -> bool {
+        self.declaration.is_none()
+            && (self.loc.file == declared.file
+                || (self.in_ext && !self.in_private_binding)
+                || (!self.in_ext
+                    && !self.in_change
+                    && self.loc.file.parent() == declared.file.parent()))
+    }
+
+    /// True when this site is a top-level shared variable (outside any lambda) reachable from
+    /// `declared`.
+    pub(crate) fn is_shared_for(&self, declared: &SourceLoc) -> bool {
+        !self.in_lambda && self.is_reachable_outside(declared)
+    }
 }
 
 /// Every `ael.ref` call of the authored modules.
@@ -36,11 +71,24 @@ pub(crate) struct ReferenceIndex {
 }
 
 impl ReferenceIndex {
-    pub(crate) fn from_modules<'a>(modules: impl IntoIterator<Item = &'a ParsedModule>) -> Self {
+    pub(crate) fn from_modules<'a>(
+        ael_dir: &Path,
+        modules: impl IntoIterator<Item = &'a ParsedModule>,
+    ) -> Self {
         let mut sites = Vec::new();
         for parsed in modules {
+            let first_dir = parsed
+                .path
+                .strip_prefix(ael_dir)
+                .ok()
+                .and_then(|rel| rel.components().next());
+            let in_ext = first_dir == Some(Component::Normal(OsStr::new("ext")));
+            let in_change = first_dir == Some(Component::Normal(OsStr::new("changes")));
             let mut walker = SiteWalker {
                 file: &parsed.path,
+                in_ext,
+                in_change,
+                in_private_binding: false,
                 ref_modules: parsed.names_of_import("ael.ref"),
                 field: None,
                 declaration: None,
@@ -56,7 +104,9 @@ impl ReferenceIndex {
         self.sites.iter()
     }
 
-    /// Line of the reference to `target` in `field` of the declaration at `declared`.
+    /// Line of the reference to `target` in `field` of the declaration at `declared`, optionally
+    /// restricting matches inside `declared` to `from..=until` (such as one `change.Waiver`
+    /// within a `change.Change`).
     ///
     /// Prefers a call inside the declaration, then one outside any declaration, whose value the
     /// declaration can reach through a variable. A call inside another declaration never matches.
@@ -68,9 +118,14 @@ impl ReferenceIndex {
         field: &str,
         declared: &SourceLoc,
         from: u64,
+        until: Option<u64>,
     ) -> Option<&SourceLoc> {
-        let is_inside = |site: &ReferenceSite| {
-            site.loc.file == declared.file && site.declaration == Some(declared.line)
+        let in_range = |line: u64| line >= from && until.is_none_or(|end| line <= end);
+        let is_inside = |site: &ReferenceSite| site.is_inside(declared) && in_range(site.loc.line);
+        let field_matches = |site: &ReferenceSite| {
+            site.field
+                .as_deref()
+                .is_none_or(|site_field| site_field == field || site_field.starts_with('_'))
         };
         let of_kind = || {
             self.sites
@@ -80,7 +135,7 @@ impl ReferenceIndex {
         let literal = of_kind()
             .filter(|site| {
                 site.target.as_deref() == Some(target.id.as_str())
-                    && (site.declaration.is_none() || is_inside(site))
+                    && ((is_inside(site) && field_matches(site)) || site.is_shared_for(declared))
             })
             .min_by_key(|site| {
                 (
@@ -104,6 +159,9 @@ impl ReferenceIndex {
 
 struct SiteWalker<'a> {
     file: &'a Path,
+    in_ext: bool,
+    in_change: bool,
+    in_private_binding: bool,
     /// Names under which the module imports `ael.ref`.
     ref_modules: Vec<String>,
     field: Option<String>,
@@ -116,7 +174,11 @@ impl SiteWalker<'_> {
     fn walk_entries(&mut self, items: &[NodeRef<ConfigEntry>]) {
         for item in items {
             let outer = self.field.clone();
-            if let Some(key) = config_key(&item.node) {
+            if let Some(key) = config_key(&item.node)
+                && (self.declaration.is_none()
+                    || self.field.is_none()
+                    || matches!(self.field.as_deref(), Some("binds" | "waivers")))
+            {
                 self.field = Some(key);
             }
             self.walk_expr(&item.node.value.node);
@@ -126,6 +188,25 @@ impl SiteWalker<'_> {
 }
 
 impl MutSelfWalker for SiteWalker<'_> {
+    fn walk_module(&mut self, module: &kcl_ast::ast::Module) {
+        for stmt in &module.body {
+            let is_private = match &stmt.node {
+                Stmt::Assign(AssignStmt { targets, .. }) => targets
+                    .first()
+                    .is_some_and(|t| t.node.get_name().starts_with('_')),
+                Stmt::Unification(UnificationStmt { target, .. }) => target
+                    .node
+                    .names
+                    .first()
+                    .is_some_and(|n| n.node.starts_with('_')),
+                _ => false,
+            };
+            let outer = std::mem::replace(&mut self.in_private_binding, is_private);
+            self.walk_stmt(&stmt.node);
+            self.in_private_binding = outer;
+        }
+    }
+
     fn walk_schema_expr(&mut self, schema: &SchemaExpr) {
         let outer = self.declaration;
         if outer.is_none() && !self.in_lambda {
@@ -165,25 +246,43 @@ impl MutSelfWalker for SiteWalker<'_> {
     }
 
     fn walk_call_expr(&mut self, call: &CallExpr) {
-        if let Some(constructor) = ref_constructor(call, &self.ref_modules) {
+        let constructor = ref_constructor(call, &self.ref_modules);
+        if let Some(constructor) = constructor {
             let target = call.args.first().or_else(|| keyword(call, "id"));
             self.sites.push(ReferenceSite {
                 constructor: constructor.to_owned(),
                 target: target.and_then(|expr| string_literal(&expr.node)),
                 field: self.field.clone(),
                 declaration: self.declaration,
+                in_lambda: self.in_lambda,
+                in_ext: self.in_ext,
+                in_change: self.in_change,
+                in_private_binding: self.in_private_binding,
                 loc: SourceLoc {
                     file: self.file.to_path_buf(),
                     line: target.map_or(call.func.line, |expr| expr.line),
                 },
             });
         }
+        let is_forbid_holder = matches!(constructor, Some("Component" | "Extern"));
         self.walk_expr(&call.func.node);
-        for arg in &call.args {
-            self.walk_expr(&arg.node);
+        for (index, arg) in call.args.iter().enumerate() {
+            if is_forbid_holder && index == 2 {
+                let outer = self.field.replace("forbids_per".to_owned());
+                self.walk_expr(&arg.node);
+                self.field = outer;
+            } else {
+                self.walk_expr(&arg.node);
+            }
         }
-        for keyword in &call.keywords {
-            self.walk_keyword(&keyword.node);
+        for kw in &call.keywords {
+            if is_forbid_holder && kw.node.arg.node.get_name() == "per" {
+                let outer = self.field.replace("forbids_per".to_owned());
+                self.walk_keyword(&kw.node);
+                self.field = outer;
+            } else {
+                self.walk_keyword(&kw.node);
+            }
         }
     }
 }
