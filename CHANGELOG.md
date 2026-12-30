@@ -65,11 +65,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Compiled specs are cached on Windows too, and results from earlier weeks are deleted
   instead of accumulating in `ael/kcl` below your cache directory. `AEL_NO_CACHE` no
   longer has an effect
-  ([#PRNUM](https://github.com/0xff-ai/ael/pull/PRNUM)).
+  ([#316](https://github.com/0xff-ai/ael/pull/316)).
 - **Breaking:** `.ael/` files can no longer import KCL's `net` package, whose results depend
   on the network. `ael check` also reports an import of a directory or dependency
   that has the name of a KCL built-in, such as `datetime`, and never reads packages
-  from your KCL vendor directory ([#PRNUM](https://github.com/0xff-ai/ael/pull/PRNUM)).
+  from your KCL vendor directory ([#316](https://github.com/0xff-ai/ael/pull/316)).
 - Source builds now produce a CLI without the Workbench by default. Run
   `mise run build` to embed the current Workbench. Release binaries still include it.
 - **Breaking:** the bindings of an entity move into the entity, as one list `binds`
