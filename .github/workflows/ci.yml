@@ -198,6 +198,12 @@ jobs:
       - name: Check UI types and lint
         run: mise run ui-check
 
+      - name: Check embedded Workbench build
+        run: |
+          mise run ui-build
+          cargo clippy --locked -p ael-cli --all-targets --features embed-ui -- -D warnings
+          cargo test --locked -p ael-cli --features embed-ui --test embedded_ui
+
       - name: Build AEL for the browser
         env:
           RUSTFLAGS: -Cpanic=abort -Cllvm-args=-wasm-use-legacy-eh=false

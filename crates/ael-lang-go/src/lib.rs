@@ -528,7 +528,8 @@ fn unquote_go_string(raw: &str) -> Option<Cow<'_, str>> {
 
 /// Whether `go test` runs a top-level function: `Test*` (excluding `TestMain`) taking
 /// `*testing.T`, `Benchmark*` taking `*testing.B`, `Fuzz*` taking `*testing.F`, or `Example*`
-/// taking no parameters. The character after the prefix must not be lowercase.
+/// taking no parameters, with no return type and no type parameters. The character after the
+/// prefix must not be lowercase.
 fn is_go_test_func(node: Node<'_>, name: &str, source: &str) -> bool {
     const PREFIXES: [(&str, Option<&str>); 4] = [
         ("Test", Some("*testing.T")),
@@ -537,6 +538,11 @@ fn is_go_test_func(node: Node<'_>, name: &str, source: &str) -> bool {
         ("Example", None),
     ];
     if name == "TestMain" {
+        return false;
+    }
+    if node.child_by_field_name("result").is_some()
+        || node.child_by_field_name("type_parameters").is_some()
+    {
         return false;
     }
     let Some(&(_, expected)) = PREFIXES.iter().find(|(prefix, _)| {
@@ -550,7 +556,7 @@ fn is_go_test_func(node: Node<'_>, name: &str, source: &str) -> bool {
     };
     let mut param_nodes = params.named_child_iter();
     let Some(expected_type) = expected else {
-        return param_nodes.next().is_none() && node.child_by_field_name("result").is_none();
+        return param_nodes.next().is_none();
     };
     let (Some(param), None) = (param_nodes.next(), param_nodes.next()) else {
         return false;

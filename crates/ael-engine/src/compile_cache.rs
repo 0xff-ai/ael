@@ -39,6 +39,9 @@ fn entry_path(id: ObjectId) -> Result<PathBuf> {
 fn read(entry: &Path) -> Option<Workspace> {
     let (mut workspace, locs): (Workspace, Vec<ChangeLocs>) =
         serde_json::from_slice(&fs::read(entry).ok()?).ok()?;
+    if locs.len() != workspace.active_changes.len() {
+        return None;
+    }
     for (change, locs) in workspace.active_changes.iter_mut().zip(locs) {
         change.locs = locs;
     }
@@ -109,5 +112,14 @@ mod tests {
         // `Debug` includes the fields that serialization skips.
         let stored = read(&entry).unwrap();
         assert_eq!(format!("{stored:?}"), format!("{compiled:?}"));
+
+        // A cache entry whose companion `locs` vector length disagrees with `active_changes`
+        // must be treated as a cache miss rather than leaving trailing changes without locations.
+        fs::write(
+            &entry,
+            serde_json::to_vec(&(&compiled, Vec::<ChangeLocs>::new())).unwrap(),
+        )
+        .unwrap();
+        assert!(read(&entry).is_none());
     }
 }

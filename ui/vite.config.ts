@@ -101,11 +101,19 @@ export default defineConfig({
     rolldownOptions: {
       // React Compiler leaves a component it cannot compile unmemoized and only warns, so the build
       // fails instead. A component opts out with a `'use no memo'` directive. The compiler reports
-      // TanStack Virtual as incompatible even then, so that notice passes.
+      // TanStack Virtual in `SourceViewer.tsx` as incompatible even then, so only that notice passes.
       onwarn(warning, warn) {
         if (warning.plugin !== 'vite:react-compiler') {
           warn(warning);
-        } else if (!warning.message.includes('react-compiler(IncompatibleLibrary)')) {
+          return;
+        }
+        const source = (warning.id ?? warning.loc?.file ?? warning.message).replaceAll('\\', '/');
+        if (
+          !(
+            warning.message.includes('react-compiler(IncompatibleLibrary)') &&
+            source.endsWith('src/document/SourceViewer.tsx')
+          )
+        ) {
           throw new Error(warning.message);
         }
       },

@@ -592,21 +592,23 @@ impl CodeDriftComparer<'_> {
         let after_graph = self.after.graph();
         let git = GitRepo::new(self.repo_root);
         let base_to_head = resolve_base_to_head_entities(before_graph, after_graph);
+        let legacy_base = base_pin.owner_qualified_keys(before_graph);
 
         for (base_key, base_entry) in &base_pin.entities {
-            let head_key = base_to_head.get(base_key).or_else(|| {
+            let canonical_base = legacy_base.get(base_key).unwrap_or(base_key);
+            let head_key = base_to_head.get(canonical_base).or_else(|| {
                 after_graph
                     .entities
-                    .contains_key(base_key)
-                    .then_some(base_key)
+                    .contains_key(canonical_base)
+                    .then_some(canonical_base)
             });
             let review = BaseEntityReview {
                 comparer: self,
                 head,
                 git,
-                base_key,
+                base_key: canonical_base,
                 head_key,
-                display_key: head_key.cloned().unwrap_or_else(|| base_key.clone()),
+                display_key: head_key.cloned().unwrap_or_else(|| canonical_base.clone()),
                 base_entry,
                 head_pinned_entry: head_key
                     .and_then(|hk| head_pin.and_then(|l| l.entry_for(hk, after_graph))),

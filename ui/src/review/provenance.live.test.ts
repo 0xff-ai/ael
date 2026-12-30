@@ -96,6 +96,7 @@ describe('historySummary', () => {
       ).latest;
     expect(latest('', 'alice')).toEqual({ author: 'alice' });
     expect(latest('2026-12-01T03:00:00+00:00', '')).toEqual({ date: '2026-12-01' });
+    expect(latest('', '')).toBeUndefined();
   });
 
   it('has nothing latest without commits', () => {

@@ -324,8 +324,9 @@ impl WorkspaceLayout {
     }
 }
 
-/// Windows junctions can redirect directory traversal without being symlinks.
-pub(crate) fn is_redirect(meta: &std::fs::Metadata) -> bool {
+/// Return `true` when `meta` is a symlink or, on Windows, any reparse point (such as a junction).
+#[must_use]
+pub fn is_redirect(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

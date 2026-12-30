@@ -753,14 +753,19 @@ impl<'a> BoundWorkspace<'a> {
         AnchorResolution::resolve_scoped_ref(self.index, owned_files, sym)
     }
 
-    /// [`Self::resolve_scoped_symbol_ref`] over the memoized files of `entity_key`'s component.
+    /// [`Self::resolve_scoped_symbol_ref`] over the memoized files of `entity_key`'s component
+    /// (or repo-wide `&EMPTY_FILES` for `EntityKind::Component`, matching `verify_anchors`).
     #[must_use]
     pub fn resolve_symbol_for(
         &self,
         entity_key: &EntityKey,
         sym: &SymbolRef,
     ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
-        let owned_files = self.owned_files_for_entity(entity_key);
+        let owned_files = if entity_key.kind == EntityKind::Component {
+            &EMPTY_FILES
+        } else {
+            self.owned_files_for_entity(entity_key)
+        };
         AnchorResolution::resolve_scoped_ref(self.index, owned_files, sym)
     }
 
@@ -1006,14 +1011,18 @@ impl<'a> BoundWorkspace<'a> {
             entries.insert(BoundByEntry {
                 entity: entity.clone(),
                 kind: AnchorBindingKind::Code,
-                pin_state: crate::drift::pin::compare_code_symbol_pin(pin, entity, span),
+                pin_state: crate::drift::pin::compare_code_symbol_pin(
+                    self.graph, pin, entity, span,
+                ),
             });
         }
         for entity in rb.verifier_by_span.get(&key).into_iter().flatten() {
             entries.insert(BoundByEntry {
                 entity: entity.clone(),
                 kind: AnchorBindingKind::Verifier,
-                pin_state: crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span),
+                pin_state: crate::drift::pin::compare_verifier_symbol_pin(
+                    self.graph, pin, entity, span,
+                ),
             });
         }
         entries.into_iter().collect()

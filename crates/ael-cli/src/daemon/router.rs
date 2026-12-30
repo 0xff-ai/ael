@@ -867,7 +867,7 @@ fn asset_media_type(path: &Path) -> Option<String> {
 }
 
 fn is_static_asset_request(req_path: &str) -> bool {
-    if req_path.starts_with("w/") {
+    if req_path.starts_with("w/") || req_path.starts_with("gh/") {
         return false;
     }
     if req_path.starts_with("assets/") {
@@ -1312,6 +1312,16 @@ mod tests {
                 None,
             ),
             ("/w/self", "text/html; charset=utf-8", Some("no-cache")),
+            (
+                "/gh/vercel/next.js",
+                "text/html; charset=utf-8",
+                Some("no-cache"),
+            ),
+            (
+                "/gh/org/repo.rs",
+                "text/html; charset=utf-8",
+                Some("no-cache"),
+            ),
         ] {
             let response = http_get(addr, path).await;
             assert!(

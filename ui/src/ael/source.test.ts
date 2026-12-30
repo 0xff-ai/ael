@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceSlice } from './schema';
 import type { LineRange } from './source';
-import { loadFullSource, normalizeSourcePath, SOURCE_CHUNK, sourceChunks } from './source';
+import {
+  loadFullSource,
+  normalizeSourcePath,
+  SOURCE_CHUNK,
+  SourceSliceError,
+  sourceChunks,
+} from './source';
 import { readLiveQuery } from './transport';
 
 function server(total: number, cap = SOURCE_CHUNK, file = 'src/pager.c') {
@@ -96,7 +102,7 @@ describe('loadFullSource', () => {
       const slice = await fetchSlice(start, end);
       return start === at ? { ...slice, ...invalid } : slice;
     });
-    await expect(read).rejects.toThrow();
+    await expect(read).rejects.toThrow(SourceSliceError);
     expect(asked).toHaveLength(at === 1 ? 1 : 7);
   });
   const path = 'src/q.rs';
@@ -119,7 +125,7 @@ describe('loadFullSource', () => {
   ])('rejects %j answered as %j', async (file, answered) => {
     const { fetchSlice } = server(10, SOURCE_CHUNK, answered);
     const read = readLiveQuery(() => fetchSlice(1, 10), 'demo', { kind: 'fullSource', file });
-    await expect(read).rejects.toThrow();
+    await expect(read).rejects.toThrow(SourceSliceError);
   });
 });
 

@@ -21,6 +21,11 @@ export interface FullSource {
   lines: readonly string[];
 }
 
+/** Raised when `/source` slices disagree on file identity, total line count, or line bounds. */
+export class SourceSliceError extends Error {
+  override readonly name = 'SourceSliceError';
+}
+
 /**
  * `file` as the engine names it: backslashes as slashes and leading `./` dropped, like
  * `ael_ast::normalize_repo_path`. A rooted path stays as it is, for the server to refuse.
@@ -105,7 +110,7 @@ export async function loadFullSource(
       (total > 0 && slice.end < start) ||
       slice.lines.length !== slice.end - start + 1
     ) {
-      throw new Error(`Inconsistent source slice for ${file} at ${start}..${end}`);
+      throw new SourceSliceError(`Inconsistent source slice for ${file} at ${start}..${end}`);
     }
   }
 

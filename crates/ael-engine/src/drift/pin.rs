@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use ael_ast::{SignatureMode, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, CodeRef, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, FileRef,
-    GoverningDecision, Pinfile, PinnedEntity, PinnedFile, PinnedSignature, PinnedSymbol, Rule,
-    SourceLoc, SymbolRef, VerifierRef,
+    GoverningDecision, Graph, Pinfile, PinnedEntity, PinnedFile, PinnedSignature, PinnedSymbol,
+    Rule, SourceLoc, SymbolRef, VerifierRef,
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -325,6 +325,7 @@ pub(crate) fn diff_pinned_file(
 /// same relocation fallback as [`find_pinned_symbol`] so short-name bindings (`impl.Symbol("reload")`)
 /// compare against the canonical pin entry rather than reporting a false `Unpinned`.
 pub(crate) fn compare_code_symbol_pin(
+    graph: &Graph,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -335,7 +336,7 @@ pub(crate) fn compare_code_symbol_pin(
     let Some(pin) = pin else {
         return Some(AnchorPinStatus::Unavailable);
     };
-    let Some(entry) = pin.entities.get(entity) else {
+    let Some(entry) = pin.entry_for(entity, graph) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     let canonical = span.canonical_name();
@@ -352,6 +353,7 @@ pub(crate) fn compare_code_symbol_pin(
 /// Shared pin-state comparison for a verifier symbol binding (canonical name, relocation,
 /// signature and AST body token hashes).
 pub(crate) fn compare_verifier_symbol_pin(
+    graph: &Graph,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -359,7 +361,7 @@ pub(crate) fn compare_verifier_symbol_pin(
     let Some(pin) = pin else {
         return Some(AnchorPinStatus::Unavailable);
     };
-    let Some(entry) = pin.entities.get(entity) else {
+    let Some(entry) = pin.entry_for(entity, graph) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     let canonical = span.canonical_name();
@@ -388,8 +390,7 @@ pub(crate) fn compare_verifier_file_pin(
         return Some(AnchorPinStatus::Unavailable);
     };
     let Some(entry) = pin
-        .entities
-        .get(entity)
+        .entry_for(entity, bound.graph())
         .and_then(|e| e.verifier_files.get(rel_path))
     else {
         return Some(AnchorPinStatus::Unpinned);

@@ -87,7 +87,9 @@ impl GitRepo<'_> {
         let mut offending = BTreeMap::new();
         let ael_dir = repo_root.join(".ael");
         let current = match fs::symlink_metadata(&ael_dir) {
-            Ok(meta) if meta.is_dir() => retry_worktree(|| SpecTree::read_worktree(repo_root))?,
+            Ok(meta) if meta.is_dir() && !ael_kcl::is_redirect(&meta) => {
+                retry_worktree(|| SpecTree::read_worktree(repo_root))?
+            }
             Ok(_) => {
                 offending.insert(".ael".to_owned(), (None, None));
                 SpecTree::default()

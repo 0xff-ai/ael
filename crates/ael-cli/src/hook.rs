@@ -7,6 +7,7 @@ pub(crate) use install::{HookStatus, State, pi_status, statuses};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::fs;
 #[cfg(unix)]
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use ael_engine::state_dir::{create_dir, delete_unused_files, state_dir};
+use ael_engine::state_dir::{create_dir, state_dir, unused_for};
 use ael_engine::{CheckOptions, CheckReport, FindingId, GitRepo, GitRev};
 use ael_model::{AgentDiagnostic, Severity};
 use anyhow::{Context, Result, ensure};
@@ -149,6 +150,43 @@ use ael_engine::spec_fs::windows::open_file as session_file;
 /// Starting a session deletes the files of sessions idle for longer than this.
 const SESSION_LIMIT: Duration = Duration::from_hours(30 * 24);
 
+fn remove_locked(path: &Path, lock: fs::File) {
+    #[cfg(windows)]
+    drop(lock);
+    let _ = fs::remove_file(path);
+    #[cfg(unix)]
+    drop(lock);
+}
+
+fn delete_unused_sessions(dir: &Path, limit: Duration) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if unused_for(&path) <= Some(limit) {
+            continue;
+        }
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("json") => {
+                let lock_path = path.with_extension("lock");
+                if let Ok(lock) = session_file(&lock_path, true)
+                    && lock.try_lock().is_ok()
+                    && unused_for(&path) > Some(limit)
+                {
+                    let _ = fs::remove_file(&path);
+                    remove_locked(&lock_path, lock);
+                }
+            }
+            Some("lock") if !path.with_extension("json").exists() => {
+                if let Ok(lock) = session_file(&path, true)
+                    && lock.try_lock().is_ok()
+                {
+                    remove_locked(&path, lock);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn update_session_file<T>(
     path: &Path,
     update: impl FnOnce(&mut HookSessionState) -> Result<T>,
@@ -162,7 +200,7 @@ fn update_session_file<T>(
     let previous: HookSessionState = match session_file(path, false) {
         Ok(file) => serde_json::from_reader(file)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            delete_unused_files(dir, SESSION_LIMIT);
+            delete_unused_sessions(dir, SESSION_LIMIT);
             HookSessionState::default()
         }
         Err(error) => return Err(error.into()),
