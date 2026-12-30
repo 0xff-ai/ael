@@ -60,6 +60,10 @@ jobs:
         with:
           version: 2026.12.6
           install_args: bun
+      - name: Install the pinned Rust toolchain
+        if: steps.base.outputs.changed == 'true'
+        # rustup reads rust-toolchain.toml.
+        run: rustup show
       - name: Set the nightly version
         id: version
         if: steps.base.outputs.changed == 'true'
@@ -223,7 +227,18 @@ jobs:
             exit 0
           fi
           total=$(jq -s 'map(length) | add' "${files[@]}")
-          count() { cat mutants/*/"$1.txt" | wc -l; }
+          if (( total == 0 )); then
+            echo 'No mutants in the changed Rust code.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          count() {
+            local matches=(mutants/*/"$1.txt")
+            if (( ${#matches[@]} == 0 )); then
+              echo 0
+            else
+              cat "${matches[@]}" | wc -l
+            fi
+          }
           {
             echo '| Mutants | Caught | Survived | Timed out | Did not compile | Not tested |'
             echo '| --: | --: | --: | --: | --: | --: |'
@@ -232,6 +247,9 @@ jobs:
             if (( missed > 0 )); then
               printf '\nSurviving mutants (no test failed):\n\n```text\n'
               sort mutants/*/missed.txt | awk 'NR <= 500'
+              if (( missed > 500 )); then
+                echo "... and $((missed - 500)) more"
+              fi
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
