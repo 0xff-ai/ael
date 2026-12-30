@@ -6,7 +6,7 @@
 import type { EntityKey, EntityKind } from '../ael/keys';
 import { keyOf } from '../ael/keys';
 import type { ComponentSpec } from '../ael/schema';
-import { forbidTarget, useTarget } from '../ael/schema';
+import { forbidTarget, usedTarget } from '../ael/schema';
 import type { FieldOf } from './fields';
 
 /** What the chart draws: every component field, so the field table is left empty. */
@@ -102,7 +102,7 @@ export function boundaryEdges(spec: ComponentSpec): BoundaryEdges {
     once(
       (spec.uses ?? [])
         .filter((u) => u.kind === GROUP_KIND[group])
-        .map((u) => edge(group, useTarget(u), { purpose: u.purpose })),
+        .map((u) => edge(group, usedTarget(u), { purpose: u.purpose })),
     );
   return {
     satisfies: refs('satisfies', spec.satisfies),

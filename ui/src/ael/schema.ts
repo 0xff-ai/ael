@@ -45,7 +45,7 @@ export const RuleCategory = z.enum([
   ...new Set(Rule.options.map((rule) => rule.split('/')[0] as RuleCategory)),
 ]);
 
-export const useTarget = ({ kind, id }: ComponentUse): EntityRef => ({ kind, id });
+export const usedTarget = ({ kind, id }: ComponentUse): EntityRef => ({ kind, id });
 export const triggerSource = ({ kind, id }: FlowTrigger): EntityRef => ({ kind, id });
 export const forbidTarget = ({ kind, id }: ComponentForbid): EntityRef => ({ kind, id });
 export const isExplained = (f: ComponentForbid): boolean =>

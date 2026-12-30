@@ -11,7 +11,7 @@ import type {
   ParsedTradeoff,
   StateSpec,
 } from '../ael/schema';
-import { bodyOf, ContextEnvelope, forbidTarget, triggerSource, useTarget } from '../ael/schema';
+import { bodyOf, ContextEnvelope, forbidTarget, triggerSource, usedTarget } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
 import { layoutBlastRadius } from './BlastRadius.layout';
 import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
@@ -317,7 +317,7 @@ const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
   [...specs].flatMap(([src, spec]) => [
     ...(spec.uses ?? [])
       .filter((d) => d.kind === 'component')
-      .map((d) => `${src} uses ${keyOf(useTarget(d))}`),
+      .map((d) => `${src} uses ${keyOf(usedTarget(d))}`),
     ...(spec.forbids ?? []).map((d) => `${src} forbids ${keyOf(forbidTarget(d))}`),
     ...(spec.parent === undefined ? [] : [`${keyOf(spec.parent)} contains ${src}`]),
   ]);

@@ -16,7 +16,7 @@ import {
   isExplained,
   Regime,
   StateGuarantees,
-  useTarget,
+  usedTarget,
 } from '../ael/schema';
 import {
   Anchor,
@@ -152,7 +152,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
     const uses = z.array(ComponentUse).safeParse(value);
     if (uses.success) {
       if (uses.data.every((u) => u.purpose === undefined)) {
-        return <RefsField name={name} keys={uses.data.map(useTarget)} />;
+        return <RefsField name={name} keys={uses.data.map(usedTarget)} />;
       }
       return (
         <Labelled label={label} inline={false}>
