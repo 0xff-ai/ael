@@ -531,9 +531,6 @@ impl Engine {
             .map_err(
                 |err| match err.downcast::<crate::git::RevisionCompileError>() {
                     Ok(compile) => EngineError::Compile(compile.0),
-                    Err(err) if err.downcast_ref::<ael_kcl::KclError>().is_some() => {
-                        EngineError::Compile(err)
-                    }
                     Err(err) => EngineError::Git(err),
                 },
             )?;

@@ -76,29 +76,52 @@ fn write(entry: &Path, workspace: &Workspace) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use ael_model::{FeatureGate, IndexSettings};
+    use ael_testkit::TestRepo;
 
     use super::*;
 
     #[test]
-    fn index_settings_survive_the_cache() {
-        let workspace = Workspace {
-            settings: IndexSettings {
-                experimental: [FeatureGate::Lang("rust".into())].into(),
-                ignore: vec!["tests/**".into()],
-                source_roots: [("python".into(), vec!["src".into(), "lib".into()])].into(),
-                track_assets: vec!["assets/**".into()],
-            },
-            ..Workspace::default()
-        };
+    fn a_stored_workspace_equals_the_compiled_one() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("cache_test", &[]).write_fixture(
+            r#"
+            //- .ael/system.k
+            import ael
+
+            ael.System { title = "Lock service", statement = "Grants leases." }
+            ael.Term { title = "Lease", statement = "Time-bounded ownership.", avoid = ["lock"] }
+            ael.Component("core") { title = "Core", statement = "Runs." }
+
+            //- .ael/changes/migration.k
+            import ael.change
+            import ael.ref
+
+            change.Change("migration") {
+                title = "Migration", statement = "Migrate core.", rationale = "Tests waivers."
+                waivers = [change.Waiver {
+                    rule = "arch/forbidden-dep", scope = [ref.Component("core")], reason = "Until done."
+                }]
+            }
+        "#,
+        );
+        let manifest = fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap()
+            + "\n[ael]\nexperimental = [\"lang:rust\"]\nignore = [\"docs/**\"]\n";
+        repo.write(".ael/kcl.mod", &manifest);
+        let compiled = SpecTree::read_worktree(repo.root())
+            .unwrap()
+            .compile()
+            .unwrap();
+        assert!(
+            !compiled.graph.has_errors(),
+            "{:?}",
+            compiled.graph.diagnostics
+        );
+
         let cache = tempfile::tempdir().unwrap();
         let entry = cache.path().join("week/entry");
-        write(&entry, &workspace).unwrap();
-        let cached = read(&entry).unwrap();
-        assert_eq!(
-            cached.settings.experimental,
-            workspace.settings.experimental
-        );
-        assert_eq!(cached.index_settings(), workspace.index_settings());
+        write(&entry, &compiled).unwrap();
+        // `Debug` includes the fields that serialization skips.
+        let stored = read(&entry).unwrap();
+        assert_eq!(format!("{stored:?}"), format!("{compiled:?}"));
     }
 }

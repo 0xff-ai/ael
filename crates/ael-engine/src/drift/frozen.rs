@@ -49,7 +49,7 @@ impl GitRepo<'_> {
         let repo = self.open_repo()?;
         let oid = Self::resolve_rev_in(&repo, base)?;
         let pinned = GitRev::from_resolved_oid(oid);
-        self.check_readonly_spec_with_repo(&repo, &pinned, base)
+        self.check_readonly_spec_at(&pinned, base)
     }
 
     /// Like [`Self::check_readonly_spec`], comparing against an already-resolved `pinned_rev` OID
@@ -64,15 +64,6 @@ impl GitRepo<'_> {
         display_rev: &GitRev,
     ) -> Result<Vec<Diagnostic>> {
         let repo = self.open_repo()?;
-        self.check_readonly_spec_with_repo(&repo, pinned_rev, display_rev)
-    }
-
-    fn check_readonly_spec_with_repo(
-        &self,
-        repo: &gix::Repository,
-        pinned_rev: &GitRev,
-        display_rev: &GitRev,
-    ) -> Result<Vec<Diagnostic>> {
         let repo_root = self.root();
         if repo.workdir().is_none() {
             bail!(
@@ -81,11 +72,11 @@ impl GitRepo<'_> {
             );
         }
 
-        let Some(base_ael_tree) = self.ael_tree(repo, pinned_rev.as_str())? else {
+        let Some(base_ael_tree) = self.ael_tree(&repo, pinned_rev.as_str())? else {
             return Ok(Vec::new());
         };
 
-        let base = SpecTree::read_commit(repo, &base_ael_tree)?;
+        let base = SpecTree::read_commit(&repo, &base_ael_tree)?;
         if !base
             .paths()
             .any(|path| path.ends_with(b".k") || base.file(path).is_none())
@@ -116,7 +107,7 @@ impl GitRepo<'_> {
         if offending.is_empty() {
             return Ok(Vec::new());
         }
-        let matches_head = self.head_matcher(repo)?;
+        let matches_head = self.head_matcher(&repo)?;
         offending
             .into_iter()
             .map(|(path, (prior, current))| {

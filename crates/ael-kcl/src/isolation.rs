@@ -10,7 +10,7 @@ use kcl_sema::builtin::STANDARD_SYSTEM_MODULES;
 use crate::layout::{ParsedModule, WorkspaceLayout};
 
 /// Pure, deterministic, zero-I/O KCL standard library packages permitted in any `.ael/` file.
-pub const KCL_STDLIB_PACKAGES: &[&str] = &["base64", "math", "regex", "units"];
+const KCL_STDLIB_PACKAGES: &[&str] = &["base64", "math", "regex", "units"];
 
 /// KCL resolves a built-in package before a directory or dependency of the same name, and most of
 /// them read the clock, files, network or runtime.
@@ -83,7 +83,7 @@ impl<'a> KclImportPath<'a> {
 
 /// Typed reason an internal KCL import violates `spec/import-isolation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
-pub enum IsolationViolation {
+pub(crate) enum IsolationViolation {
     #[strum(
         serialize = "KCL built-in packages outside the allowlist make evaluation nondeterministic"
     )]

@@ -52,7 +52,7 @@ pub(crate) struct ParsedBatch {
 
 /// Materialized `.ael/` workspace with `.gen/` packages and resolved dependency paths,
 /// ready for Pass-2 live evaluation and Pass-3 change evaluation.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct PreparedWorkspace {
     pub(crate) layout: WorkspaceLayout,
     pub(crate) gen_dir: PathBuf,
@@ -219,7 +219,7 @@ impl KclManifest {
 }
 
 /// Partitioned KCL files and parsed `kcl.mod` manifest discovered inside a canonicalized `.ael/`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct WorkspaceLayout {
     pub(crate) ael_dir: PathBuf,
     pub(crate) manifest: KclManifest,

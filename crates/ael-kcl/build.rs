@@ -1,5 +1,5 @@
 //! Emits `AEL_KCL_COMPILER_HASH` from compiler, model and schema sources and pinned `kcl-*` lockfile entries
-//! so the persistent compile cache automatically invalidates when compilation semantics change.
+//! so that results stored by one compiler version are never read by another.
 
 use std::env;
 use std::fs;
