@@ -3,6 +3,8 @@ use ael_model::Term;
 use ael_model::views::{CorpusStatus, MapComponent, MapReport};
 use askama::Template;
 
+use super::filters;
+
 /// Render the map as Markdown. Its last lines tell an agent what to run next.
 #[must_use]
 pub fn map(report: &MapReport) -> String {
@@ -467,7 +469,7 @@ mod tests {
         assert_eq!(map.local_invariants, 1);
         let md = super::map(&map);
         assert!(md.contains("scope server,acl"), "{md}");
-        assert!(md.contains("+1 component-local invariants"));
+        assert!(md.contains("+1 component-local invariant\n"));
         assert!(!md.contains("acl_only_rule"));
     }
 }

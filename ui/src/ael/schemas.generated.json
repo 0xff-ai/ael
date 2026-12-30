@@ -11193,6 +11193,9 @@
       "one_way_edges": {
         "$ref": "#/$defs/Findings_NeutralOneWayEdge"
       },
+      "path_missing": {
+        "type": "boolean"
+      },
       "path_prefix": {
         "type": ["string", "null"]
       },

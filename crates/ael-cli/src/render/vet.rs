@@ -1,6 +1,8 @@
 use ael_engine::{BindingAdvisory, DepthAdvisory, Question, VetReport};
 use askama::Template;
 
+use super::filters;
+
 /// Render the vet report as compact Markdown.
 #[must_use]
 pub fn vet(report: &VetReport, full: bool) -> String {
@@ -60,6 +62,14 @@ impl VetTemplate<'_> {
             }
         }
         clean
+    }
+
+    fn past_end_notice(&self) -> Option<String> {
+        let total = self.report.selected_section_past_end()?;
+        Some(format!(
+            "The offset is past the end of this section ({} total).",
+            super::plural(total, "item", "items")
+        ))
     }
 
     // Depth findings also appear in the paged questions. Render them once

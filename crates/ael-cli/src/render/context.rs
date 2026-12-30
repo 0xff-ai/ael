@@ -9,7 +9,7 @@ use itertools::Itertools as _;
 use serde_json::Value;
 
 use crate::render::{
-    DetailItem, code_fence_lang, code_list, format_component_forbid_inline,
+    DetailItem, code_fence_lang, code_list, filters, format_component_forbid_inline,
     format_component_use_inline, format_direct_and_transitive, holds_in_detail, kind_label,
     owner_tag, tradeoff_details,
 };

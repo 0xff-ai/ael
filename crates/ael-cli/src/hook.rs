@@ -498,7 +498,8 @@ impl HookRequest {
 
 fn readonly_spec_notice(rev: &GitRev, count: usize) -> String {
     format!(
-        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} file(s)). Ask the user to review intentional changes."
+        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({}). Ask the user to review intentional changes.",
+        crate::render::plural(count, "file", "files")
     )
 }
 

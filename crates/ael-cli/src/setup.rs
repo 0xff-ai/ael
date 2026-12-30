@@ -644,12 +644,13 @@ impl State {
             State::Partial => "partly installed",
             State::Missing => "not installed",
             State::Stale => "out of date",
+            State::Invalid => "invalid configuration",
         }
     }
 }
 
 fn quantity(count: usize, singular: &str, plural: &str) -> String {
-    let unit = if count == 1 { singular } else { plural };
+    let unit = crate::render::plural_noun(count, singular, plural);
     format!("{} {unit}", thousands(count))
 }
 

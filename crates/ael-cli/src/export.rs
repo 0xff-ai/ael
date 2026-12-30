@@ -125,12 +125,17 @@ pub(crate) fn run(root: &Path, args: &ExportArgs, out: &mut impl Write) -> Resul
         ui_dir,
     } = args;
     let data_only = *data_only;
+    if data_only && target.is_dir() {
+        return Err(crate::usage_error(format!(
+            "{} is a directory. Name a file for --data-only",
+            target.display()
+        )));
+    }
     if !data_only && target.extension().is_some_and(|ext| ext == "jsonl") {
-        return Err(EngineError::InvalidInput(format!(
+        return Err(crate::usage_error(format!(
             "{} names a data file. Pass --data-only to write one",
             target.display()
-        ))
-        .into());
+        )));
     }
     // Everything that can refuse the target runs before the export itself.
     let assets = if data_only {
@@ -154,8 +159,10 @@ pub(crate) fn run(root: &Path, args: &ExportArgs, out: &mut impl Write) -> Resul
         let counts = export_workspace(&mut records, name, root, *source)
             .with_context(|| format!("exporting workspace `{name}`"))?;
         summary.push(format!(
-            "  {name}: {} entities, {} files, {} with their text",
-            counts.entities, counts.files, counts.texts
+            "  {name}: {}, {}, {} with their text",
+            crate::render::plural(counts.entities, "entity", "entities"),
+            crate::render::plural(counts.files, "file", "files"),
+            counts.texts
         ));
     }
 
@@ -225,16 +232,24 @@ fn note_unignored_site(root: &Path, target: &Path, out: &mut impl Write) -> Resu
 fn ensure_replaceable(dir: &Path) -> Result<()> {
     let mut entries = match fs::read_dir(dir) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err)
+            if err.kind() == io::ErrorKind::NotADirectory
+                || fs::metadata(dir).is_ok_and(|meta| !meta.is_dir()) =>
+        {
+            return Err(crate::usage_error(format!(
+                "{} is a file. Name a directory for the site",
+                dir.display()
+            )));
+        }
         entries => entries?,
     };
     let exported =
         fs::read_to_string(dir.join("index.html")).is_ok_and(|html| html.contains(SNAPSHOT_META));
     if entries.next().is_some() && !(exported && dir.join(DATA_FILE).is_file()) {
-        return Err(EngineError::InvalidInput(format!(
+        return Err(crate::usage_error(format!(
             "{} is not empty and holds no earlier export",
             dir.display()
-        ))
-        .into());
+        )));
     }
     Ok(())
 }
@@ -244,8 +259,9 @@ fn ensure_replaceable(dir: &Path) -> Result<()> {
 fn site_assets(ui_dir: Option<&Path>) -> Result<Vec<(String, Vec<u8>)>> {
     let mut assets = match ui_dir {
         Some(dir) => {
+            let dir = crate::validate_existing_dir("--ui-dir", dir)?;
             let mut files = Vec::new();
-            collect_files(dir, dir, &mut files)?;
+            collect_files(&dir, &dir, &mut files)?;
             files
                 .into_iter()
                 .map(|name| Ok((name.clone(), fs::read(dir.join(name))?)))
@@ -259,7 +275,14 @@ fn site_assets(ui_dir: Option<&Path>) -> Result<Vec<(String, Vec<u8>)>> {
     let index = assets
         .iter_mut()
         .find(|(name, _)| name == "index.html")
-        .context("this ael has no embedded Workbench. Pass --ui-dir or --data-only")?;
+        .ok_or_else(|| {
+            crate::usage_error(match ui_dir {
+                Some(dir) => format!("--ui-dir {} has no index.html", dir.display()),
+                None => {
+                    "this ael has no embedded Workbench. Pass --ui-dir or --data-only".to_owned()
+                }
+            })
+        })?;
     let html = std::str::from_utf8(&index.1).context("index.html is not UTF-8")?;
     let (before, after) = html
         .split_once("<head>")

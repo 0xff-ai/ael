@@ -356,17 +356,16 @@ fn pin_check(root: &Path, engine: Option<&mut Engine>) -> Check {
 
 impl HookStatus {
     fn check(&self, id: Id, scope: &str, fix: &'static str) -> Check {
-        match self.state {
-            HookState::Installed => Check::ok(id, format!("installed{scope}")),
-            state => {
-                let detail = match (state, self.error.as_deref()) {
-                    (_, Some(error)) => format!("invalid configuration{scope} ({error})"),
-                    (HookState::Partial | HookState::Stale, _) => format!("partial{scope}"),
-                    _ => "missing".to_owned(),
-                };
-                Check::new(id, Status::Warn, detail, Some(fix))
-            }
-        }
+        let detail = match self.state {
+            HookState::Installed => return Check::ok(id, format!("installed{scope}")),
+            HookState::Invalid => match self.error.as_deref() {
+                Some(error) => format!("invalid configuration{scope} ({error})"),
+                None => format!("invalid configuration{scope}"),
+            },
+            HookState::Partial | HookState::Stale => format!("partial{scope}"),
+            HookState::Missing => "missing".to_owned(),
+        };
+        Check::new(id, Status::Warn, detail, Some(fix))
     }
 
     fn contents(&self) -> Option<String> {

@@ -2742,6 +2742,7 @@ export const RepoScan = z.strictObject({
   languages: z.array(z.string()),
   manifests: ManifestFacts,
   one_way_edges: Findings_NeutralOneWayEdge,
+  path_missing: z.boolean().optional(),
   path_prefix: z.string().nullable().optional(),
   public_fn_count: z
     .number()

@@ -1,6 +1,8 @@
 use ael_engine::RepoScan;
 use askama::Template;
 
+use super::filters;
+
 /// Render the scan report as bounded Markdown.
 #[must_use]
 pub fn scan(report: &RepoScan) -> String {
@@ -28,6 +30,22 @@ impl ScanTemplate<'_> {
         self.report.manifests.units.len() - self.report.build_units.total
     }
 
+    fn path_notice(&self) -> Option<String> {
+        let prefix = self.report.path_prefix.as_deref()?;
+        if self.report.path_missing {
+            return Some(format!(
+                "Path `{prefix}` does not exist in this repository."
+            ));
+        }
+        let has_tests = self
+            .report
+            .tests
+            .as_ref()
+            .is_some_and(|tests| tests.total > 0);
+        (self.report.file_count == 0 && !has_tests)
+            .then(|| "No indexed production file is under this path.".to_owned())
+    }
+
     fn show_manifests(&self) -> bool {
         self.show("units")
             && (!self.report.build_units.items.is_empty()
@@ -38,9 +56,14 @@ impl ScanTemplate<'_> {
 
 fn codeowners(rules: &[ael_engine::CodeOwnerRule]) -> String {
     use itertools::Itertools as _;
-    rules
+    const SHOWN: usize = 6;
+    let mut line = rules
         .iter()
-        .take(6)
+        .take(SHOWN)
         .map(|rule| format!(" `{}` ({})", rule.pattern, rule.owners.join(" ")))
-        .join(";")
+        .join(";");
+    if rules.len() > SHOWN {
+        line.push_str(&format!("; +{} more", rules.len() - SHOWN));
+    }
+    line
 }

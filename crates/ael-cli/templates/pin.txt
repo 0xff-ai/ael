@@ -1,4 +1,4 @@
-ael pin: {% if preview %}would write{% else %}wrote{% endif %} {{ report.path }} — {{ report.entities }} entities ({{ report.signatures }} signatures, {{ report.verifiers }} verifiers)
+ael pin: {% if preview %}would write{% else %}wrote{% endif %} {{ report.path }} — {{ report.entities|plural("entity", "entities") }} ({{ report.signatures|plural("signature", "signatures") }}, {{ report.verifiers|plural("verifier", "verifiers") }})
 {%- if let Some(delta) = report.delta %}
   {%- if delta.items.is_empty() %}
 delta:     no changes

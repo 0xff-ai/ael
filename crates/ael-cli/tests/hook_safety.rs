@@ -572,5 +572,5 @@ fn hooks_path_outside_the_repository_is_left_intact() {
     let out = run(&repo, AEL, &["hook", "status", "--json"], tmp.path());
     assert!(out.status.success(), "{}", diagnostics(&out));
     let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(status["git_pre_commit"]["state"], "stale", "{status}");
+    assert_eq!(status["git_pre_commit"]["state"], "invalid", "{status}");
 }

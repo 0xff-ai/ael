@@ -312,6 +312,8 @@ pub struct RepoScan {
     pub group_by: ScanGroupBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub path_missing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_section: Option<String>,
     pub languages: Vec<String>,
@@ -594,6 +596,11 @@ impl RepoScan {
         let edges = groups || wants("one-way");
         let imports = edges || wants("external") || wants("cochange");
         let scope = ScanScope::new(index, opts);
+        let path_missing = scope
+            .path_prefix
+            .as_deref()
+            .zip(index.workspace_root())
+            .is_some_and(|(prefix, root)| !root.join(prefix).exists());
         let files = (selected == Some("files")).then(|| {
             let paths: BTreeSet<_> = scope
                 .files
@@ -1036,6 +1043,7 @@ impl RepoScan {
         Ok(Self {
             group_by: resolved_mode,
             path_prefix: scope.path_prefix,
+            path_missing,
             selected_section: selected.map(str::to_owned),
             languages: languages_set.into_iter().collect(),
             file_count: files.as_ref().map_or(scope.files.len(), |rows| rows.total),

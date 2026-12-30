@@ -1267,6 +1267,11 @@ impl SymbolIndex {
         })
     }
 
+    /// Root directory of the indexed checkout, if this index was built from disk.
+    pub fn workspace_root(&self) -> Option<&Path> {
+        self.workspace_root.as_deref()
+    }
+
     pub fn has_source(&self) -> bool {
         !self.indexed_languages.is_empty()
     }
