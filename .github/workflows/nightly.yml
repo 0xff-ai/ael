@@ -1,8 +1,8 @@
 name: Nightly
 
-# Every night that main has new commits: tests the CLI on every released platform, publishes the binaries as the
-# `nightly` prerelease, and runs mutation tests on the Rust code that changed. A manual run always does all three
-# jobs, but only a run on main publishes.
+# Every night that main has new commits: tests the CLI, publishes the binaries as the `nightly` prerelease on GitHub,
+# and runs mutation tests on the Rust code that changed. A manual run always does all three, but only a run on main
+# publishes. Nothing is published to npm, PyPI, Homebrew or the container registry.
 on:
   schedule:
     - cron: '23 5 * * *'
@@ -84,8 +84,12 @@ jobs:
     needs: plan
     if: needs.plan.outputs.changed == 'true'
     uses: ./.github/workflows/cli-tests.yml
+    with:
+      # Every released target except x86_64-apple-darwin. Its tests need a GitHub-hosted runner, and GitHub often has
+      # none free, which would block the build. Releases still test it.
+      targets: '["aarch64-apple-darwin","x86_64-unknown-linux-gnu","aarch64-unknown-linux-gnu","x86_64-pc-windows-msvc"]'
 
-  # Needs the CLI tests, so a nightly build is published only if they pass on every platform.
+  # Needs the CLI tests, so a nightly build is published only if they pass.
   binaries:
     name: Build
     needs: cli-tests
@@ -142,7 +146,7 @@ jobs:
           cat > notes.md <<NOTES
           Built from [\`${GITHUB_SHA:0:8}\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on main. Each nightly run that passes the CLI tests replaces these files.
 
-          The macOS binaries are not signed with an Apple Developer ID or notarized.
+          The macOS binaries are not signed with an Apple Developer ID or notarized. If you download one in a browser, run \`xattr -c ael-*.tar.gz\` before you extract it, or macOS blocks it. Downloads with \`curl\` don't need this. The Intel macOS binary is built but not tested.
           NOTES
           if gh release view nightly > /dev/null 2>&1; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
