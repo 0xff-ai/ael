@@ -56,6 +56,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.ael/ael.pins` as an optional `signature_text`, so plain `ael check` gives
   the same explanation. Pins written earlier still verify and stay unexplained
   until the next `ael pin` ([#184](https://github.com/0xff-ai/ael/issues/184)).
+- Nightly builds of `main` for every supported platform are on the
+  [`nightly` prerelease](https://github.com/0xff-ai/ael/releases/tag/nightly). The
+  README shows how to install one ([#320](https://github.com/0xff-ai/ael/pull/320)).
 
 ### Changed
 

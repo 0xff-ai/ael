@@ -1,0 +1,85 @@
+name: Build binaries
+
+# Builds `ael` with the embedded Workbench for every released platform and uploads one artifact per Rust target.
+# release.yml and nightly.yml call it.
+on:
+  workflow_call:
+    inputs:
+      workbench_artifact:
+        description: Artifact of this run that contains ui/dist.
+        type: string
+        required: true
+      manifests_artifact:
+        description: Artifact of this run with the Cargo.toml and Cargo.lock to build. The checked-in files if empty.
+        type: string
+      unsigned_macos:
+        description: >-
+          Name the macOS artifacts `unsigned_*`, so that a `*-*` download skips them and gets the signed binaries.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: nscloud-macos-sequoia-arm64-6x14
+            unsigned_artifact: unsigned_darwin_arm64
+          - target: x86_64-apple-darwin
+            runner: nscloud-macos-sequoia-arm64-6x14
+            unsigned_artifact: unsigned_darwin_x64
+          - target: x86_64-unknown-linux-gnu
+            runner: nscloud-ubuntu-22.04-amd64-8x16
+          - target: aarch64-unknown-linux-gnu
+            runner: nscloud-ubuntu-22.04-arm64-8x16
+          - target: x86_64-pc-windows-msvc
+            runner: nscloud-windows-2022-amd64-8x16
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      AEL_NO_DAEMON: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.workbench_artifact }}
+          path: ui/dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.manifests_artifact != ''
+        with:
+          name: ${{ inputs.manifests_artifact }}
+          path: .
+      - name: Install the pinned Rust toolchain and the release target
+        # rustup reads rust-toolchain.toml (Rust 1.100.1); the target is not in its minimal profile.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup show
+          rustup target add "$TARGET"
+      # Only for releases. Caches saved on main would push CI's caches out of the repository's 10 GB limit.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type == 'tag'
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build the release binary with the embedded Workbench
+        env:
+          TARGET: ${{ matrix.target }}
+          # Strip DWARF debug info while keeping function symbols visible to static analyzers.
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+        run: |
+          test -s ui/dist/index.html
+          cargo build --locked --release --target "$TARGET" --bin ael --features ael-cli/embed-ui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.unsigned_macos && matrix.unsigned_artifact || matrix.target }}
+          path: target/${{ matrix.target }}/release/ael${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
