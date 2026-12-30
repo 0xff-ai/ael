@@ -614,18 +614,14 @@ fn typescript_reexports_keep_external_origins_for_runtime_requests() {
     let repo = forwarding_repo("gateway/**", "node:fs");
     let mut engine = open_engine(&repo);
 
-    // A star re-export keeps every package origin. An inline `type` specifier counts like any
-    // other, as it does when the barrel forwards a repo file.
+    // A star re-export keeps every package origin for value imports, while an inline `type`
+    // specifier is erased at compile time and does not pull in the re-exported package.
     fixture!(repo,
         "gateway/index.ts" => "export * from 'node:path';\nexport * from 'node:fs';\nexport const local = 1;\n",
         "app/main.ts" => "import { readFile } from '../gateway';\nimport { local, type Stats } from '../gateway';\nimport { local as other } from '../gateway';\n",
     );
     let route = ", re-exported at `gateway/index.ts:2` from `node:fs`";
-    assert_forwarded_forbids(
-        &mut engine,
-        "app/main.ts",
-        &[(1, "external", route), (2, "external", route)],
-    );
+    assert_forwarded_forbids(&mut engine, "app/main.ts", &[(1, "external", route)]);
 
     // Both requests are runtime imports, even though Stats is forwarded as a type.
     fixture!(repo,

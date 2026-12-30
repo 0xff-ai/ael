@@ -29,7 +29,6 @@ rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim.workspace = true
-serde_with.workspace = true
 schemars.workspace = true
 similar = { workspace = true, features = ["bytes"] }
 strum.workspace = true

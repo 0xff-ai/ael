@@ -267,9 +267,7 @@ impl<'a> TsExtractor<'a> {
                 bindings,
                 type_only_names,
                 type_only,
-                explicit_type: !is_module_call
-                    && (ts_explicit_type_only(node, self.src)
-                        || is_type_import_require(node, self.src)),
+                explicit_type: !is_module_call && ts_explicit_type_only(node, self.src),
                 type_position: is_module_call && type_only,
             },
         );
@@ -534,7 +532,7 @@ struct TsResolveOutcome {
 impl<'a> ImportResolveCtx<'a> {
     fn resolve_request(&self, import: &ImportRef) -> TsResolveOutcome {
         let type_only = import.mode == LookupMode::Type;
-        let omit_external = type_only && import.is_erased();
+        let erased_caller = import.is_erased();
         let data = import.data::<TsImportData>().unwrap();
         let raw = import.specifier.as_str();
         let bindings = data.bindings.as_ref();
@@ -545,7 +543,7 @@ impl<'a> ImportResolveCtx<'a> {
                 Ok(Some(file)) => file,
                 Ok(None) => {
                     // Outside the workspace the explicit source edge is the only evidence.
-                    if !omit_external {
+                    if !erased_caller {
                         resolution.add(
                             ImportDestination::External(self.index.external(raw.to_owned())),
                             None,
@@ -558,7 +556,7 @@ impl<'a> ImportResolveCtx<'a> {
                     };
                 }
                 Err(issue) => {
-                    if !omit_external {
+                    if !erased_caller {
                         resolution.add(
                             ImportDestination::External(self.index.external(raw.to_owned())),
                             None,
@@ -617,19 +615,21 @@ impl<'a> ImportResolveCtx<'a> {
             None => vec![(ExportSelection::All, false)],
         };
         // Named imports through a directory entry point are attributed to their bindings.
-        // Other imports and re-exports also depend on the targeted file itself.
+        // Other imports, all-inline-type imports (which emit `import {}` under
+        // `verbatimModuleSyntax`), and re-exports also depend on the targeted file itself.
         let retain_file = direct
-            || self.index.files.contains_production(&file)
-                && (!matches!(bindings, Some(TypeScriptBindings::Import(_)))
+            || (self.index.files.contains_production(&file)
+                && ((type_only && !erased_caller)
+                    || !matches!(bindings, Some(TypeScriptBindings::Import(_)))
                     || target
                         .as_deref()
-                        .is_some_and(|t| Path::new(&file).parent() != Some(Path::new(t))));
+                        .is_some_and(|t| Path::new(&file).parent() != Some(Path::new(t)))));
         let mut outcome = self.resolve_barrel(
             file.clone(),
             selections,
             retain_file,
             type_only,
-            omit_external,
+            erased_caller,
         );
         if target.is_none()
             && outcome.resolution.files.is_empty()
@@ -647,21 +647,26 @@ impl<'a> ImportResolveCtx<'a> {
         selections: Vec<(ExportSelection<'_>, bool)>,
         retain_file: bool,
         type_only: bool,
-        omit_external: bool,
+        erased_caller: bool,
     ) -> TsResolveOutcome {
         let mut resolver = BarrelResolver {
             ctx: self,
-            omit_external,
+            erased_caller,
             active: BTreeSet::new(),
             cache: BTreeMap::new(),
             cycle_cuts: 0,
             issue: None,
         };
-        let mut type_only_proven = type_only && !selections.is_empty();
+        let mut type_only_proven = erased_caller && !selections.is_empty();
         let mut resolved = ExportTargets::default();
         for (selection, binding_type_only) in selections {
             // Forwarding can change lookup mode, never the original request's runtime status.
             let type_request = type_only || binding_type_only;
+            // Inline `type` specifiers on a non-erased statement never resolve their
+            // re-export origin as a runtime target.
+            if !erased_caller && type_request {
+                continue;
+            }
             if let Some(targets) = resolver.resolve(file.clone(), selection, type_request) {
                 type_only_proven = type_only_proven
                     && !targets.is_empty()
@@ -766,7 +771,12 @@ fn ts_imports(node: Node<'_>, src: &str) -> TsImports {
 }
 
 fn ts_explicit_type_only(node: Node<'_>, src: &str) -> bool {
-    if has_keyword(node, src, "type") {
+    if has_keyword(node, src, "type")
+        || (node.kind() == "import_require_clause"
+            && node
+                .parent()
+                .is_some_and(|statement| has_keyword(statement, src, "type")))
+    {
         return true;
     }
     // The pinned grammar recovers TS 5.x `export type * [as X]` as an ERROR
@@ -788,15 +798,6 @@ fn ts_explicit_type_only(node: Node<'_>, src: &str) -> bool {
         && children
             .get(2)
             .is_some_and(|child| matches!(child.kind(), "*" | "namespace_export"))
-}
-
-/// Whether `node` is the clause of `import type X = require("x")`, whose modifier sits on the
-/// enclosing statement.
-fn is_type_import_require(node: Node<'_>, src: &str) -> bool {
-    node.kind() == "import_require_clause"
-        && node
-            .parent()
-            .is_some_and(|statement| has_keyword(statement, src, "type"))
 }
 
 fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
@@ -1314,12 +1315,13 @@ fn ts_scope_declares_require(scope: Node<'_>, src: &str) -> bool {
                     .bindings
                     .iter()
                     .any(|binding| !binding.type_only && binding.name == "require")
-                    || ts_binds_require(
-                        declaration
-                            .first_named()
-                            .filter(|child| child.kind() == "import_require_clause"),
-                        src,
-                    )
+                    || (!has_keyword(declaration, src, "type")
+                        && ts_binds_require(
+                            declaration
+                                .first_named()
+                                .filter(|child| child.kind() == "import_require_clause"),
+                            src,
+                        ))
             }
             "switch_case" | "switch_default" => ts_scope_declares_require(declaration, src),
             _ => false,
@@ -1544,8 +1546,8 @@ struct ExportCacheKey<'a> {
 
 struct BarrelResolver<'a> {
     ctx: &'a ImportResolveCtx<'a>,
-    /// The request is an erased type import, for which package edges are not recorded.
-    omit_external: bool,
+    /// The caller statement itself is syntactically erased (e.g. `import type`).
+    erased_caller: bool,
     active: BTreeSet<ExportCacheKey<'a>>,
     cache: BTreeMap<ExportCacheKey<'a>, Option<ExportTargets>>,
     cycle_cuts: usize,
@@ -1624,6 +1626,10 @@ impl<'a> BarrelResolver<'a> {
                 continue;
             }
             for (source, binding_type_only) in route.exports.sources_for(selection) {
+                // Erased re-export routes carry no runtime value for wildcard/namespace imports.
+                if !self.erased_caller && !named && (route.type_only || binding_type_only) {
+                    continue;
+                }
                 let route_type_only = type_only || route.type_only || binding_type_only;
                 let specifier = &route.specifier;
                 let bare = is_bare_ts_spec(specifier);
@@ -1648,7 +1654,7 @@ impl<'a> BarrelResolver<'a> {
                         None if named => return None,
                         None => continue,
                     },
-                    None if bare && !self.omit_external => {
+                    None if bare && !self.erased_caller => {
                         let dest =
                             ImportDestination::External(self.ctx.index.external(specifier.clone()));
                         ExportTargets::singleton(

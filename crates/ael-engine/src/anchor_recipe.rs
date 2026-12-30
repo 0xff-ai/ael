@@ -74,29 +74,36 @@ impl AnchorScope<'_> {
     pub(crate) fn near_symbols(self, index: &SymbolIndex, missing: &SymbolRef) -> NearRecipes {
         match self {
             Self::Code(files) => {
-                let owned = self.rank_symbols(
-                    index,
-                    missing,
-                    files.iter().flat_map(|file| index.file(file)),
-                );
-                if owned.is_empty() {
-                    let production = index.spans().iter().filter(|span| span.is_production());
-                    return self.rank_symbols(index, missing, production);
+                if !files.is_empty() {
+                    let owned = self.rank_symbols(
+                        index,
+                        missing,
+                        files
+                            .iter()
+                            .flat_map(|file| index.file(file))
+                            .filter(|span| span.is_production()),
+                    );
+                    if !owned.is_empty() {
+                        return owned;
+                    }
                 }
-                owned
+                let production = index.spans().iter().filter(|span| span.is_production());
+                self.rank_symbols(index, missing, production)
             }
             Self::Verification => self.rank_symbols(
                 index,
                 missing,
                 index
                     .verification_files()
-                    .flat_map(|file| index.file_verification_spans(file)),
+                    .flat_map(|file| index.file_verification_spans(file))
+                    .filter(|span| span.is_verifier_eligible()),
             ),
         }
     }
 
     pub(crate) fn near_files(self, index: &SymbolIndex, missing: &str) -> NearRecipes {
         match self {
+            Self::Code(files) if files.is_empty() => near_files(missing, index.parsed_files()),
             Self::Code(files) => near_files(missing, files.iter().map(String::as_str)),
             Self::Verification => near_files(missing, index.verification_files()),
         }
@@ -342,12 +349,12 @@ impl AnchorDeclRow {
         bound: Option<&BoundWorkspace<'_>>,
         pin: Option<&Pinfile>,
     ) -> AnchorDeclRow {
-        let is_verification = span.is_test() || !index.contains_file(span.file.as_str());
-        let matches: Vec<&SymbolSpan> = if is_verification {
-            index.resolve_verification_target_in(None, &span.name)
+        let scope = if span.is_test() || !index.contains_file(span.file.as_str()) {
+            AnchorScope::Verification
         } else {
-            index.resolve(&span.name).collect()
+            AnchorScope::Code(&crate::bound::EMPTY_FILES)
         };
+        let (_, matches) = scope.resolve(index, &SymbolRef::new(&span.name));
         let key = declaration_key(span);
         let colliding_files: Vec<_> = matches
             .iter()
@@ -357,12 +364,6 @@ impl AnchorDeclRow {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let no_files = BTreeSet::new();
-        let scope = if is_verification {
-            AnchorScope::Verification
-        } else {
-            AnchorScope::Code(&no_files)
-        };
         let recipe = scope.recipe(index, span);
         let resolution_status = match (&recipe, colliding_files.is_empty()) {
             (Some(_), true) => AnchorResolutionStatus::Unique,

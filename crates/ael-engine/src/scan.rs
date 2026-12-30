@@ -153,7 +153,10 @@ pub fn scan_summary(root: &Path) -> anyhow::Result<ScanSummary> {
     let mut edge_count = 0;
     let mut destinations = BTreeSet::new();
     for (&source, files) in &directories {
-        for span in files.iter().flat_map(|file| index.file_imports(file)) {
+        for span in files
+            .iter()
+            .flat_map(|file| index.file_runtime_imports(file))
+        {
             for target in index.resolve_import(span).direct_files(span) {
                 let target = normalize_repo_path(&target.file);
                 let destination = dir_of(&target);
@@ -710,7 +713,8 @@ impl RepoScan {
                 let Some(src_grp) = src_grp else {
                     continue;
                 };
-                if wants("external") {
+                let at_run_time = !span.is_erased_import();
+                if at_run_time && wants("external") {
                     for ext in outcome.resolution.direct_external(span) {
                         externals.push(ext.import.specifier().to_owned());
                     }
@@ -726,7 +730,7 @@ impl RepoScan {
                     if wants("cochange") {
                         links.push(file_pair(file, &target_file));
                     }
-                    if !edges {
+                    if !at_run_time || !edges {
                         continue;
                     }
                     if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
@@ -1362,5 +1366,37 @@ mod nested {
         for path in configured {
             assert!(summary.contains(&path), "{summary}");
         }
+    }
+
+    #[test]
+    fn typescript_import_type_cycle_creates_no_scan_cycle_or_edges() {
+        let repo = TestRepo::non_git();
+        repo.write(
+            "src/a/a.ts",
+            "import type { B } from '../b/b';\nimport type { Ext } from 'type-pkg';\nexport type A = B;\n",
+        )
+        .write(
+            "src/b/b.ts",
+            "import type { A } from '../a/a';\nexport type B = string;\nexport type Ref = A;\n",
+        );
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
+        let scan = RepoScan::from_index(&index);
+        assert!(scan.cycles.is_empty(), "{:?}", scan.cycles);
+        assert!(
+            scan.one_way_edges.items.is_empty(),
+            "{:?}",
+            scan.one_way_edges
+        );
+        assert!(
+            scan.external_imports.items.is_empty(),
+            "{:?}",
+            scan.external_imports
+        );
+        for row in &scan.groups.items {
+            assert_eq!((row.fan_in, row.fan_out, row.in_cycle), (0, 0, false));
+        }
+
+        let summary = scan_summary(repo.root()).unwrap();
+        assert_eq!(summary.edge_count, 0);
     }
 }
