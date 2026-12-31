@@ -15,6 +15,7 @@
 <p align="center">
   <a href="#live-examples">Live examples</a> |
   <a href="#quick-start">Quick start</a> |
+  <a href="#a-real-change-in-ael">A real change</a> |
   <a href="#example">Example</a> |
   <a href="#how-it-works">How it works</a> |
   <a href="#trust-model">Trust model</a> |
@@ -146,7 +147,72 @@ You can still serve a separate build with `ael serve --ui-dir ui/dist`.
 
 </details>
 
+## A real change in AEL
+
+[One commit in this repository](https://github.com/0xff-ai/ael/commit/a8fe23585df02cf8840a90801ab2806fe2a64904) moved every file that AEL keeps outside repositories into one directory. It changed 24 files. The output below is from this repository, and `…` marks lines left out.
+
+**A human reads what was decided.** `ael diff` compares the spec before and after the commit. The design change is one entry:
+
+```console
+$ ael diff --base 'a8fe2358^' a8fe2358
+…
+## Semantic changes
+
+- **ADDED** `decision.one_state_directory` — Compiled specs, hook sessions and daemon endpoints live below one per-user state directory, and each of the three deletes its own entries once they are unused for long enough.
+…
+```
+
+`ael history` gives the reason, the rejected alternatives, and the commit:
+
+```console
+$ ael history decision.one_state_directory
+# History: `decision.one_state_directory`
+
+- **Kind:** Decision
+- **Defined at:** `.ael/reasoning.k:107`
+- **Statement:** Compiled specs, hook sessions and daemon endpoints live below one per-user state directory, and each of the three deletes its own entries once they are unused for long enough.
+- **Rationale:** A user can find, inspect and delete everything AEL keeps outside repositories in one place. Nothing in it is authored, so deleting it loses no work.
+- **Rejected alternatives:**
+  - `directory_per_purpose`: Following the XDG cache, state and runtime directories separately spread the files over three roots, with different fallbacks on each platform.
+  - `home_dot_ael`: A directory named .ael marks a workspace, so the home directory would look like one.
+
+## Git provenance
+
+- `a8fe2358` (2026-12-30T17:47:45+00:00, Raúl Kripalani) **introduced** [one_state_directory]: refactor(cli,engine,kcl)!: keep everything outside repositories in one state directory (#318)
+
+_Pass `--full` to include commit bodies (1 commit has body text)._
+```
+
+**The next agent starts from that decision.** Suppose you ask an agent to make `ael doctor` remember its last result. A separate cache directory would be a reasonable first idea. The contract of the file, which the agent reads before editing, lists the decision:
+
+```console
+$ ael contract crates/ael-cli/src/doctor.rs
+…
+**Decisions**
+…
+- `decision.one_state_directory` — Keep user files in one directory — Compiled specs, hook sessions and daemon endpoints live below one per-user state directory, and each of the three deletes its own entries once they are unused for long enough.
+…
+```
+
+Its history says that a directory for each purpose was considered, and why it was rejected. No forbidden import is involved, and `ael check` passes if the agent adds that cache directory anyway. The agent can avoid the mistake because it read the decision first.
+
+**Drift detection keeps the spec current.** The commit also changed two tests that the spec binds to operations. With the same code and the spec from before the commit, `ael check` fails:
+
+```console
+$ ael check
+ael check: 102 entities | 0 active changes | 2 errors, 0 warnings
+…
+[ERROR] drift/verifier-modified  crates/ael-cli/tests/compile_cache.rs:243: verifier `packages_in_the_kcl_vendor_directory_are_ignored` for operation.load_workspace modified in `crates/ael-cli/tests/compile_cache.rs` since `.ael/ael.pins`
+…
+[ERROR] drift/verifier-modified  crates/ael-cli/tests/cli_e2e.rs:4269: verifier `per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly` for operation.serve_uds_daemon modified in `crates/ael-cli/tests/cli_e2e.rs` since `.ael/ael.pins`
+…
+```
+
+The errors stay until the changed tests are reviewed and `ael pin` records them. `ael check` does not notice that the new decision is missing from the spec. The author records it, and the reviewer looks for it in `ael diff`.
+
 ## Example
+
+`ael check` also compares declared dependency boundaries with the imports in the code.
 
 A minimal slice from [Redis's spec](https://ael.sh/w/redis) in `.ael/system.k` keeps the `ae` event loop strictly below the networking layer and records why:
 
