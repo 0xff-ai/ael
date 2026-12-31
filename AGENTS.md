@@ -1,15 +1,24 @@
 # AEL
 
-AEL (Agentic Engineering Language) is an open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning. It lives alongside the code in `.ael/`, binds directly to source files, symbols, and tests, and verifies deterministically with zero LLM calls—keeping fast-moving codebases understandable to the people responsible for them while coding agents change them.
+AEL (Agentic Engineering Language) is an open, shared language for developers and coding agents to understand, design, build, and evolve a system together, with full legibility for humans. They define the system's intent, architecture, behavior, and reasoning in `.ael/` and bind that definition to source files, symbols, and tests.
 
-This repository dogfoods AEL. Use `ael` itself rather than relying on prose for architecture, boundaries, and design decisions.
+AEL is the middle layer between code and Markdown. It structures engineering, process, and technical facts as a typed knowledge graph on top of the codebase, and the graph evolves with the codebase:
+
+- **Agents** start from the past decisions and invariants that apply to a change, and know which ones they must not violate.
+- **Humans** understand the changes agents make without reading heaps of Markdown or the code.
+- **Drift detection and the code bindings** keep the graph current. `ael check` compares the bindings and declared rules, such as forbidden dependencies, with the code. It runs offline, deterministically, and with zero LLM calls.
+
+When you describe, document, or evaluate AEL, start from the shared graph and what agents and humans do with it. `ael check` keeps the graph current; it is not AEL's purpose.
+
+This repository dogfoods AEL. Use `ael` itself rather than relying on prose for intent, architecture, behavior, and design decisions.
 
 ## How to work here
 
-1. **Orient:** Run `ael map` to see the repository's components, forbidden dependencies, and invariants.
-2. **Before editing a file:** Run `ael contract <file>` to see its owner, forbidden imports, governing decisions, and bound tests. Use `ael inspect <id>` or `ael history <id>` when you need more detail.
-3. **After editing:** Run `ael check`.
-4. **Never weaken `.ael/` or bound tests just to silence a failure**, but nothing in this repository is locked. Because we are actively building AEL itself, when a task intentionally changes architecture, schemas, packs, or public contracts, update `.ael/`, bound tests, and `.ael/ael.pins` together (using `--allow-spec-edit` / `ael pin` as needed) and call out the spec or pin change in the PR.
+1. **Orient:** Run `ael map` to see the repository's components and boundaries, its system invariants, and the IDs of its requirements, decisions, and flows.
+2. **Before editing a file:** Run `ael contract <file>` to see its owner, the invariants and decisions that govern it, its bound tests, and its forbidden imports. Run `ael history <id>` for the rationale, rejected alternatives, and commits behind a decision, and `ael inspect <id>` for its relations.
+3. **When your change alters a decision, invariant, behavior, or boundary:** Update `.ael/` in the same change and record why. Then read `ael diff` as the person who will review it: it should tell them what changed without opening the code.
+4. **After editing:** Run `ael check`.
+5. **Never weaken `.ael/` or bound tests just to silence a failure**, but nothing in this repository is locked. Because we are actively building AEL itself, when a task intentionally changes architecture, schemas, packs, or public contracts, update `.ael/`, bound tests, and `.ael/ael.pins` together (using `--allow-spec-edit` / `ael pin` as needed) and call out the spec or pin change in the PR.
 
 ## Repository layout
 
