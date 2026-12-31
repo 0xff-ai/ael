@@ -55,7 +55,7 @@ jobs:
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         if: steps.base.outputs.changed == 'true'
         with:
           version: 2026.12.6
@@ -180,7 +180,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         # rustup reads rust-toolchain.toml.
         run: rustup show
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
           # mise.toml supplies cargo-nextest and cargo-mutants.
           version: 2026.12.6
