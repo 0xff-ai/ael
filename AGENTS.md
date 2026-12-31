@@ -1,6 +1,6 @@
 # AEL
 
-AEL (Agentic Engineering Language) is an open, shared language for developers and coding agents to understand, design, build, and evolve a system together, with full legibility for humans. They define the system's intent, architecture, behavior, and reasoning in `.ael/` and bind that definition to source files, symbols, and tests.
+AEL (Agentic Engineering Language) is an open, shared language for humans and coding agents to understand, design, build, and evolve a system together, with full legibility for humans. They define the system's intent, architecture, behavior, and reasoning in `.ael/` and bind that definition to source files, symbols, and tests.
 
 AEL is the middle layer between code and Markdown. It structures engineering, process, and technical facts as a typed knowledge graph on top of the codebase, and the graph evolves with the codebase:
 
