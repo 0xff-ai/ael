@@ -9,7 +9,7 @@
 <h1 align="center">Agentic Engineering Language (AEL)</h1>
 
 <p align="center">
-  AEL is an open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning that binds coding agents, so people and agents can work on fast-moving codebases with clarity and rigor.
+  AEL is an open, shared language for humans and coding agents to model and evolve a system together, with full legibility for humans. It structures the system's intent, architecture, behavior, and reasoning as a knowledge graph bound to the code.
 </p>
 
 <p align="center">
@@ -60,12 +60,12 @@
 
 ---
 
-AEL is versioned alongside the code itself, living under `.ael/`. You can think of it as a typed [KCL](https://kcl-lang.io) overlay where components, boundaries, invariants, and design decisions bind directly to code via file globs, AST symbols, and test verifiers.
+AEL is the middle layer between code and Markdown. It structures engineering, process, and technical facts as typed [KCL](https://kcl-lang.io) entities in `.ael/`, versioned alongside the code. References between entities, and bindings to files, AST symbols, and tests, form a knowledge graph on top of the codebase that evolves with the codebase.
 
-- **Explore the system.** Open the Workbench (`ael serve`) to see the system map, forbidden dependencies, health checks, and spec side by side. Read decision history with `ael history` and review contract changes with `ael diff`.
-- **Check for drift.** `ael check` compares the spec with syntax trees using zero LLM calls. It reports broken boundaries, changed signatures, missing anchors, and changes to bound tests.
-- **Before an edit**, `ael contract <file>` shows your agent the rules and decisions that apply to that file.
-- **Draft a spec with your agent.** `ael setup` installs guidance for drafting, revising, and working within a specification.
+- **Agents start from past decisions and invariants.** `ael contract <file>` shows your agent the decisions, invariants, and boundaries that apply to a file before it edits it. `ael history <id>` shows the reasons and the rejected alternatives.
+- **Humans understand what agents change** without reading heaps of Markdown or the code. `ael diff` lists the decisions, invariants, behavior, and boundaries that a change adds, amends, or removes. The Workbench (`ael serve`) shows the system map, forbidden dependencies, health checks, and spec side by side, with the history of each entity.
+- **Drift detection and the code bindings keep the graph current.** `ael check` compares the spec with the code's syntax trees, with zero LLM calls. It reports broken boundaries, changed signatures, missing anchors, and changes to bound tests.
+- **Your agent drafts the spec.** `ael setup` installs guidance for drafting, revising, and working within a specification.
 
 <p>
   <a href="https://ael.sh/w/self">
