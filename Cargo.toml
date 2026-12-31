@@ -5,6 +5,7 @@ members = [
     "crates/ael-model",
     "crates/ael-ast",
     "crates/ael-project-npm",
+    "crates/ael-lang-blood",
     "crates/ael-lang-c",
     "crates/ael-lang-csharp",
     "crates/ael-lang-gdscript",
@@ -34,6 +35,7 @@ license = "Apache-2.0"
 ael-model = { path = "crates/ael-model" }
 ael-ast = { path = "crates/ael-ast" }
 ael-project-npm = { path = "crates/ael-project-npm" }
+ael-lang-blood = { path = "crates/ael-lang-blood" }
 ael-lang-c = { path = "crates/ael-lang-c" }
 ael-lang-csharp = { path = "crates/ael-lang-csharp" }
 ael-lang-gdscript = { path = "crates/ael-lang-gdscript" }
@@ -104,6 +106,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 toml = "=1.2.3"
 tree-sitter = "0.27"
+tree-sitter-blood = { package = "fcg-tree-sitter-blood", version = "0.1.0" }
 tree-sitter-c = "0.24"
 tree-sitter-c-sharp = "0.24"
 tree-sitter-gdscript = "6.1"

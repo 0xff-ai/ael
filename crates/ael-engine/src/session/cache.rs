@@ -229,7 +229,9 @@ impl LiveIndex {
         let files_changed = !inputs.updates.is_empty() || !inputs.removed.is_empty();
         let paths_changed = !inputs.removed.is_empty()
             || inputs.updates.iter().any(|u| {
-                u.mode != ael_ast::FileUpdateMode::Replace || !self.index.is_enabled_source(&u.path)
+                u.mode != ael_ast::FileUpdateMode::Replace
+                    || !self.index.is_enabled_source(&u.path)
+                    || self.index.is_manifest(&u.path)
             });
 
         if !config_changed && !roots_changed && !files_changed {
@@ -245,6 +247,9 @@ impl LiveIndex {
             self.config = config.clone();
         }
         index.apply_batch_with_cache(&inputs.updates, Some(cache));
+        // A manifest may share the language extension and reclassify unchanged sources.
+        let paths_changed =
+            paths_changed || inputs.updates.iter().any(|u| index.is_manifest(&u.path));
         for path in &inputs.removed {
             index.remove_file(path);
         }

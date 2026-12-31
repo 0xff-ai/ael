@@ -89,6 +89,10 @@ struct WirePinnedEntity {
     verifier_files: BTreeMap<String, PinnedFile>,
     #[serde(default)]
     verifier_symbols: BTreeMap<String, PinnedSymbol>,
+    #[serde(default)]
+    signature_bindings: BTreeMap<String, String>,
+    #[serde(default)]
+    verifier_bindings: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "deserialize_present")]
     labels: bool,
 }
@@ -118,6 +122,8 @@ impl TryFrom<WirePinfile> for Pinfile {
                 signatures,
                 verifier_files,
                 verifier_symbols,
+                signature_bindings,
+                verifier_bindings,
                 labels,
             },
         ) in wire.entities
@@ -127,6 +133,8 @@ impl TryFrom<WirePinfile> for Pinfile {
                 signatures,
                 verifier_files,
                 verifier_symbols,
+                signature_bindings,
+                verifier_bindings,
             };
             let (kind_str, id) = parse_pin_key(&key)?;
             if let Ok(kind) = EntityKind::from_str(kind_str) {
@@ -254,6 +262,12 @@ pub struct PinnedEntity {
     pub verifier_files: BTreeMap<String, PinnedFile>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub verifier_symbols: BTreeMap<String, PinnedSymbol>,
+    // A reader without source cannot reconstruct the owning scope or a
+    // method's minimum qualifier. Keep the selected keys for file#symbol pins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signature_bindings: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub verifier_bindings: BTreeMap<String, String>,
 }
 
 fn legacy_owner_key(entity: &Entity) -> Option<EntityKey> {
@@ -275,6 +289,9 @@ impl PinnedEntity {
     /// that name.
     #[must_use]
     pub fn code_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        if let Some(key) = self.signature_bindings.get(&symbol.name) {
+            return Some(&self.signatures.get(key)?.file);
+        }
         let files = self.signatures.iter().map(|(name, pin)| (name, &pin.file));
         only_match(symbol, files)
     }
@@ -283,6 +300,9 @@ impl PinnedEntity {
     /// that name.
     #[must_use]
     pub fn verifier_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        if let Some(key) = self.verifier_bindings.get(&symbol.name) {
+            return Some(&self.verifier_symbols.get(key)?.file);
+        }
         let files = self
             .verifier_symbols
             .iter()
@@ -303,7 +323,11 @@ fn only_match<'a>(
     symbol: &SymbolRef,
     files: impl Iterator<Item = (&'a String, &'a String)>,
 ) -> Option<&'a str> {
-    let mut matches = files.filter(|(canonical, _)| symbol.matches_canonical(canonical));
+    let mut matches = files.filter(|(key, file)| {
+        !key.strip_prefix(file.as_str())
+            .is_some_and(|s| s.starts_with('#'))
+            && symbol.matches_canonical(key)
+    });
     match (matches.next(), matches.next()) {
         (Some((_, file)), None) => Some(file),
         _ => None,
@@ -317,7 +341,7 @@ pub struct PinnedFile {
 }
 
 /// Pinned BLAKE3 signature digest for an anchored `code` `impl.Symbol(...)` entry, keyed by
-/// canonical AST symbol name.
+/// canonical AST symbol name (file#symbol when namespaces span files).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSignature {
     /// Scheme-1 header of a contract, for distinguishing member-only drift.
@@ -349,7 +373,7 @@ impl PartialEq for PinnedSignature {
 impl Eq for PinnedSignature {}
 
 /// Pinned BLAKE3 signature and AST body token digests for an `impl.Symbol(...)` verifier,
-/// keyed by canonical AST symbol name.
+/// keyed by the same full name as a signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedSymbol {
     pub file: String,

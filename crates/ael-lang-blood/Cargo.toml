@@ -1,0 +1,21 @@
+[package]
+name = "ael-lang-blood"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Experimental Blood language pack for AEL"
+
+[dependencies]
+ael-ast.workspace = true
+blake3.workspace = true
+petgraph.workspace = true
+serde.workspace = true
+tree-sitter.workspace = true
+tree-sitter-blood.workspace = true
+
+[dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

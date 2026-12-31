@@ -232,6 +232,14 @@ fn compare_declaration_bodies(
         return before_body != after_body;
     }
     if !sig_changed {
+        // Bodyless declarations have no implementation bytes. Layout in their displayed
+        // headers isn't a body change when both token fingerprints are available.
+        if before.as_decl().is_some_and(|d| d.body.is_none())
+            && after.as_decl().is_some_and(|d| d.body.is_none())
+            && let (Some(a), Some(b)) = (before.body_hash(), after.body_hash())
+        {
+            return a != b;
+        }
         return before.body_hash() != after.body_hash()
             || before.signature() != after.signature()
             || before.end_line().saturating_sub(before.start_line())
@@ -271,6 +279,28 @@ impl RawFileChange {
         if self.is_spec() {
             return (ImpactFileClass::Spec, Vec::new(), Vec::new());
         }
+        let current = if self.status == ImpactChangeStatus::Deleted {
+            before
+        } else {
+            after
+        };
+        // A workspace manifest can replace a source module at the same path.
+        let previous_owners = if before.has_spec
+            && let Some(path) = self.paths().0
+            && before.index.contains_file(path)
+        {
+            before
+                .bound
+                .file_components(path)
+                .into_iter()
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if current.index.is_manifest(primary) {
+            return (ImpactFileClass::NonSource, Vec::new(), previous_owners);
+        }
         if ael_langs::builtins()
             .language_for_path(Path::new(primary))
             .is_none()
@@ -280,35 +310,20 @@ impl RawFileChange {
         {
             return (ImpactFileClass::NonSource, Vec::new(), Vec::new());
         }
-        let ignored = after.config.exclude.is_ignored(primary)
-            || before.config.exclude.is_ignored(primary)
-            || after.index.role(primary) == Some(Role::Irrelevant)
-            || old_path.is_some_and(|path| before.index.role(path) == Some(Role::Irrelevant));
-        if ignored {
+        let role = current
+            .index
+            .role(primary)
+            .unwrap_or_else(|| current.index.classify_path(primary));
+        if current.config.exclude.is_ignored(primary) || role == Role::Irrelevant {
             return (ImpactFileClass::Ignored, Vec::new(), Vec::new());
         }
-        let test = after.index.role(primary) == Some(Role::Test)
-            || before.index.role(primary) == Some(Role::Test)
-            || old_path.is_some_and(|path| before.index.role(path) == Some(Role::Test))
-            || after.index.is_test_file(primary);
-        if test {
+        if role == Role::Test {
             return (ImpactFileClass::Test, Vec::new(), Vec::new());
         }
         let owners: Vec<String> = if after.has_spec {
             after
                 .bound
                 .file_components(primary)
-                .into_iter()
-                .map(ToString::to_string)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let previous_owners: Vec<String> = if before.has_spec {
-            let path = old_path.unwrap_or(primary);
-            before
-                .bound
-                .file_components(path)
                 .into_iter()
                 .map(ToString::to_string)
                 .collect()
@@ -325,16 +340,16 @@ impl RawFileChange {
 }
 
 fn pin_edge_state(
-    graph: &Graph,
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
     verifier: bool,
 ) -> PinState {
     let status = if verifier {
-        crate::drift::pin::compare_verifier_symbol_pin(graph, pin, entity, span)
+        crate::drift::pin::compare_verifier_symbol_pin(bound, pin, entity, span)
     } else {
-        crate::drift::pin::compare_code_symbol_pin(graph, pin, entity, span)
+        crate::drift::pin::compare_code_symbol_pin(bound, pin, entity, span)
     };
     status.map_or(
         PinState::Unavailable,
@@ -478,14 +493,14 @@ impl<'a> ImpactSnapshot<'a> {
                 edges.push(ImpactEvidenceEdge::new(
                     ImpactEdgeOrigin::DeclaredCode,
                     entity,
-                    Some(format!("code anchor `{file}#{}`", span.qualified)),
+                    Some(format!("code anchor `{file}#{}`", span.reference_name())),
                 ));
             }
             if verifier {
                 edges.push(ImpactEvidenceEdge::new(
                     ImpactEdgeOrigin::DeclaredVerifier,
                     entity,
-                    Some(format!("verified by `{file}#{}`", span.qualified)),
+                    Some(format!("verified by `{file}#{}`", span.reference_name())),
                 ));
             }
             if file_verifiers.contains(entity) {
@@ -495,8 +510,8 @@ impl<'a> ImpactSnapshot<'a> {
                     Some(format!("whole-file verifier (kind: file) `{file}`")),
                 ));
             }
-            let pin =
-                (code || verifier).then(|| pin_edge_state(graph, side.pin, entity, span, !code));
+            let pin = (code || verifier)
+                .then(|| pin_edge_state(side.bound, side.pin, entity, span, !code));
             direct_chains.push(ImpactEvidenceChain::for_entity(graph, entity, edges, pin));
         }
 
@@ -623,6 +638,9 @@ impl<'a> ImpactSnapshot<'a> {
                 let outcome = self.side.index.resolve_import_for_scan_outcome(imp);
                 for (dest, _route) in outcome.resolution.reachable_files(imp) {
                     let dest_file = normalize_repo_path(&dest.file).into_owned();
+                    if dest_file == file && imp.uses_canonical_names() {
+                        continue;
+                    }
                     edges
                         .entry((file.to_owned(), dest_file))
                         .or_default()
@@ -641,10 +659,7 @@ impl RawFileChange {
         before: &ImpactSnapshot<'_>,
         after: &ImpactSnapshot<'_>,
     ) -> Vec<ImpactSymbolChange> {
-        if matches!(
-            class,
-            ImpactFileClass::Spec | ImpactFileClass::NonSource | ImpactFileClass::Ignored
-        ) {
+        if matches!(class, ImpactFileClass::Spec | ImpactFileClass::Ignored) {
             return Vec::new();
         }
         let (old_file, new_file) = self.paths();
@@ -862,24 +877,34 @@ fn declared_status(
 /// Include unchanged importers whose routing or ownership may have changed.
 fn import_pairs(
     changes: &[RawFileChange],
-    file_classes: &BTreeMap<String, ImpactFileClass>,
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
     raw_paths: &[String],
+    in_scope: impl Fn(&str) -> bool,
 ) -> BTreeSet<ImportPair> {
     let mut edge_pairs = BTreeSet::new();
     let mut changed_paths = BTreeSet::new();
     for change in changes {
-        if !matches!(
-            file_classes[&change.path],
-            ImpactFileClass::Owned | ImpactFileClass::Unmodeled
-        ) {
+        // A batch edit can move a changed file into or out of production.
+        let (old, new) = change.paths();
+        let old = old.filter(|path| before.index.contains_file(path));
+        let new = new.filter(|path| after.index.contains_file(path));
+        if old.is_none() && new.is_none() {
             continue;
         }
-        let (old, new) = change.paths();
         changed_paths.extend(old);
         changed_paths.extend(new);
         edge_pairs.insert((old.map(str::to_owned), new.map(str::to_owned)));
+    }
+    // The new index cannot nominate callers that a manifest removed from production.
+    for file in before.index.parsed_files() {
+        if !changed_paths.contains(file)
+            && (matches!(after.index.role(file), Some(Role::Test | Role::Irrelevant))
+                || after.index.is_manifest(file))
+            && in_scope(file)
+        {
+            edge_pairs.insert((Some(file.to_owned()), None));
+        }
     }
     for file in after.bound.routing_and_owner_affected_files(
         (before.has_spec && after.has_spec).then_some(before.bound),
@@ -887,7 +912,9 @@ fn import_pairs(
         raw_paths,
         &changed_paths,
     ) {
-        edge_pairs.insert((Some(file.to_owned()), Some(file.to_owned())));
+        if in_scope(file) {
+            edge_pairs.insert((Some(file.to_owned()), Some(file.to_owned())));
+        }
     }
     edge_pairs
 }
@@ -974,9 +1001,20 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
         .iter()
         .flat_map(|change| std::iter::once(change.path.clone()).chain(change.old_path.clone()))
         .collect();
+    let filters: Vec<_> = paths
+        .iter()
+        .map(|path| normalize_repo_path(path.trim().trim_end_matches('/')))
+        .collect();
+    let in_scope = |file: &str| {
+        filters.is_empty()
+            || filters.iter().any(|prefix| {
+                matches!(prefix.as_ref(), "" | ".")
+                    || ael_ast::paths::slash_prefix_matches(file, prefix)
+            })
+    };
     let changes: Vec<RawFileChange> = raw_changes
         .into_iter()
-        .filter(|change| change.matches_path_filter(paths))
+        .filter(|change| in_scope(&change.path) || change.old_path.as_deref().is_some_and(in_scope))
         .collect();
     let mut file_rows = Vec::new();
     let mut file_classes = BTreeMap::new();
@@ -999,7 +1037,7 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
         before_paths.extend(old.map(str::to_owned));
         after_paths.extend(new.map(str::to_owned));
     }
-    let pairs = import_pairs(&changes, &file_classes, before, after, &raw_paths);
+    let pairs = import_pairs(&changes, before, after, &raw_paths, in_scope);
     for (old, new) in &pairs {
         before_paths.extend(old.iter().cloned());
         after_paths.extend(new.iter().cloned());

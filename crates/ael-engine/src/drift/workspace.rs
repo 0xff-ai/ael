@@ -78,7 +78,7 @@ pub(crate) enum DriftMode<'a> {
     Revisions {
         before: &'a BoundWorkspace<'a>,
         pins: RevisionPins,
-        trusted_index: &'a SymbolIndex,
+        trusted_index: Option<&'a SymbolIndex>,
     },
 }
 
@@ -115,7 +115,7 @@ impl<'a> CodeDriftComparer<'a> {
         before_bound: &'a BoundWorkspace<'a>,
         after_bound: &'a BoundWorkspace<'a>,
         pins: RevisionPins,
-        trusted_index: &'a SymbolIndex,
+        trusted_index: Option<&'a SymbolIndex>,
     ) -> Self {
         Self {
             repo_root,
@@ -126,13 +126,6 @@ impl<'a> CodeDriftComparer<'a> {
                 trusted_index,
             },
             after: after_bound,
-        }
-    }
-
-    pub(crate) const fn before_index(&self) -> &'a SymbolIndex {
-        match self.mode {
-            DriftMode::Workspace { before, .. } => before,
-            DriftMode::Revisions { before, .. } => before.index(),
         }
     }
 
@@ -150,7 +143,7 @@ impl<'a> CodeDriftComparer<'a> {
         let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
         evidence.semantic_changes().apply_check_policy(
             evidence.base,
-            self.after.graph(),
+            self.after,
             pin,
             diagnostics,
             groups,
@@ -432,6 +425,8 @@ impl<'a> BoundWorkspace<'a> {
         });
         let mut best_width = usize::MAX;
         let mut enclosing: Vec<&'a SymbolSpan> = Vec::new();
+        let inline = span.is_inline_import();
+        let members = span.import_ref().and_then(|import| import.member_scope);
         for decl in self.index().file(file) {
             if !decl.is_production() || decl.is_import() {
                 continue;
@@ -439,15 +434,28 @@ impl<'a> BoundWorkspace<'a> {
             if decl.is_module() && decl.start_line() == 1 && decl.end_line() >= max_line {
                 continue;
             }
-            if decl.start_line() < span.start_line() && span.end_line() < decl.end_line() {
-                let width = decl.end_line().saturating_sub(decl.start_line());
-                if width < best_width {
-                    best_width = width;
-                    enclosing.clear();
-                    enclosing.push(decl);
-                } else if width == best_width {
-                    enclosing.push(decl);
+            // Inline uses can share a line with their caller; a top-level require binding isn't a caller.
+            let width = if let Some(scope) = members {
+                if !scope.contains(decl.bytes) {
+                    continue;
                 }
+                0
+            } else if inline {
+                if !decl.bytes.contains(span.bytes) {
+                    continue;
+                }
+                decl.bytes.end - decl.bytes.start
+            } else if decl.start_line() < span.start_line() && span.end_line() < decl.end_line() {
+                decl.end_line() - decl.start_line()
+            } else {
+                continue;
+            };
+            if width < best_width {
+                best_width = width;
+                enclosing.clear();
+                enclosing.push(decl);
+            } else if width == best_width {
+                enclosing.push(decl);
             }
         }
         if !enclosing.is_empty() {
@@ -460,8 +468,8 @@ impl<'a> BoundWorkspace<'a> {
             }
         }
 
-        // 2. Top-level re-exports belong to the file default owners.
-        if span.is_reexport() {
+        // 2. An empty member scope or a re-export belongs to the file, not a sibling using the name.
+        if members.is_some() || span.is_reexport() {
             let defaults = self.file_default_owners(file);
             if !defaults.is_empty() {
                 return (defaults, false);
@@ -526,19 +534,19 @@ impl<'a> BoundWorkspace<'a> {
         }
     }
 
-    fn import_local_names(&self, span: &SymbolSpan) -> Option<Vec<String>> {
+    fn import_local_names(&self, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         if let Some(binding) = span.import_binding() {
             return binding
                 .local_name
                 .as_deref()
                 .filter(|name| *name != "*")
-                .map(|name| vec![name.to_owned()]);
+                .map(|name| BTreeSet::from([name.to_owned()]));
         }
         let named = self.import_named_symbols(span);
         if !named.is_empty() {
             return Some(named);
         }
-        let names: Vec<String> = self.dynamic_import_names(span)?.into_iter().collect();
+        let names = self.dynamic_import_names(span)?;
         (!names.is_empty()).then_some(names)
     }
 

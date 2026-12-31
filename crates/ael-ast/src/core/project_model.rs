@@ -2,6 +2,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use itertools::Itertools;
@@ -241,6 +242,11 @@ pub trait ProjectModel: Default + Clone + Send + Sync + 'static {
 
     fn manifests(&self) -> &'static [ManifestPattern];
 
+    /// A manifest filename can also name an ordinary source module.
+    fn accepts_manifest(&self, _path: &str, _bytes: &[u8]) -> bool {
+        true
+    }
+
     /// Additional relative manifest/config files transitively referenced by `path`.
     fn referenced_manifests(&self, _path: &RepoPath, _bytes: &[u8]) -> Vec<RepoPath> {
         Vec::new()
@@ -409,12 +415,18 @@ impl<M: ProjectModel> ModelSlot<M> {
 /// looked up with compile-time type safety via [`Self::get`].
 #[derive(Default, Clone)]
 pub struct ModelStore {
+    pub(crate) workspace_root: Option<PathBuf>,
     sources: ManifestSet,
     slots: BTreeMap<ProjectModelId, Box<dyn ModelOps>>,
     types: BTreeMap<TypeId, ProjectModelId>,
 }
 
 impl ModelStore {
+    /// Root of the checkout whose manifests are used for path classification.
+    pub fn checkout_root(&self) -> Option<&Path> {
+        self.workspace_root.as_deref()
+    }
+
     pub fn register<M: ProjectModel>(&mut self, model: M) {
         let id = model.id();
         self.types.insert(TypeId::of::<M>(), id);
@@ -447,6 +459,14 @@ impl ModelStore {
 
     pub fn matches(&self, id: ProjectModelId, path: &str) -> bool {
         self.slots.get(&id).is_some_and(|slot| slot.matches(path))
+    }
+
+    pub(crate) fn accepts_manifest(&self, id: ProjectModelId, path: &str, bytes: &[u8]) -> bool {
+        self.slots[&id].accepts_manifest(path, bytes)
+    }
+
+    pub(crate) fn has_manifest(&self, path: &str) -> bool {
+        self.sources.contains_key(path)
     }
 
     pub fn references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
@@ -528,6 +548,7 @@ trait ModelOps: Send + Sync {
     fn clone_box(&self) -> Box<dyn ModelOps>;
     fn as_any(&self) -> &dyn Any;
     fn matches(&self, path: &str) -> bool;
+    fn accepts_manifest(&self, path: &str, bytes: &[u8]) -> bool;
     fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath>;
     fn insert_manifest(&mut self, sources: &ManifestSet, path: &RepoPath) -> bool;
     fn remove_manifest(&mut self, path: &str) -> bool;
@@ -552,6 +573,9 @@ impl<M: ProjectModel> ModelOps for ModelSlot<M> {
     }
     fn matches(&self, path: &str) -> bool {
         ModelSlot::matches(self, path)
+    }
+    fn accepts_manifest(&self, path: &str, bytes: &[u8]) -> bool {
+        self.model.accepts_manifest(path, bytes)
     }
     fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
         ModelSlot::references(self, path, bytes)

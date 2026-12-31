@@ -416,6 +416,8 @@ pub struct DeclSpec<'a> {
     pub is_test_entry: bool,
     pub is_definition: bool,
     pub signature: Option<NormalizedSignature>,
+    /// A token fingerprint when the rendered header retains source formatting.
+    pub header_hash: Option<blake3::Hash>,
 }
 
 macro_rules! declaration_flags {
@@ -443,6 +445,7 @@ impl<'a> DeclSpec<'a> {
             is_test_entry: false,
             is_definition: true,
             signature: None,
+            header_hash: None,
         }
     }
 
@@ -663,11 +666,16 @@ impl<'a> SpanBuilder<'a> {
                 restricted_visibility: spec.restricted_visibility,
                 role: spec.role,
                 is_definition: spec.is_definition,
-                signature: Signature::new(spec.signature, signature_mode, || {
+                signature: Signature::new(spec.signature, signature_mode, spec.header_hash, || {
                     self.syntax.hash_contract.expect("contract hashing rule")(node, src_bytes)
                 }),
                 body: spec.body,
-                body_hash: Some(hash_ast_tokens_with_ids(node, self.source, &hash_kinds)),
+                body_hash: Some(hash_ast_tokens_with_ids(
+                    node,
+                    self.source,
+                    &hash_kinds,
+                    self.syntax,
+                )),
                 package_paths: self.package_paths.clone(),
             }),
             lang: None,
@@ -721,6 +729,7 @@ impl<'a> SpanBuilder<'a> {
                 import_ref,
                 binding,
                 role,
+                column: node.start_position().column + 1,
             }),
             lang: None,
         });
@@ -759,8 +768,16 @@ fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comment
     }
 }
 
-fn hash_ast_tokens_with_ids(node: Node<'_>, source: &str, kinds: &HashKindIds) -> String {
+fn hash_ast_tokens_with_ids(
+    node: Node<'_>,
+    source: &str,
+    kinds: &HashKindIds,
+    syntax: &crate::core::SyntaxRules,
+) -> String {
     let src = source.as_bytes();
+    if let Some(hash) = syntax.hash_body {
+        return hash(node, src).to_hex().to_string();
+    }
     let mut hasher = blake3::Hasher::new();
     node.walk_preorder(|cur| {
         let kind_id = cur.kind_id();
@@ -774,7 +791,9 @@ fn hash_ast_tokens_with_ids(node: Node<'_>, source: &str, kinds: &HashKindIds) -
         if cur.child_count() == 0 {
             let range = cur.byte_range();
             let bytes = &src[range.clone()];
-            if !bytes.is_empty() && bytes.iter().all(|&b| b > b' ' && b < 0x7f) {
+            if kinds.hidden.contains(kind_id)
+                || (!bytes.is_empty() && bytes.iter().all(|&b| b > b' ' && b < 0x7f))
+            {
                 hash_token(&mut hasher, bytes);
             } else if let Some(text) = source.get(range) {
                 for word in text.split_whitespace() {

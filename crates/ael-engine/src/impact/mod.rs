@@ -11,7 +11,7 @@ mod render;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ael_ast::{IndexConfig, SymbolIndex, normalize_repo_path};
+use ael_ast::{IndexConfig, SymbolIndex};
 use ael_model::views::ObservedImportersSummaryDto;
 use ael_model::{EntityKey, Pinfile, Workspace};
 use serde::{Deserialize, Serialize};
@@ -428,25 +428,6 @@ impl RawFileChange {
             old_path: None,
             status,
         }
-    }
-
-    pub(super) fn matches_path_filter(&self, filters: &[String]) -> bool {
-        if filters.is_empty() {
-            return true;
-        }
-        filters.iter().any(|raw| {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed == "." {
-                return true;
-            }
-            let norm = normalize_repo_path(trimmed.trim_end_matches('/'));
-            if norm.is_empty() {
-                return true;
-            }
-            std::iter::once(self.path.as_str())
-                .chain(self.old_path.as_deref())
-                .any(|path| ael_ast::paths::slash_prefix_matches(path, &norm))
-        })
     }
 
     pub(super) fn is_spec(&self) -> bool {

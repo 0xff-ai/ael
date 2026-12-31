@@ -16,8 +16,8 @@ use crate::drift::git_drift::{
     ChangedSignature, DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeKind,
     PinnedChangeStatus, changed_signature_spans,
 };
-use crate::drift::pin::{find_pinned_symbol, pin_signature};
-use crate::drift::workspace::{ForbiddenBoundary, unavailable_probe};
+use crate::drift::pin::{SignaturePinDiff, diff_pinned_signature};
+use crate::drift::workspace::{ForbiddenBoundary, MixedFileCache, unavailable_probe};
 use crate::git::{ChangedLines, DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::PINS_REL_PATH;
 
@@ -74,6 +74,7 @@ impl<'a> ChangeEvidence<'a> {
         let after = after_bound.index();
         let in_scope = |file: &str| {
             after.is_enabled_source(file)
+                && (!before.is_manifest(file) || after.role(file).is_some())
                 && after.classify_path(file) == Role::Production
                 && !ignore.is_ignored(file)
         };
@@ -261,6 +262,8 @@ impl<'a> BoundWorkspace<'a> {
     ) {
         let spans = self.index().file(file);
         let graph = self.graph();
+        let mixed = owners.len() > 1 && !self.file_all_symbol_owners(file).is_empty();
+        let mut cache = MixedFileCache::default();
         for &source in owners {
             let uses: BTreeSet<_> = graph
                 .outgoing(source)
@@ -276,6 +279,15 @@ impl<'a> BoundWorkspace<'a> {
             for span in spans.iter().filter(|span| {
                 span.is_import() && span.is_production() && span.span.intersects(lines)
             }) {
+                if mixed
+                    && span.uses_canonical_names()
+                    && !self
+                        .attribute_mixed_import(file, span, owners, &mut cache)
+                        .0
+                        .contains(source)
+                {
+                    continue;
+                }
                 for (target, precedence) in self.import_components(span) {
                     if target == source
                         || forbids.origin(target).is_some()
@@ -312,20 +324,29 @@ impl<'a> SignatureChange<'a> {
         }
     }
 
-    fn saved<'p>(&self, pin: &'p Pinfile, graph: &Graph) -> Option<&'p PinnedSignature> {
-        let entry = pin.entry_for(self.owner, graph)?;
-        find_pinned_symbol(&entry.signatures, &self.canonical, self.span).map(|(_, saved)| saved)
+    fn saved<'p>(
+        &self,
+        bound: &BoundWorkspace<'_>,
+        pin: &'p Pinfile,
+    ) -> Option<&'p PinnedSignature> {
+        let entry = pin.entry_for(self.owner, bound.graph())?;
+        bound
+            .pinned_signature(self.owner, &entry.signatures, self.span)
+            .map(|(_, saved)| saved)
     }
 
-    fn repinned(&self, pin: &Pinfile, graph: &Graph) -> bool {
-        let Some(saved) = self.saved(pin, graph) else {
+    fn repinned(&self, bound: &BoundWorkspace<'_>, pin: &Pinfile) -> bool {
+        let Some(saved) = self.saved(bound, pin) else {
             return false;
         };
         let span = self.span;
         // A legacy header cannot attest to a changed contract.
         (pin.scheme == CURRENT_PIN_SCHEME
             || span.signature_mode() == Some(ael_ast::SignatureMode::Header))
-            && *saved == pin_signature(span, pin.scheme).1
+            && matches!(
+                diff_pinned_signature(pin.scheme, saved, span),
+                SignaturePinDiff::Match
+            )
     }
 
     fn diagnostic(&self, base: &GitRev) -> Diagnostic {
@@ -362,7 +383,7 @@ impl<'a> SemanticChanges<'a> {
     pub(crate) fn apply_check_policy(
         &self,
         base: &GitRev,
-        graph: &Graph,
+        bound: &BoundWorkspace<'_>,
         pin: Option<&Pinfile>,
         diagnostics: &mut Vec<Diagnostic>,
         groups: &mut super::pin::SignatureGroups,
@@ -370,7 +391,7 @@ impl<'a> SemanticChanges<'a> {
         for change in &self.0 {
             match change {
                 SemanticChange::Signature(s)
-                    if pin.and_then(|pin| s.saved(pin, graph)).is_none() =>
+                    if pin.and_then(|pin| s.saved(bound, pin)).is_none() =>
                 {
                     groups.record((s.diagnostic(base), s.canonical.clone()), diagnostics)
                 }
@@ -382,7 +403,7 @@ impl<'a> SemanticChanges<'a> {
     pub(crate) fn apply_diff_policy(
         &self,
         base: &GitRev,
-        graph: &Graph,
+        bound: &BoundWorkspace<'_>,
         head_pin: Option<&Pinfile>,
         result: &mut DiffDriftResult,
     ) {
@@ -390,7 +411,7 @@ impl<'a> SemanticChanges<'a> {
         for change in &self.0 {
             match change {
                 SemanticChange::Signature(s)
-                    if head_pin.is_some_and(|pin| s.repinned(pin, graph)) =>
+                    if head_pin.is_some_and(|pin| s.repinned(bound, pin)) =>
                 {
                     let SignatureChange {
                         owner,
@@ -446,7 +467,7 @@ impl<'a> SemanticChanges<'a> {
                 }
                 SemanticChange::UnownedFile(diag) => findings.push((**diag).clone()),
                 SemanticChange::InvariantTouched(change) => {
-                    findings.extend(change.diagnostic(graph))
+                    findings.extend(change.diagnostic(bound.graph()))
                 }
             }
         }

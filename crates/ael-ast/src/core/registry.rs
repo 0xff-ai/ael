@@ -13,7 +13,7 @@ use crate::core::language::{FilesView, Impact, Language, LanguageDelta, ResolveC
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::SymbolKind;
 use crate::model::{LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
-use crate::query::{NodeExt, parse_tree};
+use crate::query::NodeExt;
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
 
@@ -112,6 +112,8 @@ impl CatalogSchema {
 
 pub(crate) trait LangSlot: Send + Sync {
     fn clone_box(&self) -> Box<dyn LangSlot>;
+    fn rebind(&self, file: &ParsedFile, models: &ModelStore) -> Option<ParsedFile>;
+    fn link_declarations(&self, index: &crate::SymbolIndex) -> Vec<(String, Vec<SymbolSpan>)>;
     fn insert(&mut self, file: &RepoPath, role: Role, data: &Arc<dyn Any + Send + Sync>);
     fn remove(&mut self, file: &RepoPath);
     fn invalidate(&mut self);
@@ -171,7 +173,7 @@ impl<L: Language> TypedSlot<L> {
             files: FilesView(index),
             models: &index.models,
             roots: index.source_roots().get(&id).map_or(&[], Vec::as_slice),
-            checkout_root: index.workspace_root.as_deref(),
+            checkout_root: index.models.checkout_root(),
         }
     }
 }
@@ -183,6 +185,22 @@ impl<L: Language> LangSlot for TypedSlot<L> {
             state: self.state.clone(),
             data: self.data.clone(),
         })
+    }
+
+    fn rebind(&self, file: &ParsedFile, models: &ModelStore) -> Option<ParsedFile> {
+        let extracted = self
+            .lang
+            .rebind(&file.file, models, file.data.downcast_ref()?)?;
+        Some(ParsedFile {
+            spans: bind_spans(self.lang.meta(), extracted.spans),
+            data: Arc::new(extracted.data),
+            flags: extracted.flags,
+            ..file.clone()
+        })
+    }
+
+    fn link_declarations(&self, index: &crate::SymbolIndex) -> Vec<(String, Vec<SymbolSpan>)> {
+        self.lang.link_declarations(&self.cx(index))
     }
 
     fn insert(&mut self, file: &RepoPath, role: Role, data: &Arc<dyn Any + Send + Sync>) {
@@ -380,7 +398,7 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         });
     }
     let mut parse_recovery = None;
-    let (mut spans, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
+    let (spans, data) = if let Some(tree) = lang.parse_source(path, &source) {
         let has_error = tree.root_node().has_error();
         let extracted = lang.extract(file, &source, &tree);
         flags.insert(extracted.flags);
@@ -396,23 +414,29 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         flags.insert(FileFlags::PARSE_FAILED);
         (Vec::new(), L::FileData::default())
     };
-    for span in &mut spans {
-        span.lang = Some(crate::model::SpanLanguage {
-            id: meta.id,
-            dot_anchors: meta.accepts_dot_anchor_separator,
-            collapse_variants: meta.collapse_build_variants,
-        });
-    }
     ParsedFile {
         file: file.clone(),
         language: meta.id,
         flags,
         digest: blake3::hash(bytes),
-        spans: spans.into(),
+        spans: bind_spans(meta, spans),
         issues,
         parse_recovery,
         data: Arc::new(data),
     }
+}
+
+fn bind_spans(meta: &LanguageMeta, mut spans: Vec<SymbolSpan>) -> Arc<[SymbolSpan]> {
+    for span in &mut spans {
+        span.lang = Some(crate::model::SpanLanguage {
+            id: meta.id,
+            dot_anchors: meta.accepts_dot_anchor_separator,
+            collapse_variants: meta.collapse_build_variants,
+            canonical_references: meta.capabilities.imports
+                == crate::ImportSupport::CanonicalReferences,
+        });
+    }
+    spans.into()
 }
 
 fn parse_recovery_summary(

@@ -5,12 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
-use ael_ast::{
-    IgnoreFilter, IndexConfig, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines,
-};
+use ael_ast::{IgnoreFilter, IndexConfig, SymbolKind, SymbolSpan, symbols_touching_lines};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
-    SourceLoc, VerifierRef,
+    SourceLoc, SymbolRef, VerifierRef,
 };
 use anyhow::Result;
 use itertools::Itertools as _;
@@ -18,9 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::pin::{
-    SignaturePinDiff, VerifierFilePinDiff, VerifierSymbolPinDiff, ast_pin_scheme, diff_pinned_file,
-    diff_pinned_signature, diff_pinned_verifier_symbol, find_pinned_symbol, matched_live_symbol,
-    pin_file, pin_targets,
+    PinnedInFile, SignaturePinDiff, VerifierFilePinDiff, VerifierSymbolPinDiff, ast_pin_scheme,
+    diff_pinned_file, diff_pinned_signature, diff_pinned_verifier_symbol, find_bound_pin, pin_file,
+    pin_targets, symbol_pin_key,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
@@ -280,8 +278,107 @@ fn resolve_base_to_head_entities(
     map
 }
 
+enum PinBinding<'a> {
+    Live {
+        span: &'a SymbolSpan,
+        replaced: bool,
+    },
+    Missing,
+    Removed,
+}
+
+// Match both code and verifiers by identity before considering a retained short
+// binding. A rename needs a fresh pin, not one borrowed from a surviving declaration.
+fn match_bindings<'a, 'p, V: PinnedInFile>(
+    base: &'p BTreeMap<String, V>,
+    names: &'p BTreeMap<String, String>,
+    head: Option<&BTreeMap<String, V>>,
+    bindings: impl Iterator<Item = (&'a SymbolRef, Option<&'a SymbolSpan>)>,
+    before: impl Fn(&SymbolRef) -> AnchorResolution<'a>,
+    original_pin: impl Fn(&SymbolSpan) -> Option<&'p String>,
+    was_bound: impl Fn(&SymbolRef) -> bool,
+) -> impl Iterator<Item = (&'p String, &'p V, PinBinding<'a>)> {
+    let bindings: Vec<_> = bindings.collect();
+    let live: BTreeMap<_, _> = bindings
+        .iter()
+        .filter_map(|(_, span)| span.map(|s| (symbol_pin_key(s), s)))
+        .collect();
+    let mut replacements = BTreeSet::new();
+    base.iter().map(move |(key, saved)| {
+        let bound_pin = |span| find_bound_pin(base, span, live.values().copied());
+        let matched = live.get(key.as_str()).copied().or_else(|| {
+            live.values()
+                .copied()
+                .filter(|span| bound_pin(span).is_some_and(|(name, _)| name == key))
+                .exactly_one()
+                .ok()
+        });
+        if let Some(span) = matched {
+            return (
+                key,
+                saved,
+                PinBinding::Live {
+                    span,
+                    replaced: false,
+                },
+            );
+        }
+        let repinned = |span: &SymbolSpan| {
+            head.is_some_and(|pins| {
+                !pins.contains_key(key) && pins.contains_key(symbol_pin_key(span).as_ref())
+            })
+        };
+        let mut retained = false;
+        let replacement = bindings
+            .iter()
+            .filter_map(|(sym, resolution)| {
+                // Even the base declaration can have moved or changed modules since its last pin.
+                let previous = match before(sym) {
+                    AnchorResolution::Unique(span) => original_pin(span),
+                    _ => None,
+                }
+                .or_else(|| names.get(&sym.name));
+                if !previous.map_or_else(
+                    || saved.source_symbol(key).is_none() && sym.matches_canonical(key),
+                    |p| p == key,
+                ) {
+                    return None;
+                }
+                // A shortened binding can now select a survivor that has its own pin.
+                // Resolving a new spelling in the base doesn't make it a retained binding.
+                if let Some(span) = resolution
+                    && (bound_pin(span).is_some_and(|(other, _)| other != key)
+                        || replacements.contains(&symbol_pin_key(span)))
+                    && (previous.is_none() || repinned(span) || !was_bound(sym))
+                {
+                    return None;
+                }
+                retained = true;
+                *resolution
+            })
+            .unique_by(|span| symbol_pin_key(span))
+            .exactly_one()
+            .ok();
+        let binding = if !retained {
+            PinBinding::Removed
+        } else if let Some(span) = replacement
+            && repinned(span)
+            && bound_pin(span).is_none()
+            && replacements.insert(symbol_pin_key(span))
+        {
+            PinBinding::Live {
+                span,
+                replaced: true,
+            }
+        } else {
+            PinBinding::Missing
+        };
+        (key, saved, binding)
+    })
+}
 struct BaseEntityReview<'a> {
     comparer: &'a CodeDriftComparer<'a>,
+    before: &'a BoundWorkspace<'a>,
     head: &'a DiffTarget,
     git: GitRepo<'a>,
     base_key: &'a EntityKey,
@@ -339,35 +436,36 @@ impl<'a> BaseEntityReview<'a> {
 
     /// The base declaration a pinned signature was taken from, when exactly one matches.
     fn base_span(&self, name: &str, file: &str, after: &SymbolSpan) -> Option<&'a SymbolSpan> {
-        self.comparer
-            .before_index()
+        self.before
+            .index()
             .file(file)
             .iter()
-            .filter(|span| span.kind() == after.kind() && span.canonical_name() == name)
+            .filter(|span| span.kind() == after.kind() && symbol_pin_key(span) == name)
             .exactly_one()
             .ok()
     }
 
     fn check_signatures(&self, out: &mut DiffDriftResult) {
         let after_bound = self.comparer.after;
-        let after_graph = after_bound.graph();
-        let anchors: Vec<_> = after_graph
-            .symbol_refs(&self.display_key)
-            .into_iter()
-            .filter_map(
-                |sym| match after_bound.resolve_symbol_for(&self.display_key, sym).0 {
-                    AnchorResolution::Unique(span) => Some(span),
-                    _ => None,
-                },
-            )
-            .collect();
-        for (name, saved) in &self.base_entry.signatures {
-            let Some(span) = matched_live_symbol(&anchors, name, &saved.file) else {
-                if after_graph
-                    .symbol_refs(&self.display_key)
-                    .into_iter()
-                    .any(|sym| sym.matches_canonical(name))
-                {
+        for (name, saved, binding) in match_bindings(
+            &self.base_entry.signatures,
+            &self.base_entry.signature_bindings,
+            self.head_pinned_entry.map(|e| &e.signatures),
+            after_bound.signature_bindings(&self.display_key),
+            |sym| self.before.resolve_symbol_for(self.base_key, sym).0,
+            |span| {
+                self.before
+                    .pinned_signature(self.base_key, &self.base_entry.signatures, span)
+                    .map(|(key, _)| key)
+            },
+            |sym| {
+                self.before
+                    .signature_bindings(self.base_key)
+                    .any(|(old, _)| old.name == sym.name)
+            },
+        ) {
+            let PinBinding::Live { span, replaced } = binding else {
+                if matches!(binding, PinBinding::Missing) {
                     out.groups.signatures.record(
                         (
                             Diagnostic::new(
@@ -395,10 +493,12 @@ impl<'a> BaseEntityReview<'a> {
                 }
                 continue;
             };
-            if !matches!(
-                diff_pinned_signature(self.base_scheme, saved, span),
-                SignaturePinDiff::Match
-            ) {
+            if replaced
+                || !matches!(
+                    diff_pinned_signature(self.base_scheme, saved, span),
+                    SignaturePinDiff::Match
+                )
+            {
                 let before = saved.signature_text.as_deref().or_else(|| {
                     self.base_span(name, &saved.file, span)
                         .and_then(SymbolSpan::signature)
@@ -412,7 +512,7 @@ impl<'a> BaseEntityReview<'a> {
                 ));
                 SemanticChanges::single(change).apply_diff_policy(
                     self.comparer.base,
-                    after_graph,
+                    after_bound,
                     self.head_pin,
                     out,
                 );
@@ -421,33 +521,45 @@ impl<'a> BaseEntityReview<'a> {
     }
 
     fn check_verifier_symbols(&self, out: &mut DiffDriftResult) {
-        let after_bound = self.comparer.after;
-        let resolved: Vec<_> = self
-            .head_check_refs
-            .iter()
-            .filter_map(|c| match c {
-                VerifierRef::Symbol(sym) => match after_bound.resolve_verification_symbol(sym).0 {
-                    AnchorResolution::Unique(span) => Some(span),
-                    _ => None,
-                },
+        let bindings = self
+            .comparer
+            .after
+            .verifier_bindings(&self.display_key)
+            .filter_map(|(c, span)| match c {
+                VerifierRef::Symbol(sym) => Some((sym, span)),
                 _ => None,
-            })
-            .collect();
-        for (base_canonical, base_sym) in &self.base_entry.verifier_symbols {
-            if let Some(span) = matched_live_symbol(&resolved, base_canonical, &base_sym.file) {
-                if matches!(
-                    diff_pinned_verifier_symbol(self.base_scheme, base_sym, span),
-                    VerifierSymbolPinDiff::Match | VerifierSymbolPinDiff::UnverifiableBody
-                ) {
+            });
+        for (base_canonical, base_sym, binding) in match_bindings(
+            &self.base_entry.verifier_symbols,
+            &self.base_entry.verifier_bindings,
+            self.head_pinned_entry.map(|e| &e.verifier_symbols),
+            bindings,
+            |sym| self.before.resolve_verification_symbol(sym).0,
+            |span| {
+                self.before
+                    .pinned_verifier(self.base_key, &self.base_entry.verifier_symbols, span)
+                    .map(|(key, _)| key)
+            },
+            |sym| {
+                self.before
+                    .verifier_bindings(self.base_key)
+                    .any(|(old, _)| matches!(old, VerifierRef::Symbol(old) if old.name == sym.name))
+            },
+        ) {
+            if let PinBinding::Live { span, replaced } = binding {
+                if !replaced
+                    && matches!(
+                        diff_pinned_verifier_symbol(self.base_scheme, base_sym, span),
+                        VerifierSymbolPinDiff::Match | VerifierSymbolPinDiff::UnverifiableBody
+                    )
+                {
                     // Unchanged or clean restoration to the base pin fingerprint.
                     continue;
                 }
                 let live_canonical = span.canonical_name();
-                let head_pinned_sym = self.head_pinned_entry.and_then(|e| {
-                    find_pinned_symbol(&e.verifier_symbols, live_canonical.as_ref(), span)
-                        .map(|(_, sym)| sym)
-                        .or_else(|| e.verifier_symbols.get(base_canonical))
-                });
+                let head_pinned_sym = self
+                    .head_pinned_entry
+                    .and_then(|e| e.verifier_symbols.get(symbol_pin_key(span).as_ref()));
                 let verified_repin =
                     self.head_pin
                         .zip(head_pinned_sym)
@@ -487,14 +599,7 @@ impl<'a> BaseEntityReview<'a> {
                 continue;
             }
 
-            let still_bound = self.head_check_refs.iter().any(|c| {
-                matches!(
-                    c,
-                    VerifierRef::Symbol(sym)
-                        if sym.matches_canonical(base_canonical)
-                )
-            });
-            if still_bound {
+            if matches!(binding, PinBinding::Missing) {
                 self.push_error(
                     out,
                     Rule::DriftVerifierModified,
@@ -584,15 +689,15 @@ impl CodeDriftComparer<'_> {
     fn evaluate_base_pinned_items(
         &self,
         head: &DiffTarget,
-        before_graph: &Graph,
+        before: &BoundWorkspace<'_>,
         base_pin: &Pinfile,
         head_pin: Option<&Pinfile>,
         out: &mut DiffDriftResult,
     ) -> Result<()> {
         let after_graph = self.after.graph();
         let git = GitRepo::new(self.repo_root);
-        let base_to_head = resolve_base_to_head_entities(before_graph, after_graph);
-        let legacy_base = base_pin.owner_qualified_keys(before_graph);
+        let base_to_head = resolve_base_to_head_entities(before.graph(), after_graph);
+        let legacy_base = base_pin.owner_qualified_keys(before.graph());
 
         for (base_key, base_entry) in &base_pin.entities {
             let canonical_base = legacy_base.get(base_key).unwrap_or(base_key);
@@ -604,6 +709,7 @@ impl CodeDriftComparer<'_> {
             });
             let review = BaseEntityReview {
                 comparer: self,
+                before,
                 head,
                 git,
                 base_key: canonical_base,
@@ -717,17 +823,15 @@ impl CodeDriftComparer<'_> {
     /// Reconstruct the trusted tree with its original production role.
     fn migration_projection(
         &self,
-        before_graph: &Graph,
-        trusted_index: &SymbolIndex,
+        trusted: &BoundWorkspace<'_>,
         head: &DiffTarget,
         base: &Pinfile,
         next: &Pinfile,
     ) -> Result<Option<Pinfile>> {
         let git = GitRepo::new(self.repo_root);
-        let trusted = BoundWorkspace::in_memory(before_graph, trusted_index);
         let revision = DiffTarget::Revision(self.base.clone());
         Ok((next.scheme == CURRENT_PIN_SCHEME
-            && matches_projection(&trusted, git, &revision, base)?
+            && matches_projection(trusted, git, &revision, base)?
             && matches_projection(self.after, git, head, next)?)
         .then(|| trusted.reproject_pins(base, CURRENT_PIN_SCHEME)))
     }
@@ -752,10 +856,11 @@ impl CodeDriftComparer<'_> {
         else {
             unreachable!("revision diff requires two bound revisions")
         };
+        let original = trusted_index.map(|index| BoundWorkspace::in_memory(before_graph, index));
+        let trusted = original.as_ref().unwrap_or(before_bound);
         let head_pin = pins.head.as_ref();
         let projection = if let Some((base, next)) = pins.migration() {
-            let projected =
-                self.migration_projection(before_graph, trusted_index, head, base, next)?;
+            let projected = self.migration_projection(trusted, head, base, next)?;
             match &projected {
                 Some(pin) if pin != next => review_migration(pin, next, &mut result.pinned_changes),
                 Some(_) => {}
@@ -770,14 +875,14 @@ impl CodeDriftComparer<'_> {
         };
         let base_pin = projection.as_ref().or(pins.base.as_ref());
         if let Some(base_pin) = base_pin {
-            self.evaluate_base_pinned_items(head, before_graph, base_pin, head_pin, &mut result)?;
+            self.evaluate_base_pinned_items(head, trusted, base_pin, head_pin, &mut result)?;
         }
 
         let evidence =
             ChangeEvidence::for_revisions(git, self.base, before_bound, self.after, ignore, head)?;
         evidence.semantic_changes().apply_diff_policy(
             evidence.base,
-            self.after.graph(),
+            self.after,
             head_pin,
             &mut result,
         );
@@ -785,7 +890,11 @@ impl CodeDriftComparer<'_> {
         let mut signatures = BTreeSet::new();
         result.pinned_changes.retain(|change| {
             change.kind != PinnedChangeKind::Signature
-                || signatures.insert((change.entity.clone(), change.target.clone()))
+                || signatures.insert((
+                    change.entity.clone(),
+                    change.target.clone(),
+                    change.file.clone(),
+                ))
         });
         result.changed_files = evidence.changed_files.raw;
         Ok(result)

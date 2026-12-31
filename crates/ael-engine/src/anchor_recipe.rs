@@ -499,6 +499,9 @@ fn resolve_target<'a>(
         (None, Some(name)) => exact_symbol_matches(index, name).collect(),
         (None, None) => unreachable!(),
     };
+    if let Some(name) = name {
+        SymbolSpan::prefer_anchors(&mut decls, name);
+    }
     rank_declarations(&mut decls, name);
     if file.is_none() {
         decls.dedup_by_key(|s| declaration_key(s));

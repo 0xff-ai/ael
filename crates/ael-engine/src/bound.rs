@@ -18,6 +18,7 @@ use ael_model::views::contract::{FileBindings, SymbolBindings};
 use ael_model::{
     CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, PinnedEntity, SymbolRef, VerifierRef,
 };
+use itertools::Itertools as _;
 
 use crate::anchor_recipe::{AnchorBindingKind, BoundByEntry};
 use crate::drift::CoverageSummary;
@@ -486,19 +487,31 @@ impl<'a> BoundWorkspace<'a> {
                 .parsed_files()
                 .filter(|file| {
                     before_bound.file_components(file) != self.file_components(file)
-                        || before_bound.primary_file_components(file)
-                            != self.primary_file_components(file)
+                        || before_bound.file_default_owners(file) != self.file_default_owners(file)
+                        || before_bound.symbol_claims.get(*file) != self.symbol_claims.get(*file)
                 })
                 .collect();
-            if !changed_owners.is_empty() {
+            // An external package has no target file whose ownership could change.
+            let old: BTreeSet<_> = before_bound.external_bindings().collect();
+            let new: BTreeSet<_> = self.external_bindings().collect();
+            let changed_packages: BTreeSet<_> = old
+                .symmetric_difference(&new)
+                .map(|(_, name)| *name)
+                .collect();
+            if !changed_owners.is_empty() || !changed_packages.is_empty() {
                 for file in self.index.parsed_files() {
                     if already_changed.contains(file) || affected.contains(file) {
                         continue;
                     }
                     if changed_owners.contains(file)
                         || self.index.file_imports(file).any(|imp| {
-                            self.index.resolve_import(imp).files.iter().any(|target| {
+                            let resolved = self.index.resolve_import(imp);
+                            resolved.files.iter().any(|target| {
                                 changed_owners.contains(normalize_repo_path(&target.file).as_ref())
+                            }) || resolved.external.iter().any(|target| {
+                                changed_packages
+                                    .iter()
+                                    .any(|name| target.import.matches_declared(name))
                             })
                         })
                     {
@@ -1011,18 +1024,14 @@ impl<'a> BoundWorkspace<'a> {
             entries.insert(BoundByEntry {
                 entity: entity.clone(),
                 kind: AnchorBindingKind::Code,
-                pin_state: crate::drift::pin::compare_code_symbol_pin(
-                    self.graph, pin, entity, span,
-                ),
+                pin_state: crate::drift::pin::compare_code_symbol_pin(self, pin, entity, span),
             });
         }
         for entity in rb.verifier_by_span.get(&key).into_iter().flatten() {
             entries.insert(BoundByEntry {
                 entity: entity.clone(),
                 kind: AnchorBindingKind::Verifier,
-                pin_state: crate::drift::pin::compare_verifier_symbol_pin(
-                    self.graph, pin, entity, span,
-                ),
+                pin_state: crate::drift::pin::compare_verifier_symbol_pin(self, pin, entity, span),
             });
         }
         entries.into_iter().collect()
@@ -1387,7 +1396,7 @@ impl<'a> BoundWorkspace<'a> {
                 if !outer.contains_member(span) {
                     continue;
                 }
-                let width = outer.end_line().saturating_sub(outer.start_line());
+                let width = outer.bytes.end - outer.bytes.start;
                 match &mut inherited {
                     Some((best, set)) if width < *best => {
                         *best = width;
@@ -1497,9 +1506,20 @@ impl<'a> BoundWorkspace<'a> {
             resolution.files.push(target);
         }
 
-        let named_symbols = self.import_named_symbols(span);
+        // Canonical uses can name a method and its type in different files.
+        let canonical = span.uses_canonical_names();
+        let fallback = if canonical {
+            BTreeSet::new()
+        } else {
+            self.import_named_symbols(span)
+        };
         let mut components = self.project_external_imports(&resolution.external);
         for target in resolution.files {
+            let named_symbols = resolution
+                .names
+                .get(&target.file)
+                .filter(|_| canonical)
+                .unwrap_or(&fallback);
             let norm = normalize_repo_path(&target.file);
             let route = target.via_reexport.map(|hop| ReexportRoute {
                 reexport_file: hop.file,
@@ -1512,13 +1532,19 @@ impl<'a> BoundWorkspace<'a> {
             if !symbol_owners.is_empty() && !named_symbols.is_empty() {
                 let mut unresolved = false;
                 let mut owner_hit = false;
-                for name in &named_symbols {
+                for name in named_symbols {
                     let matches: Vec<&SymbolSpan> = self
                         .index
                         .file(norm.as_ref())
                         .iter()
                         .filter(|decl| decl.as_decl().is_some())
-                        .filter(|decl| declaration_matches_symbol(decl, name))
+                        .filter(|decl| {
+                            if canonical {
+                                decl.canonical_name_eq(name)
+                            } else {
+                                declaration_matches_symbol(decl, name)
+                            }
+                        })
                         .collect();
                     if matches.is_empty() {
                         unresolved = true;
@@ -1578,9 +1604,9 @@ impl<'a> BoundWorkspace<'a> {
         self.index.import_names(span)
     }
 
-    pub(crate) fn import_named_symbols(&self, span: &SymbolSpan) -> Vec<String> {
+    pub(crate) fn import_named_symbols(&self, span: &SymbolSpan) -> BTreeSet<String> {
         let Some(import) = span.import_ref() else {
-            return Vec::new();
+            return BTreeSet::new();
         };
         if !import.named_symbols.is_empty() {
             return import
@@ -1592,9 +1618,9 @@ impl<'a> BoundWorkspace<'a> {
         if import.display_module.is_some()
             && let Some(names) = self.dynamic_import_names(span)
         {
-            return names.into_iter().collect();
+            return names;
         }
-        Vec::new()
+        BTreeSet::new()
     }
 
     fn add_import_owners(
@@ -1622,25 +1648,36 @@ impl<'a> BoundWorkspace<'a> {
         added
     }
 
+    fn external_bindings(&self) -> impl Iterator<Item = (&'a EntityKey, &'a str)> {
+        self.graph
+            .entities
+            .values()
+            .filter(|entity| {
+                entity
+                    .as_component()
+                    .is_some_and(|component| component.external)
+            })
+            .flat_map(|entity| {
+                let packages = self
+                    .graph
+                    .impl_bindings
+                    .get(&entity.key)
+                    .into_iter()
+                    .flat_map(ael_model::MergedImplBinding::package_refs)
+                    .map(|package| package.name.as_str());
+                std::iter::once(entity.key.id.as_str())
+                    .chain(packages)
+                    .map(move |name| (&entity.key, name))
+            })
+    }
+
     pub(crate) fn external_components(
         &self,
         import: &ExternalImport,
     ) -> impl Iterator<Item = &'a EntityKey> {
-        self.graph
-            .entities
-            .values()
-            .filter(move |entity| {
-                entity
-                    .as_component()
-                    .is_some_and(|component| component.external)
-                    && (import.matches_declared(entity.key.id.as_str())
-                        || self
-                            .graph
-                            .packages(&entity.key)
-                            .iter()
-                            .any(|package| import.matches_declared(package.name.as_str())))
-            })
-            .map(|entity| &entity.key)
+        self.external_bindings()
+            .filter_map(move |(key, name)| import.matches_declared(name).then_some(key))
+            .dedup()
     }
 
     pub(crate) fn project_external_imports<'b>(

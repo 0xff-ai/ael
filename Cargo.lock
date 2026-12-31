@@ -136,6 +136,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ael-lang-blood"
+version = "0.3.0"
+dependencies = [
+ "ael-ast",
+ "blake3",
+ "fcg-tree-sitter-blood",
+ "petgraph 0.8.3",
+ "serde",
+ "tree-sitter",
+]
+
+[[package]]
 name = "ael-lang-c"
 version = "0.3.0"
 dependencies = [
@@ -275,6 +287,7 @@ name = "ael-langs"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-lang-blood",
  "ael-lang-c",
  "ael-lang-csharp",
  "ael-lang-cuda",
@@ -1580,6 +1593,16 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "fcg-tree-sitter-blood"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "661873901a1b7e1c511d613d6a524cc2c09baa11be62d2388768a2bbc70c8c6a"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "filetime"

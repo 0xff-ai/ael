@@ -51,6 +51,7 @@ ael.Component("ael_langs") {
     preserves = [ref.Invariant("language_pack_isolation")]
     uses = [
         ref.Component("ael_ast")
+        ref.Component("ael_lang_blood")
         ref.Component("ael_lang_c")
         ref.Component("ael_lang_csharp")
         ref.Component("ael_lang_gdscript")
@@ -75,6 +76,7 @@ ael.Component("ael_langs") {
 }
 
 _lang_packs = [
+    ref.Component("ael_lang_blood")
     ref.Component("ael_lang_c")
     ref.Component("ael_lang_cuda")
     ref.Component("ael_lang_csharp")
@@ -105,6 +107,15 @@ ael.Component("ael_project_npm") {
         ref.Extern("tree_sitter", per = ref.Decision("isolated_language_packs"))
     ]
     binds = [impl.Bind {code = [impl.Glob("crates/ael-project-npm/**")]}]
+}
+
+ael.Component("ael_lang_blood") {
+    title = "Blood language pack"
+    statement = "Indexes Blood declarations and named tests by namespace and resolves qualified references to code and package dependencies."
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_blood"), [ref.Component("ael_project_npm")])
+    binds = [impl.Bind {code = [impl.Glob("crates/ael-lang-blood/**")]}]
 }
 
 ael.Component("ael_lang_c") {
@@ -455,7 +466,7 @@ ael.Extern("tree_sitter") {
     statement = "Parses supported languages into syntax trees for the native source index."
     binds = [
         impl.Bind {
-            code = [impl.Package("tree-sitter"), impl.Package("tree-sitter-c"), impl.Package("tree-sitter-cuda"), impl.Package("tree-sitter-c-sharp"), impl.Package("tree-sitter-gdscript"), impl.Package("tree-sitter-go"), impl.Package("tree-sitter-java"), impl.Package("tree-sitter-luau"), impl.Package("tree-sitter-python"), impl.Package("tree-sitter-rust"), impl.Package("tree-sitter-solidity"), impl.Package("tree-sitter-typescript")]
+            code = [impl.Package("tree-sitter"), impl.Package("fcg-tree-sitter-blood"), impl.Package("tree-sitter-c"), impl.Package("tree-sitter-cuda"), impl.Package("tree-sitter-c-sharp"), impl.Package("tree-sitter-gdscript"), impl.Package("tree-sitter-go"), impl.Package("tree-sitter-java"), impl.Package("tree-sitter-luau"), impl.Package("tree-sitter-python"), impl.Package("tree-sitter-rust"), impl.Package("tree-sitter-solidity"), impl.Package("tree-sitter-typescript")]
         }
     ]
 }

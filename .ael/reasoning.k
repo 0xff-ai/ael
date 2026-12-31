@@ -19,6 +19,7 @@ ael.Decision("isolated_language_packs") {
     rationale = "Crate-level isolation lets contributors edit one language grammar or ecosystem manifest parser with compiler-enforced boundaries and standalone tests."
     affects = [
         ref.Component("ael_ast"), ref.Component("ael_langs"), ref.Component("ael_project_npm")
+        ref.Component("ael_lang_blood")
         ref.Component("ael_lang_c"), ref.Component("ael_lang_cuda"), ref.Component("ael_lang_csharp"), ref.Component("ael_lang_gdscript"), ref.Component("ael_lang_go"), ref.Component("ael_lang_java"), ref.Component("ael_lang_luau")
         ref.Component("ael_lang_python"), ref.Component("ael_lang_rust")
         ref.Component("ael_lang_solidity"), ref.Component("ael_lang_typescript")

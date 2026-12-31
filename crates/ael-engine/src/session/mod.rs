@@ -1060,14 +1060,13 @@ impl Engine {
             .map_err(|err| pin_input_error(err, EngineError::Git))?;
         let (base_config, base_config_diags) =
             build_base_index_config(base_workspace, head_config.exclude.clone());
-        // Migration proof must reconstruct the original production role, including
-        // declarations the head intentionally moved out of scope.
-        let trusted_config = (pins.migration().is_some()
-            && (base_workspace.settings.ignore != target.settings.ignore
-                || base_config.languages() != head_config.languages()))
-        .then(|| {
-            base_config.with_exclude(IgnoreFilter::new(base_workspace.settings.ignore.clone()))
-        });
+        // Resolve pins in their original scope. A head-only namesake can change
+        // the meaning of a short binding in the comparison index.
+        let trusted_config = (pins.base.is_some()
+            && base_workspace.settings.ignore != target.settings.ignore)
+            .then(|| {
+                base_config.with_exclude(IgnoreFilter::new(base_workspace.settings.ignore.clone()))
+            });
         if let Some(config) = &trusted_config {
             self.git_cache
                 .ensure_index(&self.config.repo_root, &base_oid, config)
@@ -1134,7 +1133,7 @@ impl Engine {
                 self.live.snapshot(),
             ),
         };
-        let trusted_index = trusted_config.as_ref().map_or(before_index, |config| {
+        let trusted_index = trusted_config.as_ref().map(|config| {
             self.git_cache
                 .index(&base_oid, config)
                 .expect("trusted index loaded")
@@ -2236,6 +2235,20 @@ impl PinDelta {
                 entity,
                 old.map(|e| &e.verifier_files),
                 new.map(|e| &e.verifier_files),
+                PartialEq::ne,
+            );
+            delta.record_map_changes(
+                "signature binding",
+                entity,
+                old.map(|e| &e.signature_bindings),
+                new.map(|e| &e.signature_bindings),
+                PartialEq::ne,
+            );
+            delta.record_map_changes(
+                "verifier binding",
+                entity,
+                old.map(|e| &e.verifier_bindings),
+                new.map(|e| &e.verifier_bindings),
                 PartialEq::ne,
             );
         }

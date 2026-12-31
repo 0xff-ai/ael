@@ -18,6 +18,8 @@ pub enum ImportSupport {
     None,
     File,
     Symbol,
+    /// Exact canonical references, including same-file uses and inline tests.
+    CanonicalReferences,
     SymbolReexport,
     TransitiveInclude,
 }
@@ -48,7 +50,9 @@ impl LanguageCapabilities {
     pub const fn symbol_level_imports(self) -> bool {
         matches!(
             self.imports,
-            ImportSupport::Symbol | ImportSupport::SymbolReexport
+            ImportSupport::Symbol
+                | ImportSupport::CanonicalReferences
+                | ImportSupport::SymbolReexport
         )
     }
 
@@ -215,6 +219,10 @@ pub struct ByteSpan {
 }
 
 impl ByteSpan {
+    pub const fn contains(self, inner: Self) -> bool {
+        self.start <= inner.start && inner.end <= self.end
+    }
+
     #[must_use]
     pub const fn new(start: usize, end: usize) -> Self {
         let end = if end < start { start } else { end };
@@ -428,6 +436,12 @@ impl SchemeHashes {
 pub struct NormalizedSignature(String);
 
 impl NormalizedSignature {
+    /// Keep pack-normalized syntax without collapsing whitespace inside literal tokens.
+    #[must_use]
+    pub fn from_normalized(text: String) -> Self {
+        Self(text)
+    }
+
     #[must_use]
     pub fn new(raw: &str) -> Self {
         let collapsed = crate::query::normalize_whitespace(raw);
@@ -509,18 +523,21 @@ impl Signature {
     pub(crate) fn new(
         text: Option<NormalizedSignature>,
         mode: SignatureMode,
+        header_hash: Option<blake3::Hash>,
         contract: impl FnOnce() -> blake3::Hash,
     ) -> Self {
         let contract_override = (mode != SignatureMode::Header).then(contract);
-        Self::from_hash(text, mode, contract_override)
+        Self::from_hash(text, mode, header_hash, contract_override)
     }
 
     fn from_hash(
         text: Option<NormalizedSignature>,
         mode: SignatureMode,
+        header_hash: Option<blake3::Hash>,
         contract_override: Option<blake3::Hash>,
     ) -> Self {
-        let legacy = text.as_ref().map(|text| blake3::hash(text.as_bytes()));
+        let legacy =
+            header_hash.or_else(|| text.as_ref().map(|text| blake3::hash(text.as_bytes())));
         Self {
             text,
             mode,
@@ -534,7 +551,7 @@ impl Signature {
 
 impl DeclDetails {
     pub fn replace_header(&mut self, text: Option<NormalizedSignature>) {
-        self.signature = Signature::from_hash(text, SignatureMode::Header, None);
+        self.signature = Signature::from_hash(text, SignatureMode::Header, None, None);
     }
 }
 
@@ -655,7 +672,7 @@ pub struct ImportResolution {
     pub mappings: BTreeSet<MappingProvenance>,
     pub files: Vec<ResolvedImportTarget>,
     pub external: Vec<ResolvedExternalImport>,
-    /// Qualified declarations selected by the import in each file. A file missing
+    /// Qualified declarations (canonical for `CanonicalReferences`) selected in each file. A file missing
     /// here can supply any name: a star import, a dot import, a module object used whole, or a
     /// language that does not track names.
     pub names: BTreeMap<String, BTreeSet<String>>,
@@ -759,6 +776,7 @@ pub struct ImportDetails {
     pub import_ref: ImportRef,
     pub binding: Option<ImportBinding>,
     pub role: Role,
+    pub column: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -773,6 +791,7 @@ pub(crate) struct SpanLanguage {
     pub id: LanguageId,
     pub dot_anchors: bool,
     pub collapse_variants: bool,
+    pub canonical_references: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -812,11 +831,11 @@ impl SymbolSpan {
             .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
     }
 
-    /// True when `inner` lies strictly inside `self`'s lines in the same file with a distinct name.
+    /// True when `inner` is a distinct declaration nested inside `self`, even on one line.
     pub fn contains_member(&self, inner: &Self) -> bool {
         self.file == inner.file
-            && self.start_line() < inner.start_line()
-            && inner.end_line() < self.end_line()
+            && self.bytes.start < inner.bytes.start
+            && inner.bytes.end < self.bytes.end
             && self.canonical_name() != inner.canonical_name()
     }
 
@@ -994,6 +1013,21 @@ impl SymbolSpan {
             .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::INLINE))
     }
 
+    pub fn uses_canonical_names(&self) -> bool {
+        self.lang.is_some_and(|lang| lang.canonical_references)
+    }
+
+    /// Name for file-scoped reports. A single file may contain multiple namespaces.
+    pub fn reference_name(&self) -> &str {
+        if self.uses_canonical_names()
+            && let Some(decl) = self.as_decl()
+        {
+            &decl.canonical
+        } else {
+            &self.qualified
+        }
+    }
+
     pub fn is_verifier_eligible(&self) -> bool {
         self.as_decl().is_some_and(|decl| decl.verifier_eligible)
     }
@@ -1023,6 +1057,38 @@ impl SymbolSpan {
         self.canonical_name() == candidate
     }
 
+    /// An exact anchor outranks a namespace suffix for packs with canonical references.
+    pub fn matches_canonical_anchor(&self, candidate: &str) -> bool {
+        self.canonical_name_eq(candidate)
+            || (self.uses_canonical_names()
+                && self.accepts_dot_anchor_separator()
+                && candidate.contains('.')
+                && eq_with_dot_alias(&self.canonical_name(), candidate))
+    }
+
+    /// Apply the same precedence to bindings and read targets, after scoping.
+    pub fn prefer_anchors(matches: &mut Vec<&Self>, name: &str) {
+        if matches.len() < 2 {
+            return;
+        }
+        let direct = matches.iter().any(|s| s.matches_anchor(name));
+        if direct {
+            matches.retain(|s| s.matches_anchor(name) || !s.matches_package_anchor(name));
+        }
+        if matches.len() > 1 && matches.iter().all(|s| s.uses_canonical_names()) {
+            let exact = |s: &&Self| {
+                if direct {
+                    s.matches_canonical_anchor(name)
+                } else {
+                    eq_with_dot_alias(&s.source_anchor(), name)
+                }
+            };
+            if matches.iter().any(exact) {
+                matches.retain(exact);
+            }
+        }
+    }
+
     /// All `::`-aligned suffixes of [`Self::canonical_name`] at least as specific as
     /// [`Self::qualified`], ordered shortest-to-longest.
     pub fn anchor_suffixes(&self) -> Vec<String> {
@@ -1038,9 +1104,24 @@ impl SymbolSpan {
             .collect()
     }
 
-    /// Full names through [`DeclDetails::package_paths`], such as `binding::Binding`.
+    /// A namespace can span files, each with its own test titles and private declarations.
+    /// Qualify the anchor, not the language name used to resolve references.
+    fn source_anchor(&self) -> String {
+        let file = self.file.as_str();
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        format!(
+            "{}::{}",
+            stem.replace(['/', '.'], "::"),
+            self.canonical_name()
+        )
+    }
+
+    /// Additional paths for anchors, searched only after ordinary names.
     pub fn package_names(&self) -> Vec<String> {
         match &self.details {
+            SymbolDetails::Decl(_) if self.uses_canonical_names() => {
+                vec![self.source_anchor()]
+            }
             SymbolDetails::Decl(decl) => decl
                 .package_paths
                 .iter()

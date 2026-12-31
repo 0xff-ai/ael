@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use ael_ast::{SignatureMode, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, CodeRef, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, FileRef,
-    GoverningDecision, Graph, Pinfile, PinnedEntity, PinnedFile, PinnedSignature, PinnedSymbol,
-    Rule, SourceLoc, SymbolRef, VerifierRef,
+    GoverningDecision, Pinfile, PinnedEntity, PinnedFile, PinnedSignature, PinnedSymbol, Rule,
+    SourceLoc, SymbolRef, VerifierRef,
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -189,6 +189,10 @@ pub(crate) fn pin_file(bytes: &[u8]) -> PinnedFile {
 /// A pinned symbol entry that records the file it was found in.
 pub(crate) trait PinnedInFile {
     fn pinned_file(&self) -> &str;
+
+    fn source_symbol<'k>(&self, key: &'k str) -> Option<&'k str> {
+        key.strip_prefix(self.pinned_file())?.strip_prefix('#')
+    }
 }
 
 impl PinnedInFile for PinnedSymbol {
@@ -203,51 +207,130 @@ impl PinnedInFile for PinnedSignature {
     }
 }
 
-/// Look up a pinned symbol by exact canonical name, falling back to a unique relocated entry
-/// matching `span.qualified` in a different file so cross-file moves are reported as moves
-/// rather than as missing pin entries.
-pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
-    pinned_map: &'a BTreeMap<String, V>,
-    canonical: &str,
-    span: &SymbolSpan,
-) -> Option<(&'a String, &'a V)> {
-    if let Some(exact) = pinned_map.get_key_value(canonical) {
-        return Some(exact);
+// A module suffix is a lookup alias, not an identity: net.blood#http::run and
+// net/http.blood#run have the same flattened spelling.
+pub(super) fn symbol_pin_key(span: &SymbolSpan) -> std::borrow::Cow<'_, str> {
+    if span.uses_canonical_names() {
+        format!("{}#{}", span.file, span.canonical_name()).into()
+    } else {
+        span.canonical_name()
     }
-    pinned_map
-        .iter()
-        .filter(|(pinned_canonical, pinned_sym)| {
-            span.is_relocated_from(pinned_canonical, pinned_sym.pinned_file())
-        })
-        .exactly_one()
-        .ok()
 }
 
-/// Inverse of [`find_pinned_symbol`]: match a saved `(canonical_name, file)` pin entry against
-/// candidate live spans by exact canonical name first, then by unique cross-file relocation.
-pub(crate) fn matched_live_symbol<'a>(
-    spans: &[&'a SymbolSpan],
-    pinned_canonical: &str,
-    pinned_file: &str,
-) -> Option<&'a SymbolSpan> {
-    spans
+impl<'a> BoundWorkspace<'a> {
+    fn unique_span(&self, loc: &AnchorLoc) -> Option<&'a SymbolSpan> {
+        match loc {
+            AnchorLoc::Unique(loc) => Some(self.span_at(loc)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn signature_bindings(
+        &self,
+        key: &EntityKey,
+    ) -> impl Iterator<Item = (&'a SymbolRef, Option<&'a SymbolSpan>)> {
+        let resolved = self
+            .resolved_bindings()
+            .per_entity
+            .get(key)
+            .map_or(&[][..], |b| &b.code);
+        self.graph()
+            .code_refs(key)
+            .iter()
+            .zip(resolved)
+            .filter_map(|(raw, item)| match (raw, item) {
+                (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) => {
+                    Some((sym, self.unique_span(resolution)))
+                }
+                _ => None,
+            })
+    }
+
+    pub(super) fn verifier_bindings(
+        &self,
+        key: &EntityKey,
+    ) -> impl Iterator<Item = (&'a VerifierRef, Option<&'a SymbolSpan>)> {
+        self.graph()
+            .verifier_refs(key)
+            .iter()
+            .zip(self.entity_resolved_verifiers(key))
+            .map(|(raw, item)| {
+                (
+                    raw,
+                    match item {
+                        ResolvedVerifier::Symbol { resolution, .. } => self.unique_span(resolution),
+                        ResolvedVerifier::File { .. } => None,
+                    },
+                )
+            })
+    }
+
+    pub(crate) fn pinned_signature<'p>(
+        &self,
+        entity: &EntityKey,
+        pins: &'p BTreeMap<String, PinnedSignature>,
+        span: &SymbolSpan,
+    ) -> Option<(&'p String, &'p PinnedSignature)> {
+        find_bound_pin(
+            pins,
+            span,
+            self.signature_bindings(entity).filter_map(|(_, s)| s),
+        )
+    }
+
+    pub(crate) fn pinned_verifier<'p>(
+        &self,
+        entity: &EntityKey,
+        pins: &'p BTreeMap<String, PinnedSymbol>,
+        span: &SymbolSpan,
+    ) -> Option<(&'p String, &'p PinnedSymbol)> {
+        find_bound_pin(
+            pins,
+            span,
+            self.verifier_bindings(entity).filter_map(|(_, s)| s),
+        )
+    }
+}
+
+/// Prefer identity. Infer a source-qualified move only when exactly one file
+/// on each side lacks an exact counterpart.
+pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
+    pins: &'p BTreeMap<String, V>,
+    span: &SymbolSpan,
+    live: impl Iterator<Item = &'s SymbolSpan>,
+) -> Option<(&'p String, &'p V)> {
+    if let Some(exact) = pins.get_key_value(symbol_pin_key(span).as_ref()) {
+        return Some(exact);
+    }
+    if !span.uses_canonical_names() {
+        return pins
+            .iter()
+            .filter(|(key, pin)| {
+                pin.source_symbol(key).is_none() && span.is_relocated_from(key, pin.pinned_file())
+            })
+            .exactly_one()
+            .ok();
+    }
+    let canonical = span.canonical_name();
+    let live: BTreeSet<_> = live
+        .filter(|s| s.uses_canonical_names() && s.canonical_name_eq(&canonical))
+        .map(|s| s.file.as_str())
+        .collect();
+    let saved: BTreeSet<_> = pins
         .iter()
-        .copied()
-        .find(|span| span.canonical_name() == pinned_canonical)
-        .or_else(|| {
-            spans
-                .iter()
-                .copied()
-                .filter(|span| span.is_relocated_from(pinned_canonical, pinned_file))
-                .exactly_one()
-                .ok()
-        })
+        .filter(|(key, pin)| pin.source_symbol(key) == Some(canonical.as_ref()))
+        .map(|(_, pin)| pin.pinned_file())
+        .collect();
+    if *live.difference(&saved).exactly_one().ok()? != span.file.as_str() {
+        return None;
+    }
+    let from = saved.difference(&live).exactly_one().ok()?;
+    pins.get_key_value(&format!("{from}#{canonical}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignaturePinDiff<'a> {
     Match,
-    HeaderMismatch,
     Moved { from_file: &'a str },
     Changed { unchanged_header: bool },
 }
@@ -268,8 +351,6 @@ pub(crate) fn diff_pinned_signature<'a>(
         SignaturePinDiff::Moved {
             from_file: &pinned.file,
         }
-    } else if live.header_hash != pinned.header_hash {
-        SignaturePinDiff::HeaderMismatch
     } else {
         SignaturePinDiff::Match
     }
@@ -321,11 +402,9 @@ pub(crate) fn diff_pinned_file(
     }
 }
 
-/// Shared pin-state comparison for a `code` symbol binding. Uses canonical names and the
-/// same relocation fallback as [`find_pinned_symbol`] so short-name bindings (`impl.Symbol("reload")`)
-/// compare against the canonical pin entry rather than reporting a false `Unpinned`.
+/// Use the same canonical name and unique relocation rules as signature verification.
 pub(crate) fn compare_code_symbol_pin(
-    graph: &Graph,
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -336,15 +415,14 @@ pub(crate) fn compare_code_symbol_pin(
     let Some(pin) = pin else {
         return Some(AnchorPinStatus::Unavailable);
     };
-    let Some(entry) = pin.entry_for(entity, graph) else {
+    let Some(entry) = pin.entry_for(entity, bound.graph()) else {
         return Some(AnchorPinStatus::Unpinned);
     };
-    let canonical = span.canonical_name();
-    let Some((_, pinned)) = find_pinned_symbol(&entry.signatures, canonical.as_ref(), span) else {
+    let Some((_, pinned)) = bound.pinned_signature(entity, &entry.signatures, span) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     Some(match diff_pinned_signature(pin.scheme, pinned, span) {
-        SignaturePinDiff::Match | SignaturePinDiff::HeaderMismatch => AnchorPinStatus::Match,
+        SignaturePinDiff::Match => AnchorPinStatus::Match,
         SignaturePinDiff::Moved { .. } => AnchorPinStatus::Unpinned,
         SignaturePinDiff::Changed { .. } => AnchorPinStatus::Drifted,
     })
@@ -353,7 +431,7 @@ pub(crate) fn compare_code_symbol_pin(
 /// Shared pin-state comparison for a verifier symbol binding (canonical name, relocation,
 /// signature and AST body token hashes).
 pub(crate) fn compare_verifier_symbol_pin(
-    graph: &Graph,
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -361,12 +439,10 @@ pub(crate) fn compare_verifier_symbol_pin(
     let Some(pin) = pin else {
         return Some(AnchorPinStatus::Unavailable);
     };
-    let Some(entry) = pin.entry_for(entity, graph) else {
+    let Some(entry) = pin.entry_for(entity, bound.graph()) else {
         return Some(AnchorPinStatus::Unpinned);
     };
-    let canonical = span.canonical_name();
-    let Some((_, pinned)) = find_pinned_symbol(&entry.verifier_symbols, canonical.as_ref(), span)
-    else {
+    let Some((_, pinned)) = bound.pinned_verifier(entity, &entry.verifier_symbols, span) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     Some(
@@ -405,11 +481,10 @@ pub(crate) fn compare_verifier_file_pin(
 }
 
 pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {
-    let canonical = span.canonical_name().into_owned();
     let signature_hash = signature_hash(span, scheme);
     let body_hash = span.body_hash().map(str::to_owned);
     (
-        canonical,
+        symbol_pin_key(span).into_owned(),
         PinnedSymbol {
             file: span.file.as_str().to_string(),
             signature_hash,
@@ -419,7 +494,6 @@ pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbo
 }
 
 pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSignature) {
-    let canonical = span.canonical_name().into_owned();
     let header_hash =
         if scheme == CURRENT_PIN_SCHEME && span.signature_mode() == Some(SignatureMode::Contract) {
             span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy)
@@ -427,7 +501,7 @@ pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSi
             None
         };
     (
-        canonical,
+        symbol_pin_key(span).into_owned(),
         PinnedSignature {
             header_hash,
             file: span.file.as_str().to_string(),
@@ -529,35 +603,31 @@ impl<'a> PinVerifier<'a> {
     fn verify_all(mut self, pin: &Pinfile) -> PinVerifyOutcome {
         let graph = self.bound.graph();
         let has_source = self.bound.index().has_source();
-        let rb = self.bound.resolved_bindings();
         let mut groups = SignatureGroups::default();
 
         self.report_legacy_entries(pin);
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
+            if !graph.impl_bindings.contains_key(entity_key) {
+                continue;
+            }
             let pinned = pin.entry_for(entity_key, graph);
-            let Some(bind) = graph.impl_bindings.get(entity_key) else {
-                continue;
-            };
-            let Some(entity_bindings) = rb.per_entity.get(entity_key) else {
-                continue;
-            };
+            let mut signature_bindings = BTreeMap::new();
+            let mut verifier_bindings = BTreeMap::new();
 
             if entity_key.kind.is_anchorable()
                 && entity_key.kind != EntityKind::Component
                 && has_source
             {
-                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
-                    let (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) =
-                        (raw, item)
-                    else {
-                        continue;
-                    };
-                    let AnchorLoc::Unique(loc) = resolution else {
+                for (sym, span) in self.bound.signature_bindings(entity_key) {
+                    let Some(span) = span else {
                         self.unresolved.insert(entity_key.clone());
                         continue;
                     };
-                    let span = self.bound.span_at(loc);
+                    if span.uses_canonical_names() {
+                        signature_bindings
+                            .insert(sym.name.clone(), symbol_pin_key(span).into_owned());
+                    }
                     self.verify_signature(entity, sym, span, pinned.map(|e| &e.signatures));
                 }
                 groups.record_entity(&self.changed);
@@ -569,24 +639,24 @@ impl<'a> PinVerifier<'a> {
                 }
             }
 
-            for (check, item) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
-                match (check, item) {
-                    (VerifierRef::File(file_ref), _) => {
+            for (check, span) in self.bound.verifier_bindings(entity_key) {
+                match check {
+                    VerifierRef::File(file_ref) => {
                         self.verify_verifier_file(
                             entity,
                             &file_ref.path,
                             pinned.map(|e| &e.verifier_files),
                         );
                     }
-                    (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. }) => {
-                        if !has_source {
-                            continue;
-                        }
-                        let AnchorLoc::Unique(loc) = resolution else {
+                    VerifierRef::Symbol(sym) if has_source => {
+                        let Some(span) = span else {
                             self.unresolved.insert(entity_key.clone());
                             continue;
                         };
-                        let span = self.bound.span_at(loc);
+                        if span.uses_canonical_names() {
+                            verifier_bindings
+                                .insert(sym.name.clone(), symbol_pin_key(span).into_owned());
+                        }
                         self.verify_verifier_symbol(
                             entity,
                             sym,
@@ -596,6 +666,25 @@ impl<'a> PinVerifier<'a> {
                     }
                     _ => {}
                 }
+            }
+            // Ownership can change which alias selects a pin without changing any target.
+            if has_source
+                && let Some(saved) = pinned
+                && !self.unresolved.contains(entity_key)
+                && (signature_bindings != saved.signature_bindings
+                    || verifier_bindings != saved.verifier_bindings)
+                && signature_bindings
+                    .values()
+                    .all(|k| saved.signatures.contains_key(k))
+                && verifier_bindings
+                    .values()
+                    .all(|k| saved.verifier_symbols.contains_key(k))
+            {
+                self.needs_pin(
+                    entity_key,
+                    format!("symbol bindings for {entity_key} changed since `{PINS_REL_PATH}`. Run `ael pin`."),
+                    graph.impl_bind_loc(entity_key),
+                );
             }
         }
 
@@ -756,7 +845,7 @@ impl<'a> PinVerifier<'a> {
         let canonical = span.canonical_name().into_owned();
         let loc = Self::loc_for(span.file.as_str(), span.start_line() as u64);
         let Some((pinned_key, pinned)) =
-            pinned_signatures.and_then(|sigs| find_pinned_symbol(sigs, &canonical, span))
+            pinned_signatures.and_then(|sigs| self.bound.pinned_signature(entity_key, sigs, span))
         else {
             self.unpinned_signatures
                 .entry((span.file.as_str().to_string(), canonical))
@@ -771,7 +860,7 @@ impl<'a> PinVerifier<'a> {
         ));
 
         match diff_pinned_signature(self.scheme, pinned, span) {
-            SignaturePinDiff::Match | SignaturePinDiff::HeaderMismatch => {}
+            SignaturePinDiff::Match => {}
             SignaturePinDiff::Changed { unchanged_header } => {
                 let classification = pinned
                     .signature_text
@@ -810,9 +899,8 @@ impl<'a> PinVerifier<'a> {
         pinned_symbols: Option<&BTreeMap<String, PinnedSymbol>>,
     ) {
         let entity_key = &entity.key;
-        let canonical = span.canonical_name().into_owned();
-        let Some((pinned_key, pinned_sym)) =
-            pinned_symbols.and_then(|symbols| find_pinned_symbol(symbols, &canonical, span))
+        let Some((pinned_key, pinned_sym)) = pinned_symbols
+            .and_then(|symbols| self.bound.pinned_verifier(entity_key, symbols, span))
         else {
             self.needs_pin(
                 entity_key,
@@ -935,30 +1023,25 @@ impl BoundWorkspace<'_> {
         };
         let graph = self.graph();
         let index = self.index();
-        let rb = self.resolved_bindings();
 
         for entity in graph.entities.values() {
-            let (Some(bind), Some(entity_bindings)) = (
-                graph.impl_bindings.get(&entity.key),
-                rb.per_entity.get(&entity.key),
-            ) else {
+            if !graph.impl_bindings.contains_key(&entity.key) {
                 continue;
-            };
+            }
             let mut entry = PinnedEntity::default();
 
             if entity.key.kind.is_anchorable()
                 && entity.key.kind != EntityKind::Component
                 && index.has_source()
             {
-                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
-                    let (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) =
-                        (raw, item)
-                    else {
-                        continue;
-                    };
-                    if let AnchorLoc::Unique(loc) = resolution {
-                        let span = self.span_at(loc);
+                for (sym, span) in self.signature_bindings(&entity.key) {
+                    if let Some(span) = span {
                         let (canonical, mut pinned) = pin_signature(span, scheme);
+                        if span.uses_canonical_names() {
+                            entry
+                                .signature_bindings
+                                .insert(sym.name.clone(), canonical.clone());
+                        }
                         pinned.signature_text = readable_signature_text(index, span);
                         projection.insert(&entity.key, &mut entry.signatures, (canonical, pinned));
                     } else {
@@ -969,9 +1052,9 @@ impl BoundWorkspace<'_> {
                 }
             }
 
-            for (check, item) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
-                match (check, item) {
-                    (VerifierRef::File(file_ref), _) => {
+            for (check, span) in self.verifier_bindings(&entity.key) {
+                match check {
+                    VerifierRef::File(file_ref) => {
                         if let Some(pinned_file) = read_file(&entity.key, &file_ref.path)? {
                             entry
                                 .verifier_files
@@ -983,16 +1066,15 @@ impl BoundWorkspace<'_> {
                             ));
                         }
                     }
-                    (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. })
-                        if index.has_source() =>
-                    {
-                        if let AnchorLoc::Unique(loc) = resolution {
-                            let span = self.span_at(loc);
-                            projection.insert(
-                                &entity.key,
-                                &mut entry.verifier_symbols,
-                                pin_symbol(span, scheme),
-                            );
+                    VerifierRef::Symbol(sym) if index.has_source() => {
+                        if let Some(span) = span {
+                            let pin = pin_symbol(span, scheme);
+                            if span.uses_canonical_names() {
+                                entry
+                                    .verifier_bindings
+                                    .insert(sym.name.clone(), pin.0.clone());
+                            }
+                            projection.insert(&entity.key, &mut entry.verifier_symbols, pin);
                         } else {
                             projection
                                 .errors

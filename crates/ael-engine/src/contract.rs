@@ -402,9 +402,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     // A language-recognized path carries its adapter role unless `[ael] ignore` excludes it.
     fn file_kind(&self, file: &str) -> FileKind {
         let index = self.bound.index();
-        if ael_langs::builtins()
-            .language_for_path(Path::new(file))
-            .is_none()
+        if index.is_manifest(file)
+            || ael_langs::builtins()
+                .language_for_path(Path::new(file))
+                .is_none()
         {
             return FileKind::Other;
         }
@@ -727,7 +728,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 local.entities.extend(bindings.owners());
                 let symbol = span.canonical_name();
                 Some(AnchoredSymbolDto {
-                    pin_state: pin_state(self.bound.graph(), self.pin, bindings.owners(), span),
+                    pin_state: pin_state(self.bound, self.pin, bindings.owners(), span),
                     lines: [span.start_line(), span.end_line()],
                     signature: span.signature().map(str::to_owned),
                     ..bindings.anchor(symbol.into_owned())
@@ -880,11 +881,12 @@ fn collect_symbol_ownership<'a>(
     let mut unbound_spans: Vec<&SymbolSpan> = Vec::new();
     for &span in &declarations {
         let owners = bound.symbol_owners(span);
+        let symbol = span.reference_name().to_owned();
         let bindings = bound.concrete_bindings(span);
         let mut purposes = Vec::new();
         for &owner in &owners {
             let (symbols, owner_purposes) = by_owner.entry(owner).or_default();
-            symbols.push(span.qualified.clone());
+            symbols.push(symbol.clone());
             let purpose = bindings.and_then(|binding| binding.purpose_for(owner));
             if let Some(purpose) = purpose {
                 if !purposes.contains(&purpose) {
@@ -897,7 +899,7 @@ fn collect_symbol_ownership<'a>(
             unbound_spans.push(span);
         }
         entries.push(SymbolOwnerDto {
-            symbol: span.qualified.clone(),
+            symbol,
             lines: [span.start_line(), span.end_line()],
             owners: owners.iter().map(ToString::to_string).collect(),
             purpose: (!purposes.is_empty()).then(|| purposes.join("; ")),
@@ -911,7 +913,7 @@ fn collect_symbol_ownership<'a>(
                 .iter()
                 .any(|&outer| !std::ptr::eq(outer, span) && outer.contains_member(span))
         })
-        .map(|span| span.qualified.clone())
+        .map(|span| span.reference_name().to_owned())
         .collect();
     Some(SymbolOwnership {
         entries,
@@ -1017,7 +1019,7 @@ fn verifier_pin_state(
             let Some(span) = span else {
                 return Some(PinState::Unpinned);
             };
-            crate::drift::pin::compare_verifier_symbol_pin(bound.graph(), pin, owner, span)
+            crate::drift::pin::compare_verifier_symbol_pin(bound, pin, owner, span)
                 .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         }
         VerifierRef::File(file_ref) => {
@@ -1029,7 +1031,7 @@ fn verifier_pin_state(
 }
 
 fn pin_state<'a>(
-    graph: &Graph,
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     owners: impl Iterator<Item = &'a EntityKey>,
     span: &SymbolSpan,
@@ -1038,7 +1040,7 @@ fn pin_state<'a>(
         return PinState::Unavailable;
     };
     owners
-        .filter_map(|key| crate::drift::pin::compare_code_symbol_pin(graph, Some(pin), key, span))
+        .filter_map(|key| crate::drift::pin::compare_code_symbol_pin(bound, Some(pin), key, span))
         .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         .max()
         .unwrap_or(PinState::Unpinned)
