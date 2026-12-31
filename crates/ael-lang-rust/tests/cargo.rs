@@ -151,6 +151,85 @@ fn dev_dependencies_are_scoped_to_test_and_cfg_test_units() {
 }
 
 #[test]
+fn cfg_test_module_files_and_their_children_are_test_code() {
+    let index = REGISTRY.test_index(&[
+        (
+            "Cargo.toml",
+            "[package]\nname='demo'\nversion='0.1.0'\n[dependencies]\nhttp='1'",
+        ),
+        (
+            "src/lib.rs",
+            "pub mod ui;\npub mod shared;\n#[cfg(test)]\n#[path = \"shared.rs\"]\nmod shared_tests;\n",
+        ),
+        (
+            "src/ui/mod.rs",
+            "pub fn draw() {}\n#[cfg(test)]\nmod tests;\n#[cfg(all(test, unix))]\nmod draw_tests;\n",
+        ),
+        (
+            "src/ui/tests.rs",
+            "use http::StatusCode;\nmod helpers;\nuse super::draw;\n#[test]\nfn ok() { let _ = draw(); assert!(StatusCode::OK.is_success()); }\n",
+        ),
+        ("src/ui/tests/helpers.rs", "use http::Request;\n"),
+        ("src/ui/draw_tests.rs", "use http::HeaderMap;\n"),
+        ("src/shared.rs", "use http::Method;\npub fn shared() {}\n"),
+    ]);
+    for file in [
+        "src/ui/tests.rs",
+        "src/ui/tests/helpers.rs",
+        "src/ui/draw_tests.rs",
+    ] {
+        assert_eq!(index.role(file), Some(Role::Test), "{file}");
+        assert!(!index.contains_file(file), "{file}");
+        assert_eq!(index.classify_path(file), Role::Production, "{file}");
+        assert!(index.file_imports(file).next().is_none(), "{file}");
+        assert!(!index.file_verification_imports(file).is_empty(), "{file}");
+    }
+    // Also declared outside test code: stays production code.
+    assert_eq!(index.role("src/shared.rs"), Some(Role::Production));
+    assert!(index.contains_file("src/shared.rs"));
+    assert_eq!(index.file_imports("src/shared.rs").count(), 1);
+    assert_eq!(index.role("src/ui/mod.rs"), Some(Role::Production));
+}
+
+#[test]
+fn cfg_test_module_files_follow_parent_layout_inline_modules_and_paths() {
+    let index = REGISTRY.test_index(&[
+        (
+            "src/lib.rs",
+            "pub mod ui;\npub mod custom;\npub mod nested;\n",
+        ),
+        ("src/ui.rs", "#[cfg(test)]\nmod tests;\n"),
+        ("src/ui/tests.rs", "use http::StatusCode;\nmod helpers;\n"),
+        ("src/ui/tests/helpers.rs", "use http::Request;\n"),
+        (
+            "src/custom/mod.rs",
+            "#[cfg(test)]\n#[path = \"checks/custom.rs\"]\nmod tests;\n",
+        ),
+        ("src/custom/checks/custom.rs", "mod helpers;\n"),
+        ("src/custom/checks/custom/helpers.rs", "use http::Uri;\n"),
+        (
+            "src/nested/mod.rs",
+            "#[cfg(test)]\nmod inner { mod tests; }\n",
+        ),
+        ("src/nested/inner/tests.rs", "use http::Method;\n"),
+    ]);
+    for file in [
+        "src/ui/tests.rs",
+        "src/ui/tests/helpers.rs",
+        "src/custom/checks/custom.rs",
+        "src/custom/checks/custom/helpers.rs",
+        "src/nested/inner/tests.rs",
+    ] {
+        assert_eq!(index.role(file), Some(Role::Test), "{file}");
+        assert!(!index.contains_file(file), "{file}");
+        assert!(index.file_imports(file).next().is_none(), "{file}");
+    }
+    for file in ["src/ui.rs", "src/custom/mod.rs", "src/nested/mod.rs"] {
+        assert_eq!(index.role(file), Some(Role::Production), "{file}");
+    }
+}
+
+#[test]
 fn alias_scope() {
     let mut i = app("[dependencies]\nsneaky={package='real-secret',path='../secret'}");
     i.insert("crates/secret/Cargo.toml", "[package]\nname='real-secret'");

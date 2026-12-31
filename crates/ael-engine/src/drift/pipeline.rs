@@ -74,7 +74,7 @@ impl<'a> ChangeEvidence<'a> {
         let after = after_bound.index();
         let in_scope = |file: &str| {
             after.is_enabled_source(file)
-                && after.classify_path(file) == Role::Production
+                && after.effective_role(file) == Role::Production
                 && !ignore.is_ignored(file)
         };
         let scoped: Vec<_> = raw.iter().filter(|file| in_scope(file)).cloned().collect();

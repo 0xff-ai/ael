@@ -199,6 +199,37 @@ from private.secret import Task
 }
 
 #[test]
+fn rust_cfg_test_module_files_do_not_count_as_production_importers() {
+    let repo = forbidden_repo(None, &["src/**"], &[("http", External(&["http"]))]);
+    fixture!(repo,
+        "Cargo.toml" => "[package]\nname='demo'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nhttp='1'",
+        "src/lib.rs" => "pub mod ui;\n",
+        "src/ui/mod.rs" => "pub fn draw() {}\n#[cfg(test)]\nmod tests;\n",
+        "src/ui/tests.rs" => "use http::StatusCode;\nuse crate::ui::draw;\n#[test]\nfn ok_is_a_success() { let _ = draw(); assert!(StatusCode::OK.is_success()); }\n",
+    );
+    let mut engine = open_engine(&repo);
+    assert_forbidden_imports(&mut engine, "src/ui/tests.rs", &[]);
+    assert_eq!(
+        engine.cached_index().unwrap().role("src/ui/tests.rs"),
+        Some(ael_ast::Role::Test)
+    );
+    let refs = engine
+        .scan_refs_report(&ael_engine::RefsScanOptions {
+            target: "src/ui/mod.rs".into(),
+            direction: ael_engine::RefsDirection::In,
+        })
+        .unwrap();
+    assert!(refs.incoming_production.items.is_empty(), "{refs:?}");
+    assert!(
+        refs.incoming_tests
+            .items
+            .iter()
+            .any(|row| row.file == "src/ui/tests.rs" && row.line == 2),
+        "{refs:?}"
+    );
+}
+
+#[test]
 fn typescript_forbids_match_external_specifiers_at_package_boundaries() {
     let repo = forbidden_repo(
         None,

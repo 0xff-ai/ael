@@ -302,12 +302,20 @@ impl SymbolIndex {
 
     /// True when `file` belongs to an enabled language pack classified as `Role::Test`.
     pub fn is_test_file(&self, file: &str) -> bool {
-        self.classify_path(file) == Role::Test
+        self.effective_role(file) == Role::Test
     }
 
     /// True when `file` belongs to an enabled language pack classified as `Role::Irrelevant`.
     pub fn is_irrelevant_file(&self, file: &str) -> bool {
-        self.classify_path(file) == Role::Irrelevant
+        self.effective_role(file) == Role::Irrelevant
+    }
+
+    /// Effective role of `file`: its stored indexed role when present, otherwise path classification.
+    pub fn effective_role(&self, file: &str) -> Role {
+        let norm = normalize_repo_path(file);
+        self.sources
+            .get(norm.as_ref())
+            .map_or_else(|| self.classify_path(file), |source| source.role)
     }
 
     /// Effective stored role of `file` when it has been lowered by this index.
@@ -1083,6 +1091,12 @@ impl SymbolIndex {
             self.refresh_roles();
             return;
         }
+        self.remove_source(file);
+        self.refresh_roles();
+    }
+
+    fn remove_source(&mut self, file: &str) {
+        let normalized = normalize_repo_path(file);
         let file = normalized.as_ref();
         if self
             .sources
@@ -1144,6 +1158,7 @@ impl SymbolIndex {
                     self.invalidate_models(changed);
                 }
                 PreparedInput::Source(lowered, mode) => {
+                    refresh = true;
                     // Earlier entries in the same batch may already have changed this path's role.
                     let previous = self.sources.get(lowered.file.as_str()).map(|s| s.base_role);
                     let role = match (mode, previous) {
@@ -1172,7 +1187,7 @@ impl SymbolIndex {
         {
             return;
         }
-        let role = self.effective_role(&lowered.file, base_role);
+        let role = self.initial_role(&lowered.file, base_role);
         self.install(
             IndexedSource {
                 lowered,
@@ -1182,9 +1197,12 @@ impl SymbolIndex {
             },
             role,
         );
+        if !self.batching {
+            self.refresh_roles();
+        }
     }
 
-    fn effective_role(&self, file: &str, base: Role) -> Role {
+    fn initial_role(&self, file: &str, base: Role) -> Role {
         if base == Role::Test {
             Role::Test
         } else {
@@ -1192,12 +1210,29 @@ impl SymbolIndex {
         }
     }
 
+    fn refined_role(&self, file: &str, base: Role) -> Role {
+        if base == Role::Test {
+            return Role::Test;
+        }
+        let norm = normalize_repo_path(file);
+        let Some(lang_id) = self.resolver_for(&norm) else {
+            return Role::Production;
+        };
+        let path = RepoPath::new(&norm);
+        if let Some(slot) = self.slots.get(&lang_id)
+            && let Some(role) = slot.refine_role(self, &path)
+        {
+            return role;
+        }
+        self.registry.classify_path(lang_id, &path, &self.models)
+    }
+
     fn refresh_roles(&mut self) {
         let changes: Vec<_> = self
             .sources
             .iter()
             .filter_map(|(file, source)| {
-                let role = self.effective_role(file, source.base_role);
+                let role = self.refined_role(file, source.base_role);
                 (source.role != role).then(|| (file.clone(), role))
             })
             .collect();
@@ -1213,7 +1248,7 @@ impl SymbolIndex {
         let file = lowered.file.to_string();
         let language = lowered.language;
         let spans = &lowered.spans;
-        self.remove_file(&file);
+        self.remove_source(&file);
         self.input_digests.insert(file.clone(), lowered.digest);
         if role == Role::Irrelevant {
             self.sources.insert(file, source);
