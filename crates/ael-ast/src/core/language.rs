@@ -160,6 +160,13 @@ pub trait Language: Send + Sync + 'static {
         Role::Production
     }
 
+    /// Refine the role of an indexed file using this language's other indexed files.
+    ///
+    /// Returning `Some(role)` overrides [`Self::classify_path`] for `path`; `None` keeps it.
+    fn refine_role(&self, _cx: &ResolveCx<'_, Self>, _path: &RepoPath) -> Option<Role> {
+        None
+    }
+
     /// Explain a change between stored signatures when both headers are understood.
     fn classify_signature(
         &self,

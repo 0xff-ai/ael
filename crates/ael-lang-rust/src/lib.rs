@@ -253,11 +253,12 @@ fn extract(
     source: &str,
     tree: &Tree,
     syntax: &'static core::SyntaxRules,
-) -> (Vec<SymbolSpan>, BTreeSet<String>) {
+) -> (Vec<SymbolSpan>, BTreeSet<String>, Vec<RustModDecl>) {
     let ids = &*RUST_KINDS;
     let base_module = rust_module(path);
     let mut out = SpanBuilder::new(syntax, path, base_module.clone(), source);
     let mut root_mod_decls = BTreeSet::new();
+    let mut mod_decls = Vec::new();
 
     struct ContainerFrame<'tree> {
         children: ChildCursor<'tree>,
@@ -465,10 +466,11 @@ fn extract(
         out: &mut out,
         seen: BTreeSet::new(),
         ids,
+        mod_decls: &mut mod_decls,
     }
     .walk(tree.root_node(), &base_module);
 
-    (out.finish(), root_mod_decls)
+    (out.finish(), root_mod_decls, mod_decls)
 }
 
 /// Derive `(crate_ident, crate_root)` for a Rust workspace member module path such as
@@ -646,6 +648,7 @@ struct InlineImports<'a, 'src> {
     out: &'a mut SpanBuilder<'src>,
     seen: BTreeSet<(String, String, usize, Role)>,
     ids: &'static RustKindIds,
+    mod_decls: &'a mut Vec<RustModDecl>,
 }
 
 impl InlineImports<'_, '_> {
@@ -736,7 +739,7 @@ impl InlineImports<'_, '_> {
             };
 
             if kind_id == ids.mod_item {
-                if let Some(path) = attrs.mod_path {
+                if let Some(path) = attrs.mod_path.clone() {
                     self.file_import(node, path, role);
                 }
                 if let Some(body) = node.body() {
@@ -746,6 +749,13 @@ impl InlineImports<'_, '_> {
                     ));
                     let is_decl = body.kind_id() == ids.declaration_list;
                     stack.push(WalkFrame::new(body, next_mod, is_decl, in_test));
+                } else if let Some(name) = node.field_str("name", src) {
+                    self.mod_decls.push(RustModDecl {
+                        name: name.trim().to_owned(),
+                        module_path: frame.module.to_string(),
+                        path_attr: attrs.mod_path,
+                        cfg_test: in_test,
+                    });
                 }
                 continue;
             } else if kind_id == ids.extern_crate_declaration {
@@ -1348,14 +1358,26 @@ impl core::Language for RustLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<RustFileRouting> {
-        let (spans, root_mod_decls) =
+        let (spans, root_mod_decls, mod_decls) =
             extract(Path::new(file.as_str()), source, tree, self.syntax());
-        let facts =
-            RustFileRouting::extract(file, tree.root_node(), source, &spans, root_mod_decls);
+        let facts = RustFileRouting::extract(
+            file,
+            tree.root_node(),
+            source,
+            &spans,
+            root_mod_decls,
+            mod_decls,
+        );
         core::Extracted::new(spans, facts)
+    }
+    fn refine_role(&self, cx: &ResolveCx<'_, Self>, path: &RepoPath) -> Option<Role> {
+        cx.rust_test_modules()
+            .contains(path.as_str())
+            .then_some(Role::Test)
     }
     fn invalidate(&self, state: &mut RustState) {
         state.rust_crates.take();
+        state.test_modules.take();
     }
     fn resolve(
         &self,
@@ -1426,11 +1448,20 @@ struct RustBindingEntry {
     is_reexport: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RustModDecl {
+    name: String,
+    module_path: String,
+    path_attr: Option<String>,
+    cfg_test: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RustFileRouting {
     file_module: String,
     file_idents: BTreeSet<String>,
     root_mod_decls: BTreeSet<String>,
+    mod_decls: Vec<RustModDecl>,
     inline_modules: Vec<(String, String)>,
     declarations: Vec<(String, String)>,
     bindings: Vec<(String, String, RustBindingEntry)>,
@@ -1596,9 +1627,11 @@ impl RustFileRouting {
         source: &str,
         spans: &[SymbolSpan],
         root_mod_decls: BTreeSet<String>,
+        mod_decls: Vec<RustModDecl>,
     ) -> Self {
         let mut facts = Self {
             file_module: rust_module(Path::new(norm)),
+            mod_decls,
             ..Self::default()
         };
         let target_scope = RustTargetScope::for_file(norm);
@@ -1656,6 +1689,147 @@ impl RustFileRouting {
 pub struct RustState {
     routing: OnceLock<std::sync::Arc<RustRouting>>,
     rust_crates: OnceLock<RustCrates>,
+    test_modules: OnceLock<BTreeSet<String>>,
+}
+
+fn rust_file_stem(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.strip_suffix(".rs").unwrap_or(name)
+}
+
+fn rust_join(base: &str, part: &str) -> String {
+    if base.is_empty() {
+        part.to_owned()
+    } else {
+        format!("{base}/{part}")
+    }
+}
+
+fn is_rust_crate_root(file: &str, models: &core::ModelStore) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    if matches!(name, "lib.rs" | "main.rs" | "build.rs") {
+        return true;
+    }
+    let (crate_dir, rel) = if let Some(cargo) = models.try_get::<CargoModel>()
+        && let Some((dir, _)) = ael_ast::paths::nearest_ancestor(&cargo.data.cargo_manifests, file)
+    {
+        (
+            dir,
+            ael_ast::paths::strip_repo_prefix(file, dir).unwrap_or(file),
+        )
+    } else {
+        ("", file)
+    };
+    if let Some(cargo) = models.try_get::<CargoModel>()
+        && let Some(pkg) = cargo
+            .data
+            .cargo_manifests
+            .get(crate_dir)
+            .and_then(|manifest| manifest.package.as_ref())
+        && (pkg.lib_path.as_deref() == Some(file)
+            || pkg.test_targets.contains(file)
+            || pkg.example_targets.contains(file))
+    {
+        return true;
+    }
+    match rel.split('/').collect::<Vec<_>>().as_slice() {
+        ["tests" | "benches" | "examples", name] if name.ends_with(".rs") => true,
+        ["src", "bin", name] if name.ends_with(".rs") => true,
+        _ => false,
+    }
+}
+
+fn is_rust_mod_rs(file: &str, models: &core::ModelStore) -> bool {
+    file.rsplit('/').next() == Some("mod.rs") || is_rust_crate_root(file, models)
+}
+
+fn rust_mod_decl_targets(
+    file: &str,
+    facts: &RustFileRouting,
+    decl: &RustModDecl,
+    models: &core::ModelStore,
+) -> Vec<String> {
+    let inline: Vec<&str> = decl
+        .module_path
+        .strip_prefix(&facts.file_module)
+        .and_then(|rest| rest.strip_prefix("::"))
+        .map(|rest| rest.split("::").filter(|part| !part.is_empty()).collect())
+        .unwrap_or_default();
+    let dir = ael_ast::dir_of(file);
+    let dir = if dir == "." { "" } else { dir };
+    let mod_rs = is_rust_mod_rs(file, models);
+    if let Some(raw) = decl.path_attr.as_deref() {
+        let mut base = dir.to_owned();
+        if !inline.is_empty() && !mod_rs {
+            base = rust_join(&base, rust_file_stem(file));
+        }
+        for part in inline {
+            base = rust_join(&base, part);
+        }
+        let base = if base.is_empty() { "." } else { base.as_str() };
+        return ael_ast::normalize_rel_path(base, &raw.replace('\\', "/"))
+            .into_iter()
+            .collect();
+    }
+    let mut base = dir.to_owned();
+    if !mod_rs {
+        base = rust_join(&base, rust_file_stem(file));
+    }
+    for part in inline {
+        base = rust_join(&base, part);
+    }
+    let base = if base.is_empty() { "." } else { base.as_str() };
+    [format!("{}.rs", decl.name), format!("{}/mod.rs", decl.name)]
+        .into_iter()
+        .filter_map(|rel| ael_ast::normalize_rel_path(base, &rel))
+        .collect()
+}
+
+fn compute_rust_test_modules(cx: &ResolveCx<'_, RustLang>) -> BTreeSet<String> {
+    let mut edges: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+    for (file, _role, facts) in cx.slot_files() {
+        for decl in &facts.mod_decls {
+            for target in rust_mod_decl_targets(file, facts, decl, cx.models) {
+                if cx.has_slot_file(&target) {
+                    edges
+                        .entry(target)
+                        .or_default()
+                        .push((file.to_owned(), decl.cfg_test));
+                }
+            }
+        }
+    }
+    let base_test = |file: &str| {
+        core::Language::classify_path(&RustLang, &RepoPath::new(file), cx.models) == Role::Test
+    };
+    let mut test: BTreeMap<String, bool> = cx
+        .slot_files()
+        .map(|(file, _, _)| (file.to_owned(), base_test(file)))
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (file, decls) in &edges {
+            if test.get(file).copied().unwrap_or(false) {
+                continue;
+            }
+            if decls
+                .iter()
+                .all(|(from, cfg_test)| *cfg_test || test.get(from).copied().unwrap_or(false))
+            {
+                test.insert(file.clone(), true);
+                changed = true;
+            }
+        }
+    }
+    edges
+        .into_keys()
+        .filter(|file| {
+            test.get(file).copied().unwrap_or(false)
+                && !base_test(file)
+                && !is_rust_crate_root(file, cx.models)
+        })
+        .collect()
 }
 
 trait RustCxExt {
@@ -1666,12 +1840,18 @@ trait RustCxExt {
     fn rust_root_for_file<'a>(&'a self, file: &str, module: &'a str) -> &'a str;
     fn rust_import<'a>(&'a self, file: &str, ident: &'a str, test_scoped: bool) -> RustImport<'a>;
     fn rust_effective_target_scope(&self, file: &str) -> RustTargetScope;
+    fn rust_test_modules(&self) -> &BTreeSet<String>;
 }
 
 impl RustCxExt for ResolveCx<'_, RustLang> {
     fn routing(&self) -> &RustRouting {
         self.routing
             .get_or_init(|| std::sync::Arc::new(RustRouting::build(self)))
+    }
+
+    fn rust_test_modules(&self) -> &BTreeSet<String> {
+        self.test_modules
+            .get_or_init(|| compute_rust_test_modules(self))
     }
 
     fn cargo_package(&self, file: &str) -> Result<Option<(&str, &CargoPackageDecl)>, &str> {

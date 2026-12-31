@@ -165,7 +165,7 @@ impl<'a> CodeDriftComparer<'a> {
             .into_iter()
             .filter(|file| {
                 self.after.index().is_enabled_source(file)
-                    && self.after.index().classify_path(file) == Role::Production
+                    && self.after.index().effective_role(file) == Role::Production
                     && !ignore.is_ignored(file)
             })
             .map(str::to_owned)
@@ -1280,7 +1280,7 @@ impl<'a> BoundWorkspace<'a> {
             .iter()
             .filter(|file| {
                 self.index().is_enabled_source(file)
-                    && self.index().classify_path(file) == Role::Production
+                    && self.index().effective_role(file) == Role::Production
                     && !ignore.is_ignored(file)
             })
             .cloned()

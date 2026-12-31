@@ -409,7 +409,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             return FileKind::Other;
         }
         if index.is_enabled_source(file) && !self.ignore.is_ignored(file) {
-            match index.classify_path(file) {
+            match index.effective_role(file) {
                 Role::Test => FileKind::Test,
                 Role::Irrelevant => FileKind::Irrelevant,
                 Role::Production => FileKind::Source,

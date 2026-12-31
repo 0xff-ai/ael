@@ -130,6 +130,7 @@ pub(crate) trait LangSlot: Send + Sync {
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome;
+    fn refine_role(&self, index: &crate::SymbolIndex, path: &RepoPath) -> Option<Role>;
     fn import_names(
         &self,
         index: &crate::SymbolIndex,
@@ -251,6 +252,10 @@ impl<L: Language> LangSlot for TypedSlot<L> {
         import: &ImportRef,
     ) -> ResolutionOutcome {
         self.lang.resolve(&self.cx(index), span, import)
+    }
+
+    fn refine_role(&self, index: &crate::SymbolIndex, path: &RepoPath) -> Option<Role> {
+        self.lang.refine_role(&self.cx(index), path)
     }
 
     fn import_names(
