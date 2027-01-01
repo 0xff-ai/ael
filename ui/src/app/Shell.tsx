@@ -193,6 +193,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const { subject, perspective, mapView, documentView, specView, place, current, along } =
     useReader(ws, search);
   const order = search.order ?? DEFAULT_ORDER;
+  const scrolled = useLocation({ select: (l) => l.state.scrolled === true });
   const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
   const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
   const runs = useMemo(() => sidemapGroups(ordered), [ordered]);
@@ -276,6 +277,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       graph={graph}
       order={order}
       current={current}
+      scrolled={scrolled}
       currentFile={subject.kind === 'file' ? subject.path : undefined}
       place={place}
       marks={marks}

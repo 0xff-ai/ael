@@ -2,6 +2,13 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { itemId } from '../../reading/DocItem';
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    /** The place came from the reader's scroll, not from a click, a link or a jump. */
+    scrolled?: boolean;
+  }
+}
+
 /** A place holds this long before the inspector takes it, so a sweep does not run through them all. */
 const SETTLE = 150;
 

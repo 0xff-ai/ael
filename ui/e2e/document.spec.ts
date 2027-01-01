@@ -200,28 +200,36 @@ test('a pane dragged wide draws the steps of each flow selected in turn', async 
   await drawn(flows[1]);
 });
 
-test('the Explorer keeps its rows in view as it follows the reader to a shorter group', async ({
+test('the Explorer folds and unfolds nothing as the reader scrolls, and a click unfolds the row', async ({
   page,
 }) => {
   await page.goto('/w/self?view=read&at=component.ael_ast');
-  const rows = page.getByRole('navigation', { name: 'Entities' });
-  const { doc } = partsOf(page);
-  // The pointer has been on a row far down a long group.
-  await rows.locator('[data-nav-key]').last().click();
+  const { doc, entry } = partsOf(page);
+  const explorer = page.getByRole('navigation', { name: 'Entities' });
+  const rows = explorer.locator('[data-nav-id]');
+  const marked = explorer.locator('[aria-current]');
+  await expect(marked).toHaveAttribute('data-nav-key', 'component.ael_ast');
+  const shown = () => rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-nav-id')));
+  const before = await shown();
+
+  // Through other components, then to the foot of the text, whose facet is folded.
   await doc.hover({ position: { x: 150, y: 300 } });
+  await page.mouse.wheel(0, 4000);
+  await expect(marked).not.toHaveAttribute('data-nav-key', 'component.ael_ast');
+  expect(await shown()).toEqual(before);
   await page.mouse.wheel(0, 100_000);
-  const room = () =>
-    rows.evaluate((el) => {
-      const last = [...el.querySelectorAll('[data-nav-key]')].at(-1);
-      return el.getBoundingClientRect().bottom - (last?.getBoundingClientRect().bottom ?? 0);
-    });
-  const top = () => rows.evaluate((el) => el.scrollTop);
-  await expect(rows.locator('[aria-current="page"]')).toHaveAttribute(
-    'data-nav-key',
-    /^(assumption|tradeoff|decision)\./,
+  await expect(marked).toHaveAttribute('data-nav-id', 'layer.reasoning');
+  await expect(marked).toBeInViewport();
+  expect(await shown()).toEqual(before);
+
+  // A click on another entry goes to it by name.
+  const other = entry(searchParam(page, 'at') ?? '').locator(
+    'xpath=preceding::article[@data-entity-key][1]',
   );
-  // Rows either fill the list to its foot or start at its top.
-  await expect.poll(async () => (await top()) === 0 || (await room()) < 48).toBe(true);
+  const key = (await other.getAttribute('data-entity-key')) ?? '';
+  await other.getByRole('button').first().click();
+  await expect(marked).toHaveAttribute('data-nav-key', key);
+  expect((await shown()).length).toBeGreaterThan(before.length);
 });
 
 test('on a phone the selected entry opens in a sheet over the text, and closes', async ({

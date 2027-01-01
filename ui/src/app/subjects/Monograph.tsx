@@ -154,6 +154,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
         search: (prev) => ({ ...shellSearch.parse(prev), at: key }),
         // Reading on is not a step to go back over.
         replace: true,
+        state: { scrolled: true },
         resetScroll: false,
       });
     },
