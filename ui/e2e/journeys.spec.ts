@@ -59,9 +59,7 @@ test.describe('Workbench journeys', () => {
     expect(errors).toEqual([]);
   });
 
-  test('monograph order and density switching updates URL and rendered structure', async ({
-    page,
-  }) => {
+  test('monograph order switching updates URL and rendered structure', async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto('/w/self?view=read');
     const doc = page.getByRole('main', { name: 'Document' });
@@ -94,26 +92,6 @@ test.describe('Workbench journeys', () => {
     await groupBy.getByRole('button', { name: 'By facet' }).click();
     await expect.poll(() => searchParam(page, 'order')).toBeNull();
     await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
-
-    // Density: headline is what the document opens at, and full renders the fields it leaves out
-    const density = doc.getByRole('group', { name: 'Density' });
-    const pressed = (name: string) =>
-      expect(density.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
-    await pressed('Headline');
-    const headlineFields = await doc.locator('[data-field]').count();
-
-    await density.getByRole('button', { name: 'Prose' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBe('prose');
-    await pressed('Prose');
-
-    await density.getByRole('button', { name: 'Full' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBe('full');
-    await pressed('Full');
-    await expect.poll(() => doc.locator('[data-field]').count()).toBeGreaterThan(headlineFields);
-
-    await density.getByRole('button', { name: 'Headline' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBeNull();
-    await pressed('Headline');
 
     expect(errors).toEqual([]);
   });

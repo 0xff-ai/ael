@@ -298,21 +298,14 @@ test('the scope is chosen with the keyboard, holds the document to it, and clear
   expect(errors).toEqual([]);
 });
 
-test('a phone keeps the density and the scope behind one button of the bar', async ({ page }) => {
+test('a phone sets the scope from the bar', async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 360, height: 740 });
-  await page.goto('/w/self?view=read');
+  await page.goto('/w/self?view=read&scope=component.workbench');
   const { doc } = partsOf(page);
-  await doc.getByRole('button', { name: 'Density and scope' }).click();
-  const settings = page.getByRole('dialog');
-  await expect(settings.getByRole('combobox', { name: 'Scope' })).toBeVisible();
-  const box = await settings.boundingBox();
-  expect(box?.x).toBeGreaterThanOrEqual(0);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
-  const density = settings.getByRole('group', { name: 'Density' });
-  await density.getByRole('button', { name: 'Full' }).click();
-  await expect.poll(() => searchParam(page, 'density')).toBe('full');
-  await page.keyboard.press('Escape');
-  await expect(settings).toBeHidden();
+  await expect(doc.getByRole('combobox', { name: 'Scope' })).toBeInViewport({ ratio: 1 });
+  await doc.getByRole('button', { name: 'Clear scope' }).click();
+  await expect.poll(() => searchParam(page, 'scope')).toBeNull();
+  await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
   expect(errors).toEqual([]);
 });

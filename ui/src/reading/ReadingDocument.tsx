@@ -3,10 +3,8 @@
 // near the view mount (`window`): a 300-entity spec stays a few hundred elements, not twenty
 // thousand, so a theme flip, a hover or a click restyles and re-renders what the reader sees.
 import { memo, useRef } from 'react';
-import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { AgentDiagnostic, CheckReport } from '../ael/schema';
-import type { Density } from '../document/fields';
 import type { ItemStyle } from './DocItem';
 import { DocSection } from './DocSection';
 import type { Section } from './order';
@@ -16,9 +14,7 @@ import { Passage } from './PassageView';
 import { PassageWindowProvider, usePassageWindow, Windowed } from './window';
 
 interface ReadingDocumentProps {
-  graph: Graph;
   sections: readonly Section[];
-  density: Density;
   item: ItemStyle;
   check?: CheckReport;
   selected?: string;
@@ -63,15 +59,7 @@ const DocPassage = memo(function BoundDocPassage({ entityKey, onOpen, ...props }
   return <Passage {...props} onOpen={() => onOpen?.(entityKey)} />;
 });
 
-export function ReadingDocument({
-  graph,
-  sections,
-  density,
-  item,
-  check,
-  selected,
-  onOpen,
-}: ReadingDocumentProps) {
+export function ReadingDocument({ sections, item, check, selected, onOpen }: ReadingDocumentProps) {
   const host = useRef<HTMLDivElement>(null);
   const win = usePassageWindow(host);
   const findings = findingsByEntity(check);
@@ -89,17 +77,10 @@ export function ReadingDocument({
             renderItem={(detail, ctx) => {
               const key = keyOf(detail.entity.key);
               return (
-                <Windowed
-                  detail={detail}
-                  graph={graph}
-                  density={density}
-                  lead={ctx.lead !== undefined}
-                  forced={landing.has(key)}
-                >
+                <Windowed detail={detail} lead={ctx.lead !== undefined} forced={landing.has(key)}>
                   <DocPassage
                     entityKey={key}
                     detail={detail}
-                    density={density}
                     item={item}
                     findings={findings.get(key) ?? NONE}
                     selected={key === selected}

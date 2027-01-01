@@ -31,7 +31,7 @@ export function CodeSection({ detail }: { detail: ShowEntityDetail }) {
         <Part label="Code">
           {/* The lines reach 20 past their column, to the edge of the page's text. */}
           <div className="pr-5">
-            <CodeTargets detail={detail} source />
+            <CodeTargets detail={detail} />
           </div>
         </Part>
       )}

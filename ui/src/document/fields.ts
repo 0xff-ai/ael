@@ -110,76 +110,6 @@ export const PLACEMENT: Placements = {
   assumption: { if_broken: 'prose' },
 };
 
-import type { Density } from '../ael/search';
-import { DENSITIES } from '../ael/search';
-
-export { DENSITIES, type Density };
-
-type DensityTable = {
-  readonly [Kind in EntityKind]: { readonly [Field in keyof SpecOf<Kind>]-?: Density };
-};
-
-/**
- * The least density that writes each body field in the text. Typed like `PLACEMENT`: a field added
- * to a kind's spec is a compile error here until it has a density. `holds_in` is `headline`: a
- * statement without its condition would promise too much. What the spec says in words and what the
- * entity points at are `prose`. One-word facts and a state's lifecycle are `full`.
- */
-export const DENSITY: DensityTable = {
-  requirement: {},
-  invariant: { category: 'full', scope: 'prose', holds_in: 'headline', assumes: 'prose' },
-  component: {
-    parent: 'prose',
-    external: 'full',
-    uses: 'prose',
-    forbids: 'prose',
-    implements: 'prose',
-    satisfies: 'prose',
-    preserves: 'prose',
-  },
-  interface: { mechanism: 'full', compatibility: 'prose', preserves: 'prose' },
-  state: {
-    owner: 'prose',
-    access: 'full',
-    derived_from: 'prose',
-    guarantees: 'prose',
-    phases: 'full',
-    transitions: 'full',
-    preserves: 'prose',
-  },
-  operation: {
-    owner: 'prose',
-    exposed_on: 'prose',
-    calls: 'prose',
-    reads: 'prose',
-    writes: 'prose',
-    pre: 'prose',
-    post: 'prose',
-    errors: 'prose',
-    satisfies: 'prose',
-    preserves: 'prose',
-  },
-  flow: {
-    triggered_by: 'prose',
-    recovers: 'prose',
-    steps: 'prose',
-    satisfies: 'prose',
-    preserves: 'prose',
-  },
-  decision: {
-    rejected_alternatives: 'prose',
-    motivated_by: 'prose',
-    affects: 'prose',
-    assumes: 'prose',
-  },
-  tradeoff: { via: 'prose', sides: 'prose', assumes: 'prose' },
-  assumption: { if_broken: 'prose' },
-};
-
-/** Whether the text at `density` writes a field of density `field`. */
-export const writtenAt = (field: Density, density: Density): boolean =>
-  DENSITIES.indexOf(field) <= DENSITIES.indexOf(density);
-
 interface ProseField {
   field: string;
   text: string;
@@ -204,7 +134,7 @@ interface SheetFields {
 }
 
 /** Absent, empty string, empty list and empty object are "no value"; `false` and `0` are values. */
-export const isEmptyValue = (value: unknown): boolean =>
+const isEmptyValue = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
   value === '' ||

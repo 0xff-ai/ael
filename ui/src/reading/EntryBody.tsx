@@ -1,25 +1,23 @@
-// What an entry says under its title, in the text and wherever an entity opens: the statement,
-// when it holds, what the check found, then labelled rows. Each line is one size.
+// What the document writes under an entry's title: the statement, when it holds, what the check found
+// and, for a decision, its rationale. The inspector holds the rest.
 import { regimesOf } from '../ael/body';
 import type { Diagnostic, ShowEntityDetail } from '../ael/schema';
 import { HoldsIn, Prose, RuleMark } from '../atoms';
 import { Row, Rows } from '../document/layout';
-import { FieldRows } from './FieldView';
-import type { Field } from './passage';
+
+/** Why a decision was taken: its statement alone is half of it. Other kinds leave it out. */
+export const rationaleOf = ({ entity }: ShowEntityDetail): string | undefined =>
+  entity.key.kind === 'decision' && entity.rationale !== '' ? entity.rationale : undefined;
 
 export function EntryBody({
   detail,
-  fields,
-  rail = false,
   findings = [],
 }: {
   detail: ShowEntityDetail;
-  fields: readonly Field[];
-  /** A state's lifecycle drawn in place of the rows for its phases and transitions. */
-  rail?: boolean;
   findings?: readonly Diagnostic[];
 }) {
   const { statement, body } = detail.entity;
+  const rationale = rationaleOf(detail);
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {statement !== '' && (
@@ -45,7 +43,13 @@ export function EntryBody({
           </Row>
         </Rows>
       )}
-      <FieldRows detail={detail} fields={fields} rail={rail} />
+      {rationale !== undefined && (
+        <Rows>
+          <Row label="rationale" field="rationale">
+            <Prose text={rationale} />
+          </Row>
+        </Rows>
+      )}
     </div>
   );
 }

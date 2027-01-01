@@ -1,6 +1,6 @@
 // `/w/$ws?view=read`: the Document. The whole spec as one continuous editorial document, in the
-// navigator's order, at a density (`passage` presets: headline, prose, full), optionally scoped
-// to one component and what it owns. The bar over it stays: where the reader is, and those settings.
+// navigator's order, optionally scoped to one component and what it owns. The bar over it stays:
+// where the reader is, and the scope.
 // The text sets at a reading measure and at one place, whatever stands beside it. The docked pane
 // shows the entity the reader is at in full and follows them through the document until it is pinned;
 // a click on an entry or a reference shows that one. On a narrow page a click opens it in a sheet.
@@ -116,7 +116,6 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const context = useMapReport(ws)?.context;
   const navigate = useNavigate();
   const order = search.order ?? 'layer';
-  const density = search.density ?? 'headline';
   const single = oneColumn(useShellLayout());
   const check = useCheckReport(ws);
   // Ordered once per graph and setting: a new array here re-renders every passage.
@@ -186,7 +185,6 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
             scoped?.lead === undefined ? 'Document' : `${titleOf(scoped.lead.entity).text} document`
           }
           stop={stop}
-          density={density}
           scope={search.scope}
           components={leads}
         />
@@ -208,9 +206,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
           )}
           <RefHandlerProvider value={{ open: (key) => select(key, false) }}>
             <ReadingDocument
-              graph={graph}
               sections={sections}
-              density={density}
               item={single ? 'bullet' : 'hang'}
               check={check}
               selected={search.at}

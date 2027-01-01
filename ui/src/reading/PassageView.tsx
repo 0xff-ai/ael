@@ -1,14 +1,11 @@
-// An entity as the document writes it at a density.
+// An entity as the document writes it.
 import type { Diagnostic, ShowEntityDetail } from '../ael/schema';
-import type { Density } from '../document/fields';
 import type { ItemStyle } from './DocItem';
 import { DocItem } from './DocItem';
 import { EntryBody } from './EntryBody';
-import { passage } from './passage';
 
 export interface PassageProps {
   detail: ShowEntityDetail;
-  density: Density;
   item: ItemStyle;
   findings: readonly Diagnostic[];
   selected: boolean;
@@ -21,7 +18,6 @@ export interface PassageProps {
 
 export function Passage({
   detail,
-  density,
   item,
   findings,
   selected,
@@ -38,12 +34,7 @@ export function Passage({
       showKind={showKind}
       onOpen={onOpen}
     >
-      <EntryBody
-        detail={detail}
-        fields={passage(detail, density)}
-        rail={density === 'full'}
-        findings={findings}
-      />
+      <EntryBody detail={detail} findings={findings} />
     </DocItem>
   );
 }

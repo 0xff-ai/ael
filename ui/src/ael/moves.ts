@@ -19,7 +19,6 @@ export const atDocument = (search: ShellSearch, key: string): ShellSearch => ({
   ...carried(search),
   spec: undefined,
   ...(search.view === 'read' && search.pin === true && { pin: true }),
-  density: search.density,
   scope: search.view === 'read' ? search.scope : undefined,
   view: 'read',
   at: key,

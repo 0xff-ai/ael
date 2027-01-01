@@ -6,17 +6,7 @@ import type { EntityKey } from '../ael/keys';
 import { keyOf } from '../ael/keys';
 import { sentenceCase } from '../ael/labels';
 import type { Phase } from '../ael/schema';
-import {
-  ForbidIcon,
-  kindLabel,
-  layerText,
-  PAIR,
-  PAIR_LABEL,
-  PAIRS,
-  Prose,
-  Ref,
-  SectionLabel,
-} from '../atoms';
+import { ForbidIcon, PAIR, PAIR_LABEL, PAIRS, Prose, Ref, SectionLabel } from '../atoms';
 
 /** A block under a section label: 24 above the label, 6 below it. */
 export function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -92,57 +82,6 @@ export function RefList({ keys, tone }: { keys: readonly EntityKey[]; tone?: 'fo
 /** What stands before references in a row, in a lane of its own: their kind, a step's number. */
 export const BEFORE = 'w-[78px] shrink-0';
 
-/** What is said of a reference: a use's purpose, a forbid's reason. Equal ids say the same. */
-export interface RefNote {
-  id: string;
-  text: ReactNode;
-}
-
-/**
- * What a relation points at: each kind's name once, in a lane of its own, then its references.
- * References with the same note stand together, over it.
- */
-export function References({
-  keys,
-  tone,
-  notes,
-}: {
-  keys: readonly EntityKey[];
-  tone?: 'forbid';
-  /** By entity key. */
-  notes?: ReadonlyMap<string, RefNote>;
-}) {
-  const kinds = Map.groupBy(keyed(keys, keyOf), ([, entityKey]) => entityKey.kind);
-  const texts = new Map(notes?.values().map(({ id, text }) => [id, text]));
-  return (
-    <div className="flex w-full min-w-0 flex-col gap-1">
-      {[...kinds].map(([kind, refs]) => (
-        <div key={kind} className="flex min-w-0 items-baseline gap-x-2">
-          <span
-            className={clsx('t-label', BEFORE, tone === 'forbid' ? 'text-forbid' : layerText(kind))}
-          >
-            {kindLabel(kind, refs.length)}
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            {[...Map.groupBy(refs, ([, entityKey]) => notes?.get(keyOf(entityKey))?.id ?? '')].map(
-              ([note, noted]) => (
-                <div key={note} className="flex min-w-0 max-w-full flex-col items-start gap-0.5">
-                  <span className="flex max-w-full flex-wrap gap-x-3 gap-y-1">
-                    {noted.map(([key, entityKey]) => (
-                      <Ref key={key} entityKey={entityKey} tone={tone} />
-                    ))}
-                  </span>
-                  {texts.get(note)}
-                </div>
-              ),
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** Mono words that wrap with 12 between them. */
 export function MonoList({ items }: { items: readonly (string | number)[] }) {
   return (
@@ -169,9 +108,9 @@ export function PhaseList({ phases }: { phases: readonly Phase[] }) {
  * A longer name widens the lane for every row rather than breaking mid-word. Under 480 wide each
  * name sits over its text. For a `dl` in a `PAIRS` container; each pair is a `NAMED_ROW`.
  */
-export const NAMED_ROWS =
+const NAMED_ROWS =
   'flex flex-col gap-y-1.5 @min-[480px]:grid @min-[480px]:grid-cols-[minmax(78px,max-content)_1fr] @min-[480px]:gap-x-2';
-export const NAMED_ROW = 'flex flex-col @min-[480px]:contents';
+const NAMED_ROW = 'flex flex-col @min-[480px]:contents';
 
 /**
  * `name -> text` records (errors, rejected), the name in t-mono. Takes the full width, because a size

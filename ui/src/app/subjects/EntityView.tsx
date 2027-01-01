@@ -14,6 +14,7 @@ import {
   ErrorMessage,
   HazardSwatch,
   isForbidRel,
+  Mono,
   RefHandlerProvider,
   Stamp,
   useScope,
@@ -24,9 +25,7 @@ import { Declaration, EntitySheet, SectionsProvider, sections } from '../../docu
 import { RefList, Row, Rows } from '../../document/layout';
 import { referencedBy } from '../../document/references';
 import { CodeSection } from '../../reading/CodeSection';
-import { FieldRows } from '../../reading/FieldView';
 import { holdersOf } from '../../reading/order';
-import { fieldsOf } from '../../reading/passage';
 import { HistoryPanel } from '../../review';
 import { MAIN_WIDTH } from '../frame';
 import { useMarks } from '../marks';
@@ -103,12 +102,17 @@ export function EntityInspector({
   );
 }
 
+const TRUST = ['privilege', 'integrity', 'confidentiality'] as const;
+
 /**
  * What the sheet leaves out: the entity's trust, then the relations that arrive at it. A component's
  * figure draws those, and the decisions that affect an entity follow in full.
  */
 function BesideSheet({ detail }: { detail: ShowEntityDetail }) {
-  const trust = fieldsOf(detail).filter(({ id }) => id.startsWith('trust.'));
+  const trust = TRUST.flatMap((name) => {
+    const level = detail.security_binding?.[name];
+    return level === undefined ? [] : [{ name, level }];
+  });
   const arriving =
     detail.entity.key.kind === 'component' ? [] : referencedBy(detail.incoming ?? []);
   if (trust.length === 0 && arriving.length === 0) {
@@ -116,7 +120,15 @@ function BesideSheet({ detail }: { detail: ShowEntityDetail }) {
   }
   return (
     <div className="flex flex-col gap-1.5 pt-6">
-      <FieldRows detail={detail} fields={trust} />
+      {trust.length > 0 && (
+        <Rows>
+          {trust.map(({ name, level }) => (
+            <Row key={name} label={name} field={`trust.${name}`}>
+              <Mono>{level}</Mono>
+            </Row>
+          ))}
+        </Rows>
+      )}
       {arriving.length > 0 && (
         <Rows>
           {arriving.map(({ rel, phrase, refs }) => {

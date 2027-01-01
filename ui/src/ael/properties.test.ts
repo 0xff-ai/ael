@@ -16,7 +16,6 @@ import {
   atPlace,
   atSpec,
   carried,
-  DENSITIES,
   MARKS,
   marksOf,
   navigateToEntity,
@@ -100,9 +99,6 @@ const validShellSearchGen: gs.PrintableGenerator<ShellSearch> = gs.composite((tc
     out.spot = tc.draw(entityKeyStrGen);
   }
   if (tc.draw(gs.booleans())) {
-    out.density = tc.draw(gs.sampledFrom([...DENSITIES]));
-  }
-  if (tc.draw(gs.booleans())) {
     out.base = tc.draw(revisionGen);
   }
   if (tc.draw(gs.booleans())) {
@@ -143,7 +139,6 @@ const SHELL_KEYS = [
   'open',
   'ports',
   'spot',
-  'density',
   'base',
   'head',
   'strict',
@@ -166,7 +161,7 @@ const arbitraryValueGen = gs.oneOf<unknown>(
   gs.floats({ allowNan: true, allowInfinity: true }),
   gs.text({ maxSize: 30 }),
   entityKeyStrGen,
-  gs.sampledFrom([...THEMES, ...ORDERS, ...DENSITIES, 'all', 'none', '-bad', 'operation:colon']),
+  gs.sampledFrom([...THEMES, ...ORDERS, 'all', 'none', '-bad', 'operation:colon']),
   gs.arrays(gs.text({ maxSize: 6 }), { maxSize: 3 }),
   gs.record({ nested: gs.integers({ minValue: 0, maxValue: 5 }) }),
 );
@@ -610,11 +605,10 @@ describe('Hegel properties: moves between subjects', () => {
         expect(moved[field]).toEqual(base[field]);
       }
 
-      const reading = { ...base, view: 'read' as const, scope: target, density: 'full' as const };
+      const reading = { ...base, view: 'read' as const, scope: target };
       const doc = atDocument(reading, target);
       expect(doc.view).toBe('read');
       expect(doc.at).toBe(target);
-      expect(doc.density).toBe('full');
       // A document keeps its scope only when it was already reading that scope.
       expect(doc.scope).toBe(target);
       expect(atDocument({ ...reading, view: 'graph' }, target).scope).toBeUndefined();

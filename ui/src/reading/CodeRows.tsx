@@ -84,8 +84,8 @@ function Source({ anchor, open }: { anchor: CodeAnchor; open: boolean }) {
   );
 }
 
-/** Each symbol, then files, globs and packages. With `source`, the symbols' lines under them. */
-export function CodeTargets({ detail, source }: { detail: ShowEntityDetail; source: boolean }) {
+/** Each symbol with its lines, then files, globs and packages. */
+export function CodeTargets({ detail }: { detail: ShowEntityDetail }) {
   const code = detail.impl_binding?.code ?? [];
   const { data, isPending } = useEnvelope(detail, code);
   const anchors = codeAnchors(detail.entity.key, code, data);
@@ -96,7 +96,7 @@ export function CodeTargets({ detail, source }: { detail: ShowEntityDetail; sour
   };
   const paths = code.filter((ref) => ref.kind !== 'symbol');
   return (
-    <div className={clsx('flex w-full min-w-0 flex-col', source ? 'gap-4' : 'gap-1.5')}>
+    <div className="flex w-full min-w-0 flex-col gap-4">
       {anchors.map((anchor, i) => (
         <div
           key={anchor.symbol}
@@ -107,7 +107,7 @@ export function CodeTargets({ detail, source }: { detail: ShowEntityDetail; sour
           <Target pending={isPending}>
             <SymbolLines anchor={anchor} />
           </Target>
-          {source && <Source anchor={anchor} open={i < OPEN} />}
+          <Source anchor={anchor} open={i < OPEN} />
         </div>
       ))}
       {paths.length > 0 && (

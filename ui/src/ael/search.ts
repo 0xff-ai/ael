@@ -12,9 +12,6 @@ import { ContextScope } from './schema';
 
 export { THEMES };
 
-export const DENSITIES = ['headline', 'prose', 'full'] as const;
-export type Density = (typeof DENSITIES)[number];
-
 /** `layer` stays the id (and the URL's default, never written); only the label says facet. */
 export const ORDERS = ['layer', 'component', 'file'] as const;
 export type Order = (typeof ORDERS)[number];
@@ -110,8 +107,6 @@ export const shellSearch = themeSearch.extend({
   ports: flag,
   /** Graph: the Agent Spotlight's root entity. Absent: off. */
   spot: entityKey.optional().catch(undefined),
-  /** Monograph density. Absent: headline. */
-  density: z.enum(DENSITIES).optional().catch(undefined),
 
   // Change: absent `base` is HEAD, absent `head` the worktree.
   base: revision.optional().catch(undefined),

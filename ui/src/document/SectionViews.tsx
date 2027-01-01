@@ -65,7 +65,7 @@ function Step({ step, label }: { step: FlowStep; label: string }) {
 }
 
 /** A flow's steps in order, each after its number. */
-export function Steps({ steps }: { steps: readonly FlowStep[] }) {
+function Steps({ steps }: { steps: readonly FlowStep[] }) {
   return (
     <ol className="flex w-full min-w-0 flex-col gap-1">
       {steps.map((step, i) => (
@@ -129,7 +129,7 @@ export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
 }
 
 /** A state's transitions: from, to, the operations that drive each, and its condition. */
-export function Transitions({ transitions }: { transitions: readonly Transition[] }) {
+function Transitions({ transitions }: { transitions: readonly Transition[] }) {
   return (
     <table className="w-full border-collapse text-left">
       <thead>
