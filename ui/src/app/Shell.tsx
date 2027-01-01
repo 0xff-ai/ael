@@ -21,7 +21,6 @@ import {
   workspacesQuery,
 } from '../ael/api';
 import { keyOf } from '../ael/keys';
-import type { ShowEntityDetail } from '../ael/schema';
 import type { Mark, Place, ShellSearch } from '../ael/search';
 import {
   carried,
@@ -40,10 +39,10 @@ import { PERSPECTIVES, Perspectives } from '../chrome/Perspectives';
 import { Sheet } from '../chrome/Sheet';
 import { Sidemap } from '../chrome/Sidemap';
 import { SpecPane } from '../chrome/SpecPane';
+import { sidemapGroups } from '../chrome/sidemapLayout';
 import { TopBar } from '../chrome/TopBar';
 import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
-import type { Section } from '../reading/order';
 import { DEFAULT_ORDER, entitiesOf, orderDocument } from '../reading/order';
 import { useCoarse } from '../theme/media';
 import { ShellLayoutProvider } from './document';
@@ -62,14 +61,6 @@ const subscribeResize = (onChange: () => void) => {
   return () => window.removeEventListener('resize', onChange);
 };
 const useViewportWidth = () => useSyncExternalStore(subscribeResize, () => window.innerWidth);
-
-/** Sections flattened to their entity runs: the sidemap's rows and gaps. */
-function runsOf(sectionList: readonly Section[]): ShowEntityDetail[][] {
-  return sectionList.flatMap((section) => {
-    const own = [...(section.lead === undefined ? [] : [section.lead]), ...section.items];
-    return [...(own.length > 0 ? [own] : []), ...runsOf(section.sections)];
-  });
-}
 
 /** The shell keys' `along`: `'page'` while a page is open, `'place'` in a place view, else none. */
 function alongOf(pageKey: string | undefined, inPlaceView: boolean): 'page' | 'place' | undefined {
@@ -204,7 +195,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const order = search.order ?? DEFAULT_ORDER;
   const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
   const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
-  const runs = useMemo(() => runsOf(ordered), [ordered]);
+  const runs = useMemo(() => sidemapGroups(ordered), [ordered]);
   const [jump, setJump] = useState<JumpState>({ open: false });
   const [drawer, setDrawer] = useState(false);
   // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.

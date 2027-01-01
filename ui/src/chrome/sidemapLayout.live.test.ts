@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
-import type { ShowEntityDetail } from '../ael/schema';
-import type { Section } from '../reading/order';
-import { entitiesOf, ORDERS, orderDocument } from '../reading/order';
+import { entitiesOf, holdersOf, ORDERS, orderDocument } from '../reading/order';
 import { fixtureGraph } from '../testing/live';
 import {
   barRoom,
@@ -10,6 +8,7 @@ import {
   LADDER,
   rowAt,
   SIDEMAP,
+  sidemapGroups,
   sidemapLayout,
   viewportBand,
 } from './sidemapLayout';
@@ -17,21 +16,14 @@ import {
 const self = fixtureGraph('self');
 const WIDTH = 56;
 
-/** Sections as entity runs, as the shell hands them over. */
-const runs = (sections: readonly Section[]): ShowEntityDetail[][] =>
-  sections.flatMap((section) => {
-    const own = [...(section.lead === undefined ? [] : [section.lead]), ...section.items];
-    return [...(own.length > 0 ? [own] : []), ...runs(section.sections)];
-  });
-
-const groups = runs(orderDocument(self, 'layer'));
+const groups = sidemapGroups(orderDocument(self, 'layer'));
 const tall = sidemapLayout(groups, { width: WIDTH, height: 2000 });
 
 describe('sidemapLayout', () => {
   it('draws one row per entity in the Explorer order, for every order', () => {
     for (const order of ORDERS) {
       const sections = orderDocument(self, order);
-      const layout = sidemapLayout(runs(sections), { width: WIDTH, height: 800 });
+      const layout = sidemapLayout(sidemapGroups(sections), { width: WIDTH, height: 800 });
       expect(layout.rows.map((r) => r.key)).toEqual(
         entitiesOf(sections).map((d) => keyOf(d.entity.key)),
       );
@@ -59,6 +51,27 @@ describe('sidemapLayout', () => {
       expect(row.bar).toBe(Math.round(row.bar));
       expect(row.bar).toBeGreaterThanOrEqual(Math.round(SIDEMAP.floor * room));
       expect(row.bar).toBeLessThanOrEqual(room);
+    }
+  });
+});
+
+describe('sidemapGroups', () => {
+  it('keeps a component and all it holds in one run, each level a step in', () => {
+    const sections = orderDocument(self, 'component');
+    const runs = sidemapGroups(sections);
+    for (const section of sections) {
+      if (section.lead === undefined) {
+        continue;
+      }
+      const held = entitiesOf([section]).map((d) => keyOf(d.entity.key));
+      const run = runs.find((entries) =>
+        entries.some(({ detail }) => keyOf(detail.entity.key) === held[0]),
+      );
+      const keys = run?.map(({ detail }) => keyOf(detail.entity.key)) ?? [];
+      expect(held.length > 1 ? keys : keys.filter((key) => key === held[0])).toEqual(held);
+    }
+    for (const { detail, depth } of runs.flat()) {
+      expect(depth).toBe(holdersOf(self, keyOf(detail.entity.key)).length);
     }
   });
 });

@@ -13,15 +13,14 @@ import { match } from 'ts-pattern';
 import type { Layer } from '../ael/keys';
 import { keyOf, layerOf } from '../ael/keys';
 import type { MarkData } from '../ael/marks';
-import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { KindIcon, kindLabel, layerText } from '../atoms';
-import type { SidemapLayout } from './sidemapLayout';
+import type { SidemapEntry, SidemapLayout } from './sidemapLayout';
 import { deviceRect, rowAt, SIDEMAP, sidemapLayout, viewportBand } from './sidemapLayout';
 
 interface SidemapProps {
   /** Entities by section, in reading order. */
-  groups: readonly (readonly ShowEntityDetail[])[];
+  groups: readonly (readonly SidemapEntry[])[];
   /** Entities on screen: the viewport window. */
   here: ReadonlySet<string>;
   marks: MarkData;
@@ -39,7 +38,10 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
   const height = useHeight(box);
   const layout = useMemo(() => sidemapLayout(groups, { width, height }), [groups, width, height]);
   const details = useMemo(
-    () => new Map(groups.flatMap((g) => g.map((d) => [keyOf(d.entity.key), d] as const))),
+    () =>
+      new Map(
+        groups.flatMap((g) => g.map(({ detail }) => [keyOf(detail.entity.key), detail] as const)),
+      ),
     [groups],
   );
   // Re-renders (and so redraws, below) when the theme flips; colours are read at draw time.
@@ -209,14 +211,14 @@ function draw(
   const barX = SIDEMAP.inset + SIDEMAP.lead + SIDEMAP.leadGap;
   for (const row of layout.rows) {
     ctx.fillStyle = color(LAYER_VAR[layerOf(row.kind)]);
-    fill(SIDEMAP.inset, row.y, SIDEMAP.lead, rowH);
+    fill(SIDEMAP.inset + row.indent, row.y, SIDEMAP.lead, rowH);
     if (marks.health?.has(row.key) && hazard !== null) {
       ctx.fillStyle = hazard;
-      fill(barX, row.y, row.bar, rowH);
+      fill(barX + row.indent, row.y, row.bar, rowH);
       continue;
     }
     ctx.fillStyle = barFill(row.key);
-    fill(barX, row.y, row.bar, rowH);
+    fill(barX + row.indent, row.y, row.bar, rowH);
   }
 }
 
