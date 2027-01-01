@@ -81,7 +81,7 @@ function headingOf(lead: 2 | 3 | 4 | undefined, titleButton: ReactNode): ReactNo
 }
 
 /**
- * The kind after the title. Where the section's heading already names it, it shows with the pointer
+ * The kind after the title. Where the section already says it, it shows with the pointer
  * or the focus on the entry, and while the entry is selected.
  * Its room is always kept, so a column too narrow for it beside most titles leaves it out, as does a
  * touch screen, which has no pointer to rest.

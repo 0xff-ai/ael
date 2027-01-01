@@ -44,7 +44,7 @@ import { TopBar } from '../chrome/TopBar';
 import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
 import type { Section } from '../reading/order';
-import { entitiesOf, orderDocument } from '../reading/order';
+import { DEFAULT_ORDER, entitiesOf, orderDocument } from '../reading/order';
 import { useCoarse } from '../theme/media';
 import { ShellLayoutProvider } from './document';
 import { DOCUMENT_BAR, MAIN_WIDTH, oneColumn, SIDEMAP, shellLayout } from './frame';
@@ -201,7 +201,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const setInPlace = useSearchInPlace();
   const { subject, perspective, mapView, documentView, specView, place, current, along } =
     useReader(ws, search);
-  const order = search.order ?? 'layer';
+  const order = search.order ?? DEFAULT_ORDER;
   const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
   const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
   const runs = useMemo(() => runsOf(ordered), [ordered]);
@@ -289,7 +289,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       place={place}
       marks={marks}
       onOrder={(next) =>
-        setInPlace((prev) => ({ ...prev, order: next === 'layer' ? undefined : next }))
+        setInPlace((prev) => ({ ...prev, order: next === DEFAULT_ORDER ? undefined : next }))
       }
       onFollow={closeDrawer}
       onClose={closeDrawer}

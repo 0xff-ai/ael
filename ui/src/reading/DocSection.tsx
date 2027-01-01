@@ -14,7 +14,7 @@ import { tone } from './tone';
 interface ItemContext {
   /** Set when the entity leads its section: the heading level it takes. */
   lead?: 2 | 3 | 4;
-  /** True when the enclosing section does not already name this entity's kind. */
+  /** True when neither its section nor its place as a component names this entity's kind. */
   showKind: boolean;
 }
 
@@ -78,7 +78,7 @@ function sectionHeading(
   }
   return (
     <div className="flex flex-col gap-1">
-      {renderItem(section.lead, { lead: level(depth), showKind: true })}
+      {renderItem(section.lead, { lead: level(depth), showKind: false })}
     </div>
   );
 }

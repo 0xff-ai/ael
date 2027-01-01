@@ -5,6 +5,7 @@ import { workspaceLabel } from '../../ael/github';
 import { keyOf } from '../../ael/keys';
 import type { ShellSearch } from '../../ael/search';
 import { titleOf } from '../../ael/title';
+import { DEFAULT_ORDER } from '../../reading/order';
 import { Document, DocumentRow } from '../document';
 import { DocumentMessage } from '../states';
 import { ContextPanel } from './Context';
@@ -36,7 +37,9 @@ export function EntitySubject({
     <Document
       label={titleOf(detail.entity).text}
       bar={
-        context ? undefined : <EntityBar ws={ws} detail={detail} order={search.order ?? 'layer'} />
+        context ? undefined : (
+          <EntityBar ws={ws} detail={detail} order={search.order ?? DEFAULT_ORDER} />
+        )
       }
     >
       {context ? (

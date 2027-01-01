@@ -192,6 +192,8 @@ interface RowsContext {
   toggle: (id: string) => void;
 }
 
+const APART = 'mt-2 border-resting border-t pt-2';
+
 function Rows({
   nodes,
   depth,
@@ -204,8 +206,9 @@ function Rows({
   return (
     <>
       {nodes.map((node, i) => {
-        // Top-level groups after components (component order's unhosted entities) stand apart.
-        const apart = depth === 0 && node.type === 'group' && nodes[i - 1]?.type === 'entity';
+        // At the top, component order's components stand apart from the facets before and after them.
+        const before = nodes[i - 1];
+        const apart = depth === 0 && before !== undefined && before.type !== node.type && APART;
         if (node.type === 'group' && node.nested) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: a labelled run of tree rows, not a fieldset
@@ -223,7 +226,7 @@ function Rows({
         if (node.type === 'group') {
           const isOpen = ctx.open(node.id);
           return (
-            <div key={node.id} className={clsx(apart && 'mt-2 border-resting border-t pt-2')}>
+            <div key={node.id} className={clsx(apart)}>
               <button
                 type="button"
                 data-glide-item
@@ -257,7 +260,11 @@ function Rows({
             </div>
           );
         }
-        return <EntityRows key={node.id} node={node} depth={depth} ctx={ctx} />;
+        return (
+          <div key={node.id} className={clsx(apart)}>
+            <EntityRows node={node} depth={depth} ctx={ctx} />
+          </div>
+        );
       })}
     </>
   );

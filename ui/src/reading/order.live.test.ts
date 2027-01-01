@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { isExternal } from '../ael/body';
+import { byDeclaration } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
 import { entitiesOf, holdersOf, orderDocument } from './order';
@@ -21,6 +23,22 @@ describe('orderDocument', () => {
         for (const kind of layer.sections) {
           expect(kind.items.filter((d) => d.entity.key.kind !== kind.kind)).toEqual([]);
         }
+      }
+    });
+
+    it('component order is intent, components as declared with what is external last, then the rest', () => {
+      const sections = orderDocument(graph, 'component');
+      const group = ({ lead, layer }: (typeof sections)[number]): number => {
+        if (lead === undefined) {
+          return layer === 'intent' ? 0 : 3;
+        }
+        return isExternal(lead.entity.body) ? 2 : 1;
+      };
+      const groups = sections.map(group);
+      expect(groups).toEqual(groups.toSorted());
+      for (const kind of [1, 2]) {
+        const leads = sections.flatMap((s) => (group(s) === kind ? (s.lead ?? []) : []));
+        expect(leads).toEqual(leads.toSorted(byDeclaration));
       }
     });
   });

@@ -13,8 +13,10 @@ import { ContextScope } from './schema';
 export { THEMES };
 
 /** `layer` stays the id (and the URL's default, never written); only the label says facet. */
-export const ORDERS = ['layer', 'component', 'file'] as const;
+export const ORDERS = ['component', 'layer', 'file'] as const;
 export type Order = (typeof ORDERS)[number];
+/** The order without one in the URL. */
+export const DEFAULT_ORDER: Order = 'component';
 
 /** Annotations every subject can show. They mark what is on screen and never filter it. */
 export const MARKS = ['health', 'diff', 'pinned'] as const;
@@ -88,7 +90,7 @@ export const shellSearch = themeSearch.extend({
     .refine((v) => BUILT_IN_VIEWS.has(v) || customViews.has(v))
     .optional()
     .catch(undefined),
-  /** Monograph order. Absent: by layer. */
+  /** Monograph order. Absent: `DEFAULT_ORDER`. */
   order: z.enum(ORDERS).optional().catch(undefined),
   /** Monograph and graph scope: one component and what it owns. */
   scope: entityKey.optional().catch(undefined),

@@ -101,7 +101,7 @@ export function Crumbs<Item extends Crumb>({
                       {text}
                     </span>
                     {kind !== undefined && (
-                      <span className="hidden shrink-0 @min-[380px]:inline">{kind}</span>
+                      <span className="hidden shrink-0 @min-[380px]:flex">{kind}</span>
                     )}
                   </>
                 ),

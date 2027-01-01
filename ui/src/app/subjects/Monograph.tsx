@@ -20,7 +20,7 @@ import { Sheet } from '../../chrome/Sheet';
 import { itemId, JUMP_MARGIN } from '../../reading/DocItem';
 import { sectionId } from '../../reading/DocSection';
 import type { Section } from '../../reading/order';
-import { orderDocument } from '../../reading/order';
+import { DEFAULT_ORDER, orderDocument } from '../../reading/order';
 import { ReadingDocument } from '../../reading/ReadingDocument';
 import { ContextView, hasMapContext } from '../../review';
 import { Document, useShellLayout } from '../document';
@@ -115,7 +115,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const graph = useGraph(ws);
   const context = useMapReport(ws)?.context;
   const navigate = useNavigate();
-  const order = search.order ?? 'layer';
+  const order = search.order ?? DEFAULT_ORDER;
   const single = oneColumn(useShellLayout());
   const check = useCheckReport(ws);
   // Ordered once per graph and setting: a new array here re-renders every passage.

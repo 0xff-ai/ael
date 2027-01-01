@@ -57,3 +57,16 @@ export const anchoredKeys = (graph: Graph): string[] =>
       ? [keyOf(detail.entity.key)]
       : [],
   );
+
+/** Declaration order: file, then line; entities without a location last, by id. */
+export function byDeclaration(
+  { entity: a }: ShowEntityDetail,
+  { entity: b }: ShowEntityDetail,
+): number {
+  if (a.loc === undefined || b.loc === undefined) {
+    return (
+      Number(a.loc === undefined) - Number(b.loc === undefined) || a.key.id.localeCompare(b.key.id)
+    );
+  }
+  return a.loc.file.localeCompare(b.loc.file) || a.loc.line - b.loc.line;
+}

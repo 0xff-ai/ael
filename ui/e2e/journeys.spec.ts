@@ -67,31 +67,28 @@ test.describe('Workbench journeys', () => {
 
     // Order switching via Explorer's Group by controls
     const groupBy = page.getByRole('group', { name: 'Group by' });
-    await expect(groupBy.getByRole('button', { name: 'By facet' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
+    const components = doc.locator('section[id^="sec-component."]');
+    const pressed = (name: string) =>
+      expect(groupBy.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+    await pressed('By component');
+    await expect(components).not.toHaveCount(0);
+    // What no component owns keeps its facet: intent opens the document.
+    await expect(doc.locator('section').first()).toHaveAttribute('id', 'sec-layer.intent');
 
-    await groupBy.getByRole('button', { name: 'By component' }).click();
-    await expect.poll(() => searchParam(page, 'order')).toBe('component');
-    await expect(groupBy.getByRole('button', { name: 'By component' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(doc.locator('section[id^="sec-component."]')).not.toHaveCount(0);
+    await groupBy.getByRole('button', { name: 'By facet' }).click();
+    await expect.poll(() => searchParam(page, 'order')).toBe('layer');
+    await pressed('By facet');
+    await expect(components).toHaveCount(0);
+    await expect(doc.locator('section[id="sec-layer.architecture"]')).toBeAttached();
 
     await groupBy.getByRole('button', { name: 'By file' }).click();
     await expect.poll(() => searchParam(page, 'order')).toBe('file');
-    await expect(groupBy.getByRole('button', { name: 'By file' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await pressed('By file');
     await expect(doc.locator('section[id^="sec-file."]')).not.toHaveCount(0);
 
-    await groupBy.getByRole('button', { name: 'By facet' }).click();
+    await groupBy.getByRole('button', { name: 'By component' }).click();
     await expect.poll(() => searchParam(page, 'order')).toBeNull();
-    await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
+    await expect(components).not.toHaveCount(0);
 
     expect(errors).toEqual([]);
   });

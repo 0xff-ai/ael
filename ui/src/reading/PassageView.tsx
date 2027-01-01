@@ -10,7 +10,7 @@ export interface PassageProps {
   findings: readonly Diagnostic[];
   selected: boolean;
   lead?: 2 | 3 | 4;
-  /** True when the enclosing section does not already name this entity's kind. */
+  /** Name the kind after the title at rest too. */
   showKind?: boolean;
   /** The title clicked. */
   onOpen?: () => void;
