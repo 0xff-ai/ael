@@ -7,9 +7,10 @@
 // outside it. Everything else (intent, reasoning, flows) sits on the cross-cutting rail, so
 // every entity is drawn somewhere, rolled into a card, or stands on the rail.
 //
-// Every edge between drawn nodes is kept (a hover lights them all); `route` marks the resting
-// skeleton the layout routes and draws: `uses` reduced transitively (a use another chain of uses
-// already implies is left to the hover), interfaces' edges, and never a forbids.
+// Every edge between drawn nodes is kept (a hover lights the boxes at their ends); `route` marks
+// the resting skeleton the layout routes and draws: `uses` reduced transitively (a use another
+// chain of uses already implies has no line, unless it crosses privilege levels), interfaces'
+// edges, and never a forbids.
 
 import { match, P } from 'ts-pattern';
 import { bodyOf } from '../ael/body';
@@ -42,7 +43,7 @@ export interface AtlasEdge {
    * uses, an interface above its implementer). Absent: it does not (forbids).
    */
   upper?: string;
-  /** Laid out and drawn at rest; otherwise drawn only while an end is lit. */
+  /** Laid out. The system level draws no other edge; a scope draws one while an end is lit. */
   route: boolean;
 }
 
@@ -185,12 +186,19 @@ function pushEdge(out: Map<string, AtlasEdge>, edge: Omit<AtlasEdge, 'id' | 'rou
   }
 }
 
+/** Whether `edge` joins two ends bound at different privilege levels. */
+export function crossesPrivilege(graph: Graph, { src, dst }: AtlasEdge): boolean {
+  const [from, to] = [src, dst].map((key) => graph.get(key)?.security_binding?.privilege);
+  return from !== undefined && to !== undefined && from !== to;
+}
+
 /**
- * `uses` edges another chain of uses already implies leave the resting skeleton. One at a time,
+ * `uses` edges another chain of uses already implies leave the resting skeleton, except those of
+ * `always`. One at a time,
  * in id order, so a cycle never drops both of two edges that imply each other: what each
  * source reaches over the skeleton stays what it reaches over every use.
  */
-function reduceUses(edges: AtlasEdge[]): AtlasEdge[] {
+function reduceUses(edges: AtlasEdge[], always: (edge: AtlasEdge) => boolean): AtlasEdge[] {
   const kept = new Set(
     edges
       .filter((edge) => edge.rel === 'uses')
@@ -222,7 +230,7 @@ function reduceUses(edges: AtlasEdge[]): AtlasEdge[] {
   };
   for (const id of [...kept]) {
     const edge = uses.find((use) => use.id === id);
-    if (edge !== undefined && reaches(edge.src, edge.dst, id)) {
+    if (edge !== undefined && !always(edge) && reaches(edge.src, edge.dst, id)) {
       kept.delete(id);
     }
   }
@@ -346,6 +354,19 @@ function countDrawn(
   );
 }
 
+/** The drawn components that implement the interface `key`. */
+const implementersOf = (
+  graph: Graph,
+  standsFor: ReadonlyMap<string, string>,
+  key: string,
+): Set<string> =>
+  new Set(
+    graph
+      .incoming(key, 'implements')
+      .map((edge) => standsFor.get(keyOf(edge.src)))
+      .filter((host) => host !== undefined),
+  );
+
 function systemLevel(graph: Graph, view: SystemView): Projection {
   const components = graph.byKind('component');
   const componentKeys = new Set(components.map(detailKey));
@@ -437,8 +458,14 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
     }
     for (const edge of graph.outgoing(detailKey(detail), 'uses')) {
       if (edge.dst.kind === 'interface') {
-        // Without ports an interface stands as its implementer, which this use does not reach.
-        if (view.ports) {
+        const hosts = implementersOf(graph, standsFor, keyOf(edge.dst));
+        if (!view.ports) {
+          // The use reaches what implements the interface left out.
+          for (const host of hosts) {
+            push({ src, dst: host, rel: 'uses', upper: src });
+          }
+        } else if (!hosts.has(src)) {
+          // What implements an interface needs no second line for using it too.
           push({ src, dst: keyOf(edge.dst), rel: 'uses_interface', upper: src });
         }
         continue;
@@ -462,7 +489,11 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
     }
   }
   const known = (key: string) => standsFor.get(key) === key;
-  const kept = reduceUses([...edges.values()].filter((edge) => known(edge.src) && known(edge.dst)));
+  const kept = reduceUses(
+    [...edges.values()].filter((edge) => known(edge.src) && known(edge.dst)),
+    // The trust overlay marks the lines that cross privilege levels, so each has one.
+    (edge) => crossesPrivilege(graph, edge),
+  );
   // A closed card wears what its parts use and forbid, counted once per drawn node.
   const rolledOf = (key: string) => ({
     uses: new Set(

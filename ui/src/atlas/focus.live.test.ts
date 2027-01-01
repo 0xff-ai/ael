@@ -72,6 +72,14 @@ describe('highlightOf', () => {
     expect(aof.keys).toContain('invariant.deterministic_propagation');
   });
 
+  it('lights, for a component closed into a container, only the edges that carry its relations', () => {
+    const projection = system('self');
+    expect(projection.standsFor.get('component.delivery')).toBe('component.cli_and_dist');
+    const h = highlightOf(fixtureGraph('self'), projection, 'component.delivery');
+    expect([...h.edges]).toEqual(['component.cli_and_dist uses component.node_fs']);
+    expect([...h.keys]).toEqual(['component.cli_and_dist', 'component.node_fs']);
+  });
+
   it('lights an operation as its component, and nothing for an unknown key', () => {
     const h = highlightOf(fixtureGraph('self'), system('self'), 'operation.run_check');
     expect(h.keys).toContain('component.ael_engine');

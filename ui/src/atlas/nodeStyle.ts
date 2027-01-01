@@ -10,12 +10,12 @@ import type { SpotClass } from './focus';
 import { spotClass } from './focus';
 import type { AtlasNode } from './projection';
 
-/** What a node's link covers: an open container's header, else its card. */
+/** What a node's link covers: an open container's title, else its card. */
 export const clickBox = (placedNode: PlacedNode): Box => placedNode.label ?? placedNode.box;
 
 export const place = (box: Box) => ({ left: box.x, top: box.y, width: box.w, height: box.h });
 
-export const LAYER_BORDER: Record<Layer, string> = {
+const LAYER_BORDER: Record<Layer, string> = {
   intent: 'border-layer-intent',
   architecture: 'border-layer-architecture',
   behavior: 'border-layer-behavior',
@@ -64,7 +64,7 @@ export function containerSurfaces(
   return out;
 }
 
-export const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer =>
+const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer =>
   layerOf(nodes.get(key)?.entity.kind ?? 'component');
 
 export const outOfSpot = (canvasProps: CanvasProps, key: string) =>
@@ -81,13 +81,7 @@ export function dim(
   return clsx((outOfFocus || outOfSpot(canvasProps, key)) && 'opacity-20');
 }
 
-/** An open container's frame keeps its members' context: it fades less. */
-export function frameDim(canvasProps: CanvasProps, key: string, highlighting: boolean): string {
-  const outOfFocus = highlighting && !canvasProps.highlight.keys.has(key);
-  return clsx((outOfFocus || outOfSpot(canvasProps, key)) && 'opacity-35');
-}
-
-export const SPOT_FILL: Record<SpotClass, string> = {
+const SPOT_FILL: Record<SpotClass, string> = {
   root: 'bg-invert text-on-invert',
   kept: 'bg-yellow text-bar',
   related: 'bg-ground text-secondary',

@@ -1,5 +1,5 @@
-// An entity in brief, over the System Map where the docked pane is closed, and what the map can do
-// with it, which the docked pane offers too.
+// The selected entity in brief, in a phone's sheet over the System Map, and what the map can do with
+// it, which the docked pane offers too.
 import { XIcon } from '@phosphor-icons/react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { clsx } from 'clsx';
@@ -35,8 +35,7 @@ export function EntitySummaryCard({
 }: Omit<EntityActionsProps, 'node'> & {
   graph: Graph;
   projection: Projection;
-  /** Absent: the card previews what is pointed at, and there is no selection to clear. */
-  onClose?: () => void;
+  onClose: () => void;
 }) {
   const navigate = useNavigate();
   const detail = graph.get(entity);
@@ -84,17 +83,15 @@ export function EntitySummaryCard({
             </h2>
             <span className="t-mono-s break-all text-tertiary">{entity}</span>
           </div>
-          {onClose !== undefined && (
-            <button
-              type="button"
-              aria-label="Clear selection"
-              title="Clear selection"
-              onClick={onClose}
-              className="touch-hit flex size-6 shrink-0 items-center justify-center text-secondary transition-transform duration-100 ease-out hover:text-ink active:scale-[0.97]"
-            >
-              <XIcon size={14} aria-hidden />
-            </button>
-          )}
+          <button
+            type="button"
+            aria-label="Clear selection"
+            title="Clear selection"
+            onClick={onClose}
+            className="touch-hit flex size-6 shrink-0 items-center justify-center text-secondary transition-transform duration-100 ease-out hover:text-ink active:scale-[0.97]"
+          >
+            <XIcon size={14} aria-hidden />
+          </button>
         </header>
         {detail.entity.statement !== '' && (
           <p className="t-body line-clamp-4 text-pretty">{detail.entity.statement}</p>

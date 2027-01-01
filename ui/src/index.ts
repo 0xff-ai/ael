@@ -30,8 +30,9 @@ export { atPerspective, definePerspective, type WorkbenchPerspective } from './a
 export { DelayedReading } from './app/states';
 export { Canvas } from './atlas/Canvas';
 export { type Highlight, rollMarks, visibleEdges } from './atlas/focus';
-export { nodeTitle, useAtlasDrawing } from './atlas/geometry';
+export { nodeTitle } from './atlas/geometry';
 export { levelOf, openParam, type Projection, project, systemView } from './atlas/projection';
+export { useAtlasDrawing } from './atlas/useAtlasDrawing';
 export { HazardSwatch } from './atoms';
 export { Path } from './atoms/Path';
 export { SWITCH } from './chrome/controls';

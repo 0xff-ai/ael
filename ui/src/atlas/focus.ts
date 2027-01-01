@@ -10,6 +10,7 @@ import type { DiffMark, MarkData } from '../ael/marks';
 import type { ContextScope } from '../ael/schema';
 import type { Overlay } from '../ael/search';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';
+import { crossesPrivilege } from './projection';
 
 /** The drawn node (or rail entry) each of `keys` stands as, deduplicated, in input order. */
 function rollUp(projection: Projection, keys: Iterable<string>): string[] {
@@ -99,9 +100,10 @@ const neighbours = (graph: Graph, key: string): string[] => [
 /**
  * What focusing `key` emphasises. A drawn node: itself, its drawn edges and their other ends,
  * and the rail entries related to it. A
- * flow: its steps in order and the drawn edges between consecutive ones. Anything else (an
- * invariant, a decision, an operation rolled into its component): itself and everything it is
- * related to (what it scopes, affects, preserves, or is preserved by), rolled up.
+ * flow: its steps in order and the drawn edges between consecutive ones. A component closed into a
+ * container's card: that card, and the card's edges that carry the component's own relations.
+ * Anything else (an invariant, a decision, an operation rolled into its component): itself and
+ * everything it is related to (what it scopes, affects, preserves, or is preserved by), rolled up.
  */
 export function highlightOf(graph: Graph, projection: Projection, key: string): Highlight {
   const at = projection.standsFor.get(key);
@@ -119,7 +121,16 @@ export function highlightOf(graph: Graph, projection: Projection, key: string): 
       steps: new Map(),
     };
   }
-  const steps = graph.get(key)?.entity.key.kind === 'flow' ? flowSteps(graph, key) : [];
+  const kind = graph.get(key)?.entity.key.kind;
+  if (kind === 'component') {
+    const edges = carriedEdges(graph, projection, { key, at });
+    return {
+      keys: new Set([at, ...edges.flatMap((edge) => [edge.src, edge.dst])]),
+      edges: new Set(edges.map((edge) => edge.id)),
+      steps: new Map(),
+    };
+  }
+  const steps = kind === 'flow' ? flowSteps(graph, key) : [];
   if (steps.length > 0) {
     const numbered = new Map<string, number[]>();
     steps.forEach((stepKey, i) => {
@@ -152,6 +163,39 @@ export function highlightOf(graph: Graph, projection: Projection, key: string): 
     edges: new Set(),
     steps: new Map(),
   };
+}
+
+/** The edges of the card `at` that carry a relation of the component `key`, which is closed into it. */
+function carriedEdges(
+  graph: Graph,
+  projection: Projection,
+  { key, at }: { key: string; at: string },
+): AtlasEdge[] {
+  const ends = (rel: string) =>
+    new Set(
+      rollUp(
+        projection,
+        graph.outgoing(key, rel).map((edge) => keyOf(edge.dst)),
+      ),
+    );
+  const uses = ends('uses');
+  const outgoing: Partial<Record<AtlasRel, ReadonlySet<string>>> = {
+    uses,
+    uses_interface: uses,
+    implements: ends('implements'),
+    forbids: ends('forbids'),
+  };
+  const users = new Set(
+    rollUp(
+      projection,
+      graph.incoming(key, 'uses').map((edge) => keyOf(edge.src)),
+    ),
+  );
+  return projection.edges.filter(
+    ({ src, dst, rel }) =>
+      (src === at && outgoing[rel]?.has(dst) === true) ||
+      (dst === at && rel === 'uses' && users.has(src)),
+  );
 }
 
 const isRail = (projection: Projection, key: string): boolean =>
@@ -322,16 +366,5 @@ export const hasTrust = (graph: Graph): boolean =>
 
 /** Drawn edges joining two ends bound at different privilege levels: trust boundary crossings. */
 export function trustCrossings(graph: Graph, edges: readonly AtlasEdge[]): Set<string> {
-  const privilege = (key: string) => graph.get(key)?.security_binding?.privilege;
-  return new Set(
-    edges
-      .filter((edge) => {
-        const srcPrivilege = privilege(edge.src);
-        const dstPrivilege = privilege(edge.dst);
-        return (
-          srcPrivilege !== undefined && dstPrivilege !== undefined && srcPrivilege !== dstPrivilege
-        );
-      })
-      .map((edge) => edge.id),
-  );
+  return new Set(edges.filter((edge) => crossesPrivilege(graph, edge)).map((edge) => edge.id));
 }

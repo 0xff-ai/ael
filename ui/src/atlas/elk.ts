@@ -1,38 +1,35 @@
-// The atlas layout: the Eclipse Layout Kernel's layered algorithm (elkjs), downward, with the
-// compound hierarchy laid out in one pass (an open container's members inside it, edges crossing
-// its border routed with the rest), orthogonal edge routing and crossing minimisation. A scoped
-// level's interior sits in one frame, its stubs outside it. ELK is loaded on first use, so only
-// the System Map pays for it. Pure in effect: the same boxes and links, in any order, give the
-// same drawing.
-import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import { compareCodeUnits } from '../ael/keys';
+// The Eclipse Layout Kernel's layered algorithm (elkjs), downward: nested boxes laid out in one
+// pass (a container's members inside it, lines that cross its border routed with the rest), with
+// orthogonal lines. ELK is loaded on first use, so only the System Map pays for it. Pure in effect:
+// the same input gives the same output.
+import type { ElkNode } from 'elkjs/lib/elk-api';
 import type { Box, Point } from '../diagrams/geometry';
 
+/** A box to lay out. */
 export interface LayoutBox {
   key: string;
   w: number;
   h: number;
-  /** Members drawn inside (an open container); `w` is then its least width, `h` its header's. */
+  /** Members drawn inside (an open container); `w` is then its least width, `h` its title's height. */
   members: LayoutBox[];
-  /** Outside the main region (a scoped level's stubs): left out of its frame. */
-  side: boolean;
 }
 
-interface LayoutLink {
+/** A line to route, from `src` down to `dst`. */
+export interface LayoutLink {
   id: string;
   src: string;
   dst: string;
-  /** The endpoint drawn above the other; absent: the link runs from `src` down to `dst`. */
-  upper?: string;
 }
 
 export interface PlacedNode {
   key: string;
+  /** A card, or an open container's frame. */
   box: Box;
-  /** An open container: its header row, which carries its title and controls. */
+  /** An open container: its title and controls, across its frame's top edge. */
   label?: Box;
   /** The container this node is drawn inside, if any. */
   parent?: string;
+  /** Outside the scoped component: a stub, drawn outside its frame. */
   side: boolean;
 }
 
@@ -48,41 +45,12 @@ export interface AtlasGeometry {
   /** Every node, containers before their members. */
   nodes: PlacedNode[];
   edges: RoutedEdge[];
-  /** Around the main region (a scoped level's component), when asked for. */
+  /** Around a scoped level's interior, its stubs outside it. */
   frame?: Box;
 }
 
-// Spacing, in CSS px.
-export const MARGIN = 8;
-/** The frame's title band, above its first rank. */
-export const FRAME_HEAD = 28;
-/** An open container's header row. */
-export const HEADER = 32;
-const INSET = 12;
-const FRAME_ID = '\u0000frame';
-
-const OPTIONS: Record<string, string> = {
-  'elk.algorithm': 'layered',
-  'elk.direction': 'DOWN',
-  'elk.edgeRouting': 'ORTHOGONAL',
-  'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
-  'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
-  'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
-  'elk.spacing.nodeNode': '20',
-  'elk.layered.spacing.nodeNodeBetweenLayers': '40',
-  'elk.spacing.edgeNode': '14',
-  'elk.spacing.edgeEdge': '10',
-  'elk.layered.spacing.edgeNodeBetweenLayers': '12',
-  'elk.layered.spacing.edgeEdgeBetweenLayers': '8',
-  'elk.spacing.componentComponent': '36',
-  'elk.aspectRatio': '1.4',
-  'elk.padding': `[top=${MARGIN},left=${MARGIN},bottom=${MARGIN},right=${MARGIN}]`,
-  'elk.json.shapeCoords': 'ROOT',
-  'elk.json.edgeCoords': 'ROOT',
-  'elk.randomSeed': '1',
-  // Edges into one node share their last run: fewer channels between ranks.
-  'elk.layered.mergeEdges': 'true',
-};
+/** ELK layout options by their full names. */
+export type ElkOptions = Readonly<Record<string, string>>;
 
 interface Engine {
   layout: (graph: ElkNode) => Promise<ElkNode>;
@@ -126,129 +94,68 @@ export function warmElk(): void {
   elk().catch(() => undefined);
 }
 
-const byKey = (a: { key: string }, b: { key: string }) => compareCodeUnits(a.key, b.key);
+const BASE: ElkOptions = {
+  'elk.algorithm': 'layered',
+  'elk.direction': 'DOWN',
+  'elk.edgeRouting': 'ORTHOGONAL',
+  'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+  'elk.json.shapeCoords': 'ROOT',
+  'elk.json.edgeCoords': 'ROOT',
+};
 
-function toElk(box: LayoutBox): ElkNode {
-  if (box.members.length === 0) {
-    return { id: box.key, width: box.w, height: box.h };
-  }
-  return {
-    id: box.key,
-    layoutOptions: {
-      'elk.padding': `[top=${box.h + INSET / 2},left=${INSET},bottom=${INSET},right=${INSET}]`,
-      'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-      // Under layered `DOWN` + `INCLUDE_CHILDREN`, ELK transposes compound coordinates internally
-      // without transposing `nodeSize.minimum`, so `(minHeight, minWidth)` enforces visual `(w, h)`.
-      'elk.nodeSize.minimum': `(${box.h + INSET}, ${box.w})`,
-    },
-    children: box.members.toSorted(byKey).map(toElk),
-  };
+/** What ELK placed, in the drawing's coordinates. */
+export interface ElkLayout {
+  width: number;
+  height: number;
+  boxes: ReadonlyMap<string, Box>;
+  /** By link id, from `src` to `dst`. */
+  lines: ReadonlyMap<string, Point[]>;
 }
 
-export async function layoutAtlas(input: {
-  nodes: readonly LayoutBox[];
-  links: readonly LayoutLink[];
-  frame?: boolean;
-}): Promise<AtlasGeometry> {
-  const nodes = input.nodes.toSorted(byKey);
-  const links = input.links.toSorted((a, b) => compareCodeUnits(a.id, b.id));
-  const sideKeys = new Set(nodes.filter((n) => n.side).map((n) => n.key));
-  const main = nodes.filter((n) => !n.side);
-  const framed = input.frame === true && main.length > 0;
-  const children = framed
-    ? [
-        {
-          id: FRAME_ID,
-          layoutOptions: {
-            'elk.padding': `[top=${FRAME_HEAD + INSET},left=${INSET + 8},bottom=${INSET + 8},right=${INSET + 8}]`,
-          },
-          children: main.map(toElk),
-        },
-        ...nodes.filter((n) => sideKeys.has(n.key)).map(toElk),
-      ]
-    : nodes.map(toElk);
-  // ELK runs each edge from its source down to its target: the upper end is the source.
-  const reversed = new Set<string>();
-  const edges: ElkExtendedEdge[] = links.map((link) => {
-    const flip = link.upper !== undefined && link.upper === link.dst;
-    if (flip) {
-      reversed.add(link.id);
-    }
-    return {
-      id: link.id,
-      sources: [flip ? link.dst : link.src],
-      targets: [flip ? link.src : link.dst],
-    };
-  });
+/**
+ * `boxes` and the lines between them, laid out. `container` gives the options of each box with
+ * members: ELK reads spacing and node placement per container, and applies its own defaults where a
+ * container sets none.
+ */
+export async function runElk(
+  { boxes, links }: { boxes: readonly LayoutBox[]; links: readonly LayoutLink[] },
+  options: ElkOptions,
+  container: (box: LayoutBox) => ElkOptions,
+): Promise<ElkLayout> {
+  const toElk = (box: LayoutBox): ElkNode =>
+    box.members.length === 0
+      ? { id: box.key, width: box.w, height: box.h }
+      : { id: box.key, layoutOptions: { ...container(box) }, children: box.members.map(toElk) };
   const out = await (await elk()).layout({
     id: 'root',
-    layoutOptions: OPTIONS,
-    children,
-    edges,
+    layoutOptions: { ...BASE, ...options },
+    children: boxes.map(toElk),
+    edges: links.map(({ id, src, dst }) => ({ id, sources: [src], targets: [dst] })),
   });
-
-  const placed: PlacedNode[] = [];
-  let frame: Box | undefined;
-  const boxOf = (elkNode: ElkNode): Box => ({
-    x: elkNode.x ?? 0,
-    y: elkNode.y ?? 0,
-    w: elkNode.width ?? 0,
-    h: elkNode.height ?? 0,
-  });
-  const heads = new Map<string, number>();
-  const headOf = (boxes: readonly LayoutBox[]) => {
-    for (const layoutBox of boxes) {
-      if (layoutBox.members.length > 0) {
-        heads.set(layoutBox.key, layoutBox.h);
-      }
-      headOf(layoutBox.members);
-    }
-  };
-  headOf(nodes);
-  const routed: RoutedEdge[] = [];
-  const walk = (elkNode: ElkNode, parent: string | undefined) => {
+  const placed = new Map<string, Box>();
+  const lines = new Map<string, Point[]>();
+  const walk = (elkNode: ElkNode) => {
     for (const elkEdge of elkNode.edges ?? []) {
       const section = elkEdge.sections?.[0];
-      if (section === undefined) {
-        continue;
+      if (section !== undefined) {
+        lines.set(
+          elkEdge.id,
+          simplify([section.startPoint, ...(section.bendPoints ?? []), section.endPoint]),
+        );
       }
-      const points = simplify([
-        section.startPoint,
-        ...(section.bendPoints ?? []),
-        section.endPoint,
-      ]);
-      routed.push({ id: elkEdge.id, points: reversed.has(elkEdge.id) ? points.reverse() : points });
     }
     for (const child of elkNode.children ?? []) {
-      if (child.id === FRAME_ID) {
-        frame = boxOf(child);
-        walk(child, undefined);
-        continue;
-      }
-      const box = boxOf(child);
-      const head = heads.get(child.id);
-      placed.push({
-        key: child.id,
-        box,
-        ...(head !== undefined && { label: { x: box.x, y: box.y, w: box.w, h: head } }),
-        parent,
-        side: sideKeys.has(child.id),
-      });
-      walk(child, child.id);
+      const { x = 0, y = 0, width = 0, height = 0 } = child;
+      placed.set(child.id, { x, y, w: width, h: height });
+      walk(child);
     }
   };
-  walk(out, undefined);
-  return {
-    width: Math.ceil(out.width ?? 0),
-    height: Math.ceil(out.height ?? 0),
-    nodes: placed,
-    edges: routed.sort((a, b) => compareCodeUnits(a.id, b.id)),
-    frame,
-  };
+  walk(out);
+  return { width: out.width ?? 0, height: out.height ?? 0, boxes: placed, lines };
 }
 
 /** Drops repeated points and those in the middle of a straight run. */
-function simplify(pts: readonly Point[]): Point[] {
+export function simplify(pts: readonly Point[]): Point[] {
   const out: Point[] = [];
   for (const point of pts) {
     const last = out.at(-1);

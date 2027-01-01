@@ -19,7 +19,7 @@ import {
 import { ApiError, graphQuery, snapshotFile } from '../ael/api';
 import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ael/github';
 import { registerViews, shellSearch, themeSearch } from '../ael/search';
-import { warmAtlas } from '../atlas/geometry';
+import { warmAtlas } from '../atlas/useAtlasDrawing';
 import { ThemeSync } from '../theme/theme';
 import type { WorkbenchPerspective } from './perspective';
 import { findPerspective } from './perspective';

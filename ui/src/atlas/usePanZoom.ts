@@ -2,10 +2,13 @@
 // transform. It opens a new drawing framed, and reframes it on a resize until the reader moves it.
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+// From its module, not the `../atoms` barrel, which loads the search schemas (see `Canvas.tsx`).
+import type { Size } from '../atoms/useElementSize';
+import { useElementSize } from '../atoms/useElementSize';
 import type { Box, Point } from '../diagrams/geometry';
 import type { AtlasGeometry } from './elk';
 import type { Area, View } from './view';
-import { clampK, fitView, initialView } from './view';
+import { clampK, fitView, initialView, toggledView } from './view';
 
 /** Widths along the viewport's edges that floating chrome covers. */
 export interface Inset {
@@ -13,11 +16,6 @@ export interface Inset {
   right: number;
   bottom: number;
   left: number;
-}
-
-interface Size {
-  w: number;
-  h: number;
 }
 
 /** Pointer travel before a press becomes a pan (and its click is swallowed): a finger wobbles. */
@@ -51,22 +49,6 @@ function shiftInto(start: number, end: number, lo: number, hi: number): number {
     return lo - start;
   }
   return end > hi ? Math.max(hi - end, lo - start) : 0;
-}
-
-function useElementSize(elementRef: RefObject<HTMLElement | null>): Size | undefined {
-  const [size, setSize] = useState<Size>();
-  useLayoutEffect(() => {
-    const el = elementRef.current;
-    if (el === null) {
-      return;
-    }
-    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
-    read();
-    const observer = new ResizeObserver(read);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [elementRef]);
-  return size;
 }
 
 /** Whether a press can start a pan or a click: any finger or pen, or the mouse's main button. */
@@ -174,24 +156,30 @@ export function usePanZoom(geometry: AtlasGeometry, inset: Inset, floor: number)
   // The reader panned or zoomed since the drawing opened: a resize then keeps their view.
   const touched = useRef(false);
   const { top, right, bottom, left } = inset;
-
   // A new drawing (another level, a container opened) opens framed, and tracks viewport/toolbar
-  // resizes until the reader pans or zooms it.
-  const opened = useRef<readonly unknown[]>(null);
+  // resizes until the reader pans or zooms it. A container opened in place stays near its place.
+  const opened = useRef<{ geometry: AtlasGeometry; at: readonly number[] }>(null);
   useLayoutEffect(() => {
     if (size === undefined) {
       return;
     }
     const last = opened.current;
-    const next = [geometry, size.w, size.h, top, right, bottom, left, floor];
-    const sameDrawing = last?.[0] === geometry;
-    if (sameDrawing && (touched.current || last.every((value, i) => value === next[i]))) {
+    const at = [size.w, size.h, top, right, bottom, left, floor];
+    if (
+      last?.geometry === geometry &&
+      (touched.current || last.at.every((value, i) => value === at[i]))
+    ) {
       return;
     }
-    opened.current = next;
+    opened.current = { geometry, at };
     touched.current = false;
     const area = clearArea(size, { top, right, bottom, left });
-    setView({ ...initialView(geometry, area, floor), smooth: false });
+    setView((previousView) => ({
+      ...(last === null || last.geometry === geometry
+        ? initialView(geometry, area, floor)
+        : toggledView({ geometry: last.geometry, view: previousView }, geometry, area, floor)),
+      smooth: false,
+    }));
   }, [geometry, size, top, right, bottom, left, floor]);
 
   // Wheel zooms about the cursor; it must cancel the page's scroll, so it is not passive.

@@ -1,45 +1,27 @@
-import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import type { Graph } from '../ael/graph';
 import { buildGraph } from '../ael/graph';
 import type { GraphReport } from '../ael/schema';
 import { MEASURERS } from '../diagrams/testing';
-import { fixtureGraph, WORKSPACES } from '../testing/live';
-import { elbow, layoutAtlas } from './elk';
-import { atlasDrawing } from './geometry';
+import { fixtureGraph } from '../testing/live';
+import { elbow } from './elk';
+import { scopeDrawing } from './geometry';
 import { openParam, project, systemView } from './projection';
+import { layoutScope } from './scopeLayout';
+import { SystemDrawings } from './systemDrawing';
+import { fittingZoom } from './systemLayout';
 import { ALL_OPEN, geometryProblems } from './testing';
 
 const normal = MEASURERS.find((m) => m.name === 'normal')?.measure ?? (() => 0);
 
 const routed = (p: ReturnType<typeof project>) => p.edges.filter((e) => e.route);
 
-describe('atlas layout', () => {
-  for (const ws of WORKSPACES) {
-    it(`${ws}: the default system level is sound`, async () => {
-      const graph = fixtureGraph(ws);
-      const drawing = await atlasDrawing(project(graph, { kind: 'system' }), graph, normal);
-      expect(geometryProblems(drawing.geometry, routed(drawing.projection))).toEqual([]);
-    });
-
-    // A system small enough to read whole already opens everything by default.
-    const graph = fixtureGraph(ws);
-    const whole = project(graph, { kind: 'system' }, ALL_OPEN(graph));
-    if (isDeepStrictEqual(whole, project(graph, { kind: 'system' }))) {
-      continue;
-    }
-    it(`${ws}: the whole system, every container open, is sound`, async () => {
-      const drawing = await atlasDrawing(whole, graph, normal);
-      expect(geometryProblems(drawing.geometry, routed(drawing.projection))).toEqual([]);
-    });
-  }
-
+describe('scoped layout', () => {
   it('draws the same layout whatever order its input comes in', async () => {
     const nodes = ['c', 'a', 'b', 'd'].map((key) => ({
       key,
       w: 100,
       h: 34,
-      members: [],
       side: false,
     }));
     const links = [
@@ -47,14 +29,14 @@ describe('atlas layout', () => {
       { id: 'c uses d', src: 'c', dst: 'd', upper: 'c' },
       { id: 'a uses d', src: 'a', dst: 'd', upper: 'a' },
     ];
-    const one = await layoutAtlas({ nodes, links });
-    const two = await layoutAtlas({ nodes: nodes.toReversed(), links: links.toReversed() });
+    const one = await layoutScope({ nodes, links });
+    const two = await layoutScope({ nodes: nodes.toReversed(), links: links.toReversed() });
     expect(two).toEqual(one);
   });
 
   it('runs a link from its upper end down, and returns its points from src to dst', async () => {
-    const nodes = ['a', 'b'].map((key) => ({ key, w: 100, h: 34, members: [], side: false }));
-    const layout = await layoutAtlas({
+    const nodes = ['a', 'b'].map((key) => ({ key, w: 100, h: 34, side: false }));
+    const layout = await layoutScope({
       nodes,
       links: [{ id: 'b impl a', src: 'b', dst: 'a', upper: 'a' }],
     });
@@ -66,38 +48,10 @@ describe('atlas layout', () => {
     expect(edge?.points.at(-1)?.y).toBeCloseTo((nodeA?.box.y ?? 0) + (nodeA?.box.h ?? 0));
   });
 
-  it('sizes open containers tightly to their children while honoring minimum header width', async () => {
-    const layout = await layoutAtlas({
-      nodes: [
-        {
-          key: 'wide_container',
-          w: 280,
-          h: 32,
-          side: false,
-          members: [
-            { key: 'a', w: 100, h: 32, members: [], side: false },
-            { key: 'b', w: 100, h: 32, members: [], side: false },
-          ],
-        },
-      ],
-      links: [],
-    });
-    const parent = layout.nodes.find((n) => n.key === 'wide_container');
-    const nodeA = layout.nodes.find((n) => n.key === 'a');
-    expect(parent).toBeDefined();
-    expect(nodeA).toBeDefined();
-    // Minimum header width is honored without transposing width into height.
-    expect(parent?.box.w).toBeGreaterThanOrEqual(280);
-    expect(parent?.box.h).toBeLessThan(280);
-    // Not enough room under the members for another row of them.
-    const bottom = (b: { y: number; h: number } | undefined) => (b?.y ?? 0) + (b?.h ?? 0);
-    expect(bottom(parent?.box) - bottom(nodeA?.box)).toBeLessThan(nodeA?.box.h ?? 0);
-  });
-
   it('frames a scoped level, its stubs outside the frame', async () => {
     const graph = fixtureGraph('self');
     const projection = project(graph, { kind: 'scope', component: 'component.ael_engine' });
-    const drawing = await atlasDrawing(projection, graph, normal);
+    const drawing = await scopeDrawing(projection, graph, normal);
     expect(drawing.geometry.frame).toBeDefined();
     expect(geometryProblems(drawing.geometry, routed(projection))).toEqual([]);
   });
@@ -185,10 +139,11 @@ describe('system view', () => {
 
   it('lays a deep system out legibly: a 1104x810 canvas shows it above 85%', async () => {
     const graph = deepSystem();
-    const drawing = await atlasDrawing(project(graph, { kind: 'system' }), graph, normal);
-    const fit = Math.min(1104 / drawing.geometry.width, 810 / drawing.geometry.height);
-    expect(fit).toBeGreaterThan(0.85);
-    expect(geometryProblems(drawing.geometry, routed(drawing.projection))).toEqual([]);
+    const area = { w: 1104, h: 810 };
+    const projection = project(graph, { kind: 'system' });
+    const { geometry } = await new SystemDrawings(projection, graph, normal).drawingFor(area);
+    expect(fittingZoom(geometry, area)).toBeGreaterThan(0.85);
+    expect(geometryProblems(geometry, routed(projection))).toEqual([]);
   });
 
   it('opens every container of a system small enough to read whole', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AtlasGeometry } from './elk';
-import { DESKTOP_FIT_K, fitView, initialView, LEGIBLE_K } from './view';
+import { DESKTOP_FIT_K, fitView, initialView, LEGIBLE_K, SYSTEM_K, toggledView } from './view';
 
 const node = (key: string, x: number, y: number, w = 180, h = 34) => ({
   key,
@@ -64,5 +64,46 @@ describe('the view a drawing opens at', () => {
     expect(view.x + geometry.width * view.k).toBeCloseTo(DESKTOP.w, 6);
     expect(view.y).toBeGreaterThan(DESKTOP.y);
     expect(view.y).toBeLessThan(DESKTOP.y + (DESKTOP.h - geometry.height * view.k) / 2);
+  });
+});
+
+describe('the view after a container opens in place', () => {
+  const closed = drawing([node('core', 900, 40), node('other', 100, 40)], 1100, 300);
+  const open = (width: number, height: number): AtlasGeometry =>
+    drawing(
+      [
+        {
+          key: 'core',
+          box: { x: 1200, y: 40, w: 400, h: 500 },
+          label: { x: 1200, y: 28, w: 160, h: 24 },
+          side: false,
+        },
+        node('inner', 1240, 100),
+        node('other', 100, 40),
+      ],
+      width,
+      height,
+    );
+  const area = { x: 0, y: 0, w: 1000, h: 800 };
+
+  it('keeps the container near its place where the whole drawing does not fit', () => {
+    const view = { x: 0, y: 0, k: 0.9, smooth: false };
+    const geometry = open(2400, 1600);
+    const next = toggledView({ geometry: closed, view }, geometry, area, SYSTEM_K);
+    expect(next.k).toBe(0.9);
+    const left = next.x + 1200 * next.k;
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + 400 * next.k).toBeLessThanOrEqual(area.w);
+    // No gap at an edge the drawing runs past.
+    expect(next.x).toBeLessThanOrEqual(0);
+    expect(next.x + geometry.width * next.k).toBeGreaterThanOrEqual(area.w);
+  });
+
+  it('shows a drawing that fits whole, as any other', () => {
+    const geometry = open(1620, 800);
+    const roomy = { ...area, w: 1700, h: 900 };
+    const view = { x: 0, y: 0, k: 1, smooth: false };
+    const next = toggledView({ geometry: closed, view }, geometry, roomy, SYSTEM_K);
+    expect(next).toEqual(initialView(geometry, roomy, SYSTEM_K));
   });
 });
