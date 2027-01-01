@@ -1,14 +1,12 @@
 // What the atlas emphasises on top of a fixed drawing: the entity in focus and what it touches,
-// a flow's steps in order, the Agent Spotlight's scope classes, marks rolled up onto drawn
-// nodes, and which edges the overlays show. Pure, and none of it feeds the layout, so turning
-// any of it on or off never moves a node.
+// a flow's steps in order, the Agent Spotlight's scope classes, and marks rolled up onto drawn
+// nodes. Pure, and none of it feeds the layout, so turning any of it on or off never moves a node.
 
 import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
 import type { ContextScope } from '../ael/schema';
-import type { Overlay } from '../ael/search';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';
 import { crossesPrivilege } from './projection';
 
@@ -53,43 +51,6 @@ export interface Highlight {
 }
 
 export const NO_HIGHLIGHT: Highlight = { keys: new Set(), edges: new Set(), steps: new Map() };
-
-/** How a card reads when a lit `forbids` edge ends at it. */
-export type ForbidRole = 'forbidden' | 'partial';
-
-/** What a highlight does to the drawn nodes. */
-export interface NodeFocus {
-  litKeys: ReadonlySet<string>;
-  forbids: ReadonlyMap<string, ForbidRole>;
-}
-
-/**
- * The nodes `highlight` keeps lit and the ones it marks forbidden. With an `anchor` (the hovered or
- * selected node), only the ends of the anchor's own `forbids` edges are lit and marked. If the
- * anchor uses a container and forbids a collapsed child inside it, the container is `partial`: it
- * stays a normal used card instead of contradicting its arrow.
- */
-export function nodeFocus(
-  edges: readonly AtlasEdge[],
-  { keys, edges: litEdges }: Highlight,
-  anchor: string | undefined,
-): NodeFocus {
-  if (keys.size === 0) {
-    return { litKeys: keys, forbids: new Map() };
-  }
-  const lit = edges.filter((edge) => litEdges.has(edge.id));
-  const forbidden = lit.filter((edge) => edge.rel === 'forbids');
-  if (anchor === undefined) {
-    return { litKeys: keys, forbids: new Map(forbidden.map((edge) => [edge.dst, 'forbidden'])) };
-  }
-  const allowed = lit.filter((edge) => edge.rel !== 'forbids');
-  const used = new Set(allowed.filter((edge) => edge.src === anchor).map((edge) => edge.dst));
-  const ownForbids = forbidden.filter((edge) => edge.src === anchor).map((edge) => edge.dst);
-  return {
-    litKeys: new Set([anchor, ...allowed.flatMap((edge) => [edge.src, edge.dst]), ...ownForbids]),
-    forbids: new Map(ownForbids.map((key) => [key, used.has(key) ? 'partial' : 'forbidden'])),
-  };
-}
 
 /** Graph neighbours of `key` over every relation, both directions. */
 const neighbours = (graph: Graph, key: string): string[] => [
@@ -183,7 +144,6 @@ function carriedEdges(
     uses,
     uses_interface: uses,
     implements: ends('implements'),
-    forbids: ends('forbids'),
   };
   const users = new Set(
     rollUp(
@@ -314,27 +274,6 @@ export function markWords(nodeMarks: NodeMarks | undefined): string[] {
     out.push('pinned');
   }
   return out;
-}
-
-// ---------------------------------------------------------------- overlays
-
-/** The overlay that shows each relation at rest; relations with none are always drawn. */
-const OVERLAY_OF: Partial<Record<AtlasRel, Overlay>> = {
-  forbids: 'boundaries',
-};
-
-/**
- * The edges drawn at rest under `overlays`: forbids only with the boundaries overlay. A lit
- * node's edges show whatever the overlays say.
- */
-export function visibleEdges(
-  edges: readonly AtlasEdge[],
-  overlays: ReadonlySet<Overlay>,
-): AtlasEdge[] {
-  return edges.filter((edge) => {
-    const overlay = OVERLAY_OF[edge.rel];
-    return overlay === undefined || overlays.has(overlay);
-  });
 }
 
 // ---------------------------------------------------------------- trust

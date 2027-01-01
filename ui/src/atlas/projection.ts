@@ -1,16 +1,15 @@
 // What the atlas draws at one level, from the graph alone. The system level is the components
 // and the interfaces between them, C4-style: a component with child components is one card
-// (its parts counted, its uses and forbids rolled up) until it is opened, when its children are
+// (its parts counted, its uses rolled up) until it is opened, when its children are
 // drawn inside it. By default every container opens while the whole system stays legible, else
 // only a primary root holding most of it; the interfaces show while the drawing stays legible. A scoped level is one component's interior
 // (its interfaces, operations and states) with stubs for whatever its edges reach
 // outside it. Everything else (intent, reasoning, flows) sits on the cross-cutting rail, so
 // every entity is drawn somewhere, rolled into a card, or stands on the rail.
 //
-// Every edge between drawn nodes is kept (a hover lights the boxes at their ends); `route` marks
-// the resting skeleton the layout routes and draws: `uses` reduced transitively (a use another
-// chain of uses already implies has no line, unless it crosses privilege levels), interfaces'
-// edges, and never a forbids.
+// Every edge between drawn nodes is kept; `route` marks the resting skeleton the layout routes and
+// draws: every edge but a use that another chain of uses already implies, unless it crosses
+// privilege levels. The map draws no `forbids`: the inspector and the entity's page list them.
 
 import { match, P } from 'ts-pattern';
 import { bodyOf } from '../ael/body';
@@ -23,7 +22,6 @@ type AtlasLevel = { kind: 'system' } | { kind: 'scope'; component: string };
 
 export type AtlasRel =
   | 'uses'
-  | 'forbids'
   | 'implements'
   /** `uses` whose target is an interface. */
   | 'uses_interface'
@@ -40,10 +38,10 @@ export interface AtlasEdge {
   rel: AtlasRel;
   /**
    * The endpoint drawn above the other, when the edge orders the ranks (a user above what it
-   * uses, an interface above its implementer). Absent: it does not (forbids).
+   * uses, an interface above its implementer).
    */
-  upper?: string;
-  /** Laid out. The system level draws no other edge; a scope draws one while an end is lit. */
+  upper: string;
+  /** Laid out. The system level draws any other edge while an end is lit. */
   route: boolean;
 }
 
@@ -60,8 +58,8 @@ export interface AtlasNode {
   owner?: string;
   /** A closed container: how many components it holds, nested at any depth. */
   parts?: number;
-  /** A closed container: the distinct drawn nodes it uses and forbids, its parts' rolled in. */
-  rolled?: { uses: number; forbids: number };
+  /** A closed container: how many distinct drawn nodes it uses, its parts' uses rolled in. */
+  uses?: number;
   /** An open container: its members are drawn inside it. */
   open?: boolean;
 }
@@ -182,7 +180,7 @@ function pushEdge(out: Map<string, AtlasEdge>, edge: Omit<AtlasEdge, 'id' | 'rou
   }
   const id = edgeId(edge.src, edge.rel, edge.dst);
   if (!out.has(id)) {
-    out.set(id, { id, route: edge.rel !== 'forbids', ...edge });
+    out.set(id, { id, route: true, ...edge });
   }
 }
 
@@ -481,12 +479,6 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
         push({ src, dst, rel: 'implements', upper: dst });
       }
     }
-    for (const edge of graph.outgoing(detailKey(detail), 'forbids')) {
-      const dst = roll(keyOf(edge.dst));
-      if (dst !== undefined) {
-        push({ src, dst, rel: 'forbids' });
-      }
-    }
   }
   const known = (key: string) => standsFor.get(key) === key;
   const kept = reduceUses(
@@ -494,23 +486,18 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
     // The trust overlay marks the lines that cross privilege levels, so each has one.
     (edge) => crossesPrivilege(graph, edge),
   );
-  // A closed card wears what its parts use and forbid, counted once per drawn node.
-  const rolledOf = (key: string) => ({
-    uses: new Set(
-      kept.filter((edge) => edge.src === key && edge.rel === 'uses').map((edge) => edge.dst),
-    ).size,
-    forbids: new Set(
-      kept.filter((edge) => edge.src === key && edge.rel === 'forbids').map((edge) => edge.dst),
-    ).size,
-  });
-  const withRolled = (atlasNode: AtlasNode): AtlasNode => ({
+  // A closed card wears what its parts use, counted once per drawn node.
+  const usesOf = (key: string) =>
+    new Set(kept.filter((edge) => edge.src === key && edge.rel === 'uses').map((edge) => edge.dst))
+      .size;
+  const withUses = (atlasNode: AtlasNode): AtlasNode => ({
     ...atlasNode,
-    members: atlasNode.members.map(withRolled),
-    ...(atlasNode.parts !== undefined && { rolled: rolledOf(atlasNode.key) }),
+    members: atlasNode.members.map(withUses),
+    ...(atlasNode.parts !== undefined && { uses: usesOf(atlasNode.key) }),
   });
   return {
     level: { kind: 'system' },
-    nodes: nodes.map(withRolled),
+    nodes: nodes.map(withUses),
     edges: kept,
     rail,
     standsFor,

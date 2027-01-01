@@ -55,7 +55,6 @@ describe('overlays', () => {
     const trust = withOverlay({}, 'trust', true);
     expect(trust.overlays).toBe('flows,trust');
     expect(withOverlay(trust, 'trust', false)).toEqual({ overlays: undefined });
-    expect(withOverlay({}, 'boundaries', true)).toEqual({ overlays: 'boundaries,flows' });
     expect(withOverlay({}, 'flows', false)).toEqual({ overlays: 'none' });
   });
 });

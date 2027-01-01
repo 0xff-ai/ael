@@ -14,18 +14,16 @@ import { match } from 'ts-pattern';
 import type { Graph } from '../ael/graph';
 import type { Box, Point } from '../diagrams/geometry';
 import { adjacentPairs, overlaps, STROKE } from '../diagrams/geometry';
-import type { Curve, EdgePaint } from './EdgeLine';
+import type { EdgePaint } from './EdgeLine';
 import { EdgeLine, REL_LABEL } from './EdgeLine';
 import type { PlacedNode } from './elk';
-import { elbow } from './elk';
-import type { Highlight, NodeFocus, NodeMarks, Spotlight, TrustMark } from './focus';
-import { nodeFocus } from './focus';
+import type { Highlight, NodeMarks, Spotlight, TrustMark } from './focus';
 import type { AtlasDrawing } from './geometry';
 import { nodeTitle } from './geometry';
 import type { NodeEvents } from './NodeCard';
 import { handlersOf, NodeCard } from './NodeCard';
 import { clickBox, outOfSpot, place } from './nodeStyle';
-import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
+import type { AtlasEdge, AtlasNode } from './projection';
 import { nodesByKey } from './projection';
 import { SystemEdges } from './SystemEdges';
 import type { SystemProps } from './SystemNodes';
@@ -38,8 +36,6 @@ import { DESKTOP_FIT_K, LEGIBLE_K, MAX_K, MIN_K, SYSTEM_K } from './view';
 export interface CanvasProps {
   graph: Graph;
   drawing: AtlasDrawing;
-  /** The edges drawn at rest (the overlays'); a lit node's own edges show besides. */
-  edges: readonly AtlasEdge[];
   highlight: Highlight;
   /** Keep the entire highlight lit regardless of hover or selection. */
   fixed?: boolean;
@@ -154,7 +150,7 @@ function nearestNode(
 
 export function Canvas(props: CanvasProps) {
   const { geometry, projection } = props.drawing;
-  const { onHover, highlight, onSelect, edges } = props;
+  const { onHover, highlight, onSelect } = props;
   const inset = props.inset ?? NO_INSET;
   const ofSystem = projection.level.kind === 'system';
   const floor = match({ phone: props.controls === 'bottom', ofSystem })
@@ -183,25 +179,14 @@ export function Canvas(props: CanvasProps) {
   // At the system level the selection holds while the pointer moves over the rest.
   const lead = ofSystem ? (props.selected ?? props.previewed) : (hovered ?? props.selected);
   const anchor = props.fixed === true ? undefined : lead;
-  const focus = useMemo(
-    () => nodeFocus(projection.edges, highlight, anchor),
-    [projection.edges, highlight, anchor],
-  );
-  // At rest the boundaries overlay fences every box something must not use.
-  const forbidden = useMemo(() => {
-    const own = [...focus.forbids].filter(([, role]) => role === 'forbidden').map(([key]) => key);
-    const resting = props.selected === undefined ? edges.filter((e) => e.rel === 'forbids') : [];
-    return Array.from(new Set([...own, ...resting.map((edge) => edge.dst)])).sort();
-  }, [focus, edges, props.selected]);
   const frameTitle =
     projection.level.kind === 'scope'
       ? nodeTitle(props.graph, projection.level.component)
       : undefined;
-  const edgeProps = { ...props, placed, highlighting, anchor };
+  const edgeProps = { ...props, highlighting, anchor };
   const system: SystemProps = {
     canvas: props,
     atlasNodes,
-    focus,
     hovered,
     fading: highlighting && props.previewed === undefined,
   };
@@ -281,7 +266,7 @@ export function Canvas(props: CanvasProps) {
           {ofSystem ? (
             <>
               <SystemFrames {...system} />
-              <SystemEdges canvas={props} anchor={anchor} forbidden={forbidden} />
+              <SystemEdges canvas={props} anchor={anchor} />
             </>
           ) : (
             <Edges {...edgeProps} />
@@ -310,7 +295,6 @@ export function Canvas(props: CanvasProps) {
               canvas={props}
               atlasNodes={atlasNodes}
               highlighting={highlighting}
-              focus={focus}
               events={events}
             />
           )}
@@ -352,13 +336,11 @@ function NodeCards({
   canvas,
   atlasNodes,
   highlighting,
-  focus,
   events,
 }: {
   canvas: CanvasProps;
   atlasNodes: ReadonlyMap<string, AtlasNode>;
   highlighting: boolean;
-  focus: NodeFocus;
   events: NodeEvents;
 }) {
   const { geometry, cards } = canvas.drawing;
@@ -377,8 +359,6 @@ function NodeCards({
         card={card}
         canvas={canvas}
         highlighting={highlighting}
-        litKeys={focus.litKeys}
-        forbidRole={focus.forbids.get(key)}
         handlers={handlersOf(placedNode, events)}
       />
     );
@@ -397,7 +377,6 @@ const centreOf = (box: Box): Point => ({ x: box.x + box.w / 2, y: box.y + box.h 
 // ---------------------------------------------------------------- edges
 
 type EdgeLayerProps = CanvasProps & {
-  placed: ReadonlyMap<string, PlacedNode>;
   highlighting: boolean;
   anchor: string | undefined;
 };
@@ -405,161 +384,32 @@ type EdgeLayerProps = CanvasProps & {
 interface DrawnEdge {
   edge: AtlasEdge;
   points: readonly Point[];
-  /** Cubic Bezier control points when curving around intermediate boxes instead of orthogonal bends. */
-  curve?: Curve;
   lit: boolean;
-  bypass: boolean;
 }
 
-/** Whether orthogonal polyline `pts` crosses the interior of any box in `obstacles`. */
-function hitsObstacle(pts: readonly Point[], obstacles: readonly Box[]): boolean {
-  for (const [segmentStart, segmentEnd] of adjacentPairs(pts)) {
-    const minX = Math.min(segmentStart.x, segmentEnd.x);
-    const maxX = Math.max(segmentStart.x, segmentEnd.x);
-    const minY = Math.min(segmentStart.y, segmentEnd.y);
-    const maxY = Math.max(segmentStart.y, segmentEnd.y);
-    for (const obstacle of obstacles) {
-      if (
-        maxX > obstacle.x + 2 &&
-        minX < obstacle.x + obstacle.w - 2 &&
-        maxY > obstacle.y + 2 &&
-        minY < obstacle.y + obstacle.h - 2
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-/** A gentle peripheral Bezier curve between `srcBox` and `dstBox` that bows clear of intermediate boxes. */
-function bypassCurve(
-  srcBox: Box,
-  dstBox: Box,
-  obstacles: readonly Box[],
-  preferSide?: 'left' | 'right',
-): Curve {
-  const minY = Math.min(srcBox.y, dstBox.y);
-  const maxY = Math.max(srcBox.y + srcBox.h, dstBox.y + dstBox.h);
-  const between = obstacles.filter((o) => o.y + o.h > minY && o.y < maxY);
-  const minLeft = between.reduce((m, o) => Math.min(m, o.x), Math.min(srcBox.x, dstBox.x));
-  const maxRight = between.reduce(
-    (m, o) => Math.max(m, o.x + o.w),
-    Math.max(srcBox.x + srcBox.w, dstBox.x + dstBox.w),
-  );
-  const midX = (srcBox.x + srcBox.w / 2 + dstBox.x + dstBox.w / 2) / 2;
-  const goRight =
-    preferSide === undefined ? maxRight - midX <= midX - minLeft : preferSide === 'right';
-  const start = { x: goRight ? srcBox.x + srcBox.w : srcBox.x, y: srcBox.y + srcBox.h / 2 };
-  const end = { x: goRight ? dstBox.x + dstBox.w : dstBox.x, y: dstBox.y + dstBox.h / 2 };
-  // Longer spans bow further out so nested arcs stay concentric instead of crossing.
-  const span = Math.abs(end.y - start.y);
-  const pad = 18 + Math.min(44, span * 0.09);
-  const gutterX = goRight ? maxRight + pad : minLeft - pad;
-  return {
-    start,
-    c1: { x: gutterX, y: start.y },
-    c2: { x: gutterX, y: end.y },
-    end,
-  };
-}
-
-/**
- * The edges on show: the resting skeleton the layout routed (those the overlays keep), and,
- * while a node is lit, its own edges: `uses` routed orthogonally (or curved on the right flank
- * when blocked), and outgoing pure `forbids` drawn as hatched coral curves on the left flank.
- */
-function drawnEdges(edgeProps: EdgeLayerProps): DrawnEdge[] {
-  const routes = new Map(edgeProps.drawing.geometry.edges.map((edge) => [edge.id, edge.points]));
-  const resting = new Set(edgeProps.edges.map((edge) => edge.id));
-  const allLeafBoxes = edgeProps.drawing.geometry.nodes.filter((n) => n.label === undefined);
-  const usedByAnchor = new Set<string>();
-  if (edgeProps.anchor !== undefined) {
-    for (const edge of edgeProps.drawing.projection.edges) {
-      if (
-        edge.rel !== 'forbids' &&
-        edge.src === edgeProps.anchor &&
-        edgeProps.highlight.edges.has(edge.id)
-      ) {
-        usedByAnchor.add(edge.dst);
-      }
-    }
-  }
-  const out: DrawnEdge[] = [];
-  for (const edge of edgeProps.drawing.projection.edges) {
-    const lit = edgeProps.highlight.edges.has(edge.id);
-    const route = routes.get(edge.id);
-    if (edge.rel === 'forbids') {
-      const showLitForbid =
-        lit &&
-        (edgeProps.anchor === undefined ||
-          (edge.src === edgeProps.anchor && !usedByAnchor.has(edge.dst)));
-      if (!showLitForbid && !resting.has(edge.id)) {
-        continue;
-      }
-      const srcPlaced = edgeProps.placed.get(edge.src);
-      const dstPlaced = edgeProps.placed.get(edge.dst);
-      if (srcPlaced === undefined || dstPlaced === undefined) {
-        continue;
-      }
-      const obstacles = allLeafBoxes
-        .filter((n) => n.key !== edge.src && n.key !== edge.dst)
-        .map((n) => n.box);
-      const curve = bypassCurve(clickBox(srcPlaced), clickBox(dstPlaced), obstacles, 'left');
-      out.push({
-        edge,
-        points: [curve.start, curve.end],
-        curve,
-        lit: showLitForbid,
-        bypass: true,
-      });
-      continue;
-    }
-    if (lit) {
-      if (route !== undefined && route.length >= 2) {
-        out.push({ edge, points: route, lit, bypass: false });
-      } else {
-        const srcPlaced = edgeProps.placed.get(edge.src);
-        const dstPlaced = edgeProps.placed.get(edge.dst);
-        if (srcPlaced === undefined || dstPlaced === undefined) {
-          continue;
-        }
-        const pts = elbow(clickBox(srcPlaced), clickBox(dstPlaced));
-        const obstacles = allLeafBoxes
-          .filter((n) => n.key !== edge.src && n.key !== edge.dst)
-          .map((n) => n.box);
-        if (hitsObstacle(pts, obstacles)) {
-          const curve = bypassCurve(clickBox(srcPlaced), clickBox(dstPlaced), obstacles, 'right');
-          out.push({ edge, points: [curve.start, curve.end], curve, lit, bypass: true });
-        } else if (pts.length >= 2) {
-          out.push({ edge, points: pts, lit, bypass: true });
-        }
-      }
-    } else if (resting.has(edge.id) && route !== undefined && route.length >= 2) {
-      out.push({ edge, points: route, lit, bypass: false });
-    }
-  }
-  // Lit edges over the rest.
-  return out.sort((a, b) => Number(a.lit) - Number(b.lit));
+/** Every edge the layout routed, the lit ones over the rest. */
+function drawnEdges({ drawing, highlight }: CanvasProps): DrawnEdge[] {
+  const routes = new Map(drawing.geometry.edges.map((edge) => [edge.id, edge.points]));
+  return drawing.projection.edges
+    .flatMap((edge): DrawnEdge[] => {
+      const points = routes.get(edge.id);
+      return points === undefined ? [] : [{ edge, points, lit: highlight.edges.has(edge.id) }];
+    })
+    .sort((a, b) => Number(a.lit) - Number(b.lit));
 }
 
 interface EdgeState {
-  rel: AtlasRel;
   crossing: boolean;
   lit: boolean;
-  bypass: boolean;
   incoming: boolean;
 }
 
-/** An edge's paint: the first row that matches. A forbid is coral; any other edge is ink or rail. */
+/** An edge's paint: the first row that matches. */
 const edgePaint = (edge: EdgeState): EdgePaint =>
   match(edge)
     .returnType<EdgePaint>()
-    .with({ rel: 'forbids', crossing: false, lit: false }, () => 'forbidQuiet')
-    .with({ rel: 'forbids' }, () => 'forbid')
     .with({ crossing: true }, () => 'ink')
     .with({ lit: false }, () => 'railQuiet')
-    .with({ bypass: true }, () => 'inkSoft')
     .with({ incoming: true }, () => 'inkMuted')
     .otherwise(() => 'ink');
 
@@ -568,7 +418,6 @@ const edgeWidth = (edge: EdgeState): number =>
   match(edge)
     .with({ crossing: true }, () => STROKE * 2)
     .with({ lit: false }, () => STROKE)
-    .with({ bypass: true }, () => STROKE * 1.1)
     .with({ incoming: true }, () => STROKE * 1.2)
     .otherwise(() => STROKE * 1.5);
 
@@ -581,7 +430,7 @@ function Edges(edgeProps: EdgeLayerProps) {
       height={edgeProps.drawing.geometry.height}
       className="pointer-events-none absolute top-0 left-0 overflow-visible"
     >
-      {edges.map(({ edge, points, curve, lit, bypass }) => {
+      {edges.map(({ edge, points, lit }) => {
         const crossing = edgeProps.trust?.crossings.has(edge.id) ?? false;
         const faded = clsx(
           ((edgeProps.highlighting && !lit) ||
@@ -592,12 +441,11 @@ function Edges(edgeProps: EdgeLayerProps) {
         const outgoing = edgeProps.anchor !== undefined && edge.src === edgeProps.anchor;
         const incoming =
           edgeProps.anchor !== undefined && edge.dst === edgeProps.anchor && !outgoing;
-        const state = { rel: edge.rel, crossing, lit, bypass, incoming };
+        const state = { crossing, lit, incoming };
         return (
           <g key={edge.id} className={faded} data-rel={edge.rel} data-lit={lit ? '' : undefined}>
             <EdgeLine
               points={points}
-              curve={curve}
               rel={edge.rel}
               paint={edgePaint(state)}
               width={edgeWidth(state)}
@@ -610,17 +458,13 @@ function Edges(edgeProps: EdgeLayerProps) {
 }
 
 const LABEL = { h: 16, char: 6.2, pad: 8 } as const;
-/** Relations whose geometry already speaks for itself: no redundant text pills on the canvas. */
-const SELF_EVIDENT_RELS: ReadonlySet<AtlasRel> = new Set(['uses', 'forbids']);
 
-/** Labels on non-obvious lit edges (scoped interiors), set in proportional `t-note` clear of nodes. */
+/** Labels on a scoped level's lit edges, set in proportional `t-note` clear of nodes. */
 function EdgeLabels(edgeProps: EdgeLayerProps) {
   if (!edgeProps.highlighting) {
     return null;
   }
-  const lit = drawnEdges(edgeProps).filter(
-    (d) => d.lit && d.curve === undefined && !SELF_EVIDENT_RELS.has(d.edge.rel),
-  );
+  const lit = drawnEdges(edgeProps).filter((drawn) => drawn.lit);
   if (lit.length === 0) {
     return null;
   }

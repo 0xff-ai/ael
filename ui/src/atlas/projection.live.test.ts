@@ -36,16 +36,14 @@ describe('atlas projection', () => {
       expect([...system.standsFor].filter(([, node]) => !shown.has(node))).toEqual([]);
     });
 
-    it(`${ws}: system edges join drawn nodes, uses and forbids between components`, () => {
+    it(`${ws}: system edges join drawn nodes, and uses join components`, () => {
       const drawn = new Set(flat(system.nodes).map((n) => n.key));
       const ends = new Set(system.edges.flatMap((edge) => [edge.src, edge.dst]));
       expect(ends.difference(drawn)).toEqual(new Set());
 
-      const forbids = system.edges.filter((edge) => edge.rel === 'forbids');
       const uses = system.edges.filter((edge) => edge.rel === 'uses');
-      const boundaryEnds = [...uses, ...forbids].flatMap((edge) => [edge.src, edge.dst]);
-      expect(boundaryEnds.filter((key) => !key.startsWith('component.'))).toEqual([]);
-      expect(forbids.filter((edge) => edge.upper !== undefined)).toEqual([]);
+      const users = uses.flatMap((edge) => [edge.src, edge.dst]);
+      expect(users.filter((key) => !key.startsWith('component.'))).toEqual([]);
     });
 
     it(`${ws}: a scope draws its interior, and every edge leaving it ends at a stub`, () => {

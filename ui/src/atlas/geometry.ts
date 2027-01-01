@@ -83,17 +83,12 @@ function wrapTitle(text: string, role: TypeRole, measure: Measure, max: number):
 export const partsText = (parts: number): string =>
   parts === 1 ? '1 component' : `${parts} components`;
 
-/** What a closed container holds, and how many components it uses and forbids, in words. */
-export function factsOf(node: AtlasNode): { text: string; forbids?: true }[] {
-  if (node.parts === undefined) {
+/** What a closed container holds, and how many components it uses, in words. */
+export function factsOf({ parts, uses = 0 }: AtlasNode): string[] {
+  if (parts === undefined) {
     return [];
   }
-  const { uses = 0, forbids = 0 } = node.rolled ?? {};
-  return [
-    { text: partsText(node.parts) },
-    ...(uses > 0 ? [{ text: `uses ${uses}` }] : []),
-    ...(forbids > 0 ? [{ text: `forbids ${forbids}`, forbids: true as const }] : []),
-  ];
+  return uses > 0 ? [partsText(parts), `uses ${uses}`] : [partsText(parts)];
 }
 
 /** Between two facts. */
@@ -102,7 +97,7 @@ const FACT_GAP = 10;
 /** The width of a closed container's facts. */
 export const factsWidth = (node: AtlasNode, measure: Measure): number =>
   factsOf(node).reduce(
-    (width, { text }, i) => width + (i > 0 ? FACT_GAP : 0) + measure(text, 'note'),
+    (width, text, i) => width + (i > 0 ? FACT_GAP : 0) + measure(text, 'note'),
     0,
   );
 

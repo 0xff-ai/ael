@@ -94,29 +94,22 @@ export const ICON_TONE: Partial<Record<SpotClass, string>> = {
   kept: 'text-bar',
 };
 
-/** A card's border class. A forbidden card, a stub, and a related card in a spotlight are dashed. */
+/** A card's border class. A stub, and a related card in a spotlight, are dashed. */
 export function cardBorder(
   kind: EntityKind,
-  forbidden: boolean,
   stub: boolean | undefined,
   spot: SpotClass | undefined,
 ): string {
-  return match({ forbidden, stub, spot })
-    .with({ forbidden: true }, () => 'border-dashed border-forbid')
+  return match({ stub, spot })
     .with({ stub: true }, () => 'border-dashed border-rail')
     .with({ spot: 'related' }, () => `border-dashed ${LAYER_BORDER[layerOf(kind)]}`)
     .otherwise(() => LAYER_BORDER[layerOf(kind)]);
 }
 
-/** A card's fill class: its spotlight class, else the forbidden, stub, or plain fill. */
-export function cardFill(
-  spot: SpotClass | undefined,
-  forbidden: boolean,
-  stub: boolean | undefined,
-): string {
-  return match({ spot, forbidden, stub })
+/** A card's fill class: its spotlight class, else the stub or plain fill. */
+export function cardFill(spot: SpotClass | undefined, stub: boolean | undefined): string {
+  return match({ spot, stub })
     .with({ spot: P.string }, (card) => SPOT_FILL[card.spot])
-    .with({ forbidden: true }, () => 'bg-forbid-tint text-ink')
     .with({ stub: true }, () => 'bg-ground text-secondary')
     .otherwise(() => 'bg-ground text-ink');
 }

@@ -8,15 +8,13 @@ import type { ReactNode } from 'react';
 import type { Graph } from '../../ael/graph';
 import type { Layer } from '../../ael/keys';
 import { KIND_ORDER, LAYER_ORDER, layerOf } from '../../ael/keys';
-import type { Overlay } from '../../ael/search';
 import { Anatomy } from '../../atlas/Anatomy';
 import type { CanvasProps } from '../../atlas/Canvas';
-import { BarbedWire, EdgeLine, REL_LABEL } from '../../atlas/EdgeLine';
-import type { Highlight, SpotClass, Spotlight } from '../../atlas/focus';
-import { nodeFocus } from '../../atlas/focus';
+import { EdgeLine, REL_LABEL } from '../../atlas/EdgeLine';
+import type { SpotClass, Spotlight } from '../../atlas/focus';
 import type { AtlasDrawing } from '../../atlas/geometry';
 import { TRUST_ICON } from '../../atlas/NodeCard';
-import type { AtlasEdge, AtlasRel, Projection } from '../../atlas/projection';
+import type { AtlasRel, Projection } from '../../atlas/projection';
 import { nodesByKey } from '../../atlas/projection';
 import { FacetSwatch, HazardSwatch, KindIcon, kindLabel } from '../../atoms';
 import { layerLabel } from '../../atoms/layer';
@@ -25,13 +23,6 @@ import { ACTION } from '../../chrome/controls';
 interface MapKeyProps {
   graph: Graph;
   drawing: AtlasDrawing;
-  /** The edges the overlays keep. */
-  edges: readonly AtlasEdge[];
-  highlight: Highlight;
-  /** The selected entity. */
-  at: string | undefined;
-  hovered: string | undefined;
-  overlays: ReadonlySet<Overlay>;
   spotlight: Spotlight | undefined;
   trust: CanvasProps['trust'];
   marks: CanvasProps['marks'];
@@ -39,51 +30,14 @@ interface MapKeyProps {
   stacked: boolean;
 }
 
-/** What the key names of what is on screen. */
-interface OnScreen {
-  rels: readonly AtlasRel[];
-  forbids: boolean;
-  /** What is forbidden is fenced off, and no line runs to it. */
-  fences: boolean;
-}
-
-const hasForbids = (projection: Projection): boolean =>
-  projection.edges.some((edge) => edge.rel === 'forbids');
-
 /** The relation a line is drawn as: the use of an interface is a use. */
 const drawnRel = (rel: AtlasRel): AtlasRel => (rel === 'uses_interface' ? 'uses' : rel);
 
-/**
- * The relations on screen. An interior draws a line for each. At the system level what the lit box
- * must not use is fenced off, and with the boundaries overlay all that is forbidden is.
- */
-function onScreen({
-  drawing: { projection },
-  edges,
-  highlight,
-  at,
-  hovered,
-  overlays,
-  spotlight,
-}: MapKeyProps): OnScreen {
-  if (projection.level.kind === 'scope') {
-    return {
-      rels: [...new Set(edges.map((edge) => edge.rel))],
-      forbids: hasForbids(projection),
-      fences: false,
-    };
-  }
-  const drawn = projection.edges.filter((edge) => edge.route).map(({ rel }) => drawnRel(rel));
-  const anchor = at === undefined ? hovered : projection.standsFor.get(at);
-  const own =
-    spotlight === undefined && nodeFocus(projection.edges, highlight, anchor).forbids.size > 0;
-  const all = overlays.has('boundaries') && at === undefined && hasForbids(projection);
-  return {
-    rels: Array.from(new Set(drawn)).sort().toReversed(),
-    forbids: own || all,
-    fences: true,
-  };
-}
+/** The relations with a line at rest. */
+const relsOn = (projection: Projection): AtlasRel[] =>
+  Array.from(new Set(projection.edges.filter((edge) => edge.route).map(({ rel }) => drawnRel(rel))))
+    .sort()
+    .toReversed();
 
 const SPOT_SWATCH: Record<Exclude<SpotClass, 'out'>, string> = {
   root: 'bg-invert',
@@ -97,13 +51,11 @@ const SPOT_LABEL: Record<Exclude<SpotClass, 'out'>, string> = {
   related: 'full only',
 };
 
-function Item({ label, tone, children }: { label: string; tone?: 'forbid'; children: ReactNode }) {
+function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
     <li className="flex items-center gap-1.5">
       {children}
-      <span className={clsx('t-label', tone === 'forbid' ? 'text-forbid' : 'text-secondary')}>
-        {label}
-      </span>
+      <span className="t-label text-secondary">{label}</span>
     </li>
   );
 }
@@ -114,19 +66,10 @@ function RelLine({ rel, both = false }: { rel: AtlasRel; both?: boolean }) {
     { x: 1, y: 6 },
     { x: 31, y: 6 },
   ];
-  const paint = rel === 'forbids' ? 'forbid' : 'rail';
   return (
     <svg aria-hidden width={32} height={12} className="overflow-visible">
-      <EdgeLine points={ends} rel={rel} paint={paint} />
-      {both && <EdgeLine points={ends.toReversed()} rel={rel} paint={paint} />}
-    </svg>
-  );
-}
-
-function Fence() {
-  return (
-    <svg aria-hidden width={32} height={12} className="overflow-visible">
-      <BarbedWire path="M 1 6 L 31 6" paint="forbid" />
+      <EdgeLine points={ends} rel={rel} paint="rail" />
+      {both && <EdgeLine points={ends.toReversed()} rel={rel} paint="rail" />}
     </svg>
   );
 }
@@ -186,23 +129,6 @@ function addedItems({ spotlight, trust, marks }: MapKeyProps): ReactNode[] {
   return items;
 }
 
-/** The relations on screen, a line each. */
-function relItems({ rels, forbids, fences }: OnScreen): ReactNode[] {
-  const items = rels.map((rel) => (
-    <Item key={rel} label={REL_LABEL[rel]} tone={rel === 'forbids' ? 'forbid' : undefined}>
-      <RelLine rel={rel} />
-    </Item>
-  ));
-  if (forbids && !rels.includes('forbids')) {
-    items.push(
-      <Item key="fence" label="forbids" tone="forbid">
-        {fences ? <Fence /> : <RelLine rel="forbids" />}
-      </Item>,
-    );
-  }
-  return items;
-}
-
 /** Every line and border the system level can draw. */
 const SYSTEM_ITEMS: readonly ReactNode[] = [
   <Item key="uses" label="uses">
@@ -213,9 +139,6 @@ const SYSTEM_ITEMS: readonly ReactNode[] = [
   </Item>,
   <Item key="mutual" label="use each other">
     <RelLine rel="uses" both />
-  </Item>,
-  <Item key="fence" label="forbids" tone="forbid">
-    <Fence />
   </Item>,
   <Item key="external" label="external">
     <span aria-hidden className="inline-block h-3 w-5 border border-rail border-dashed" />
@@ -230,7 +153,11 @@ export function MapKey(props: MapKeyProps) {
   const { graph, drawing, stacked } = props;
   const { projection } = drawing;
   const ofSystem = projection.level.kind === 'system';
-  const relations = relItems(onScreen(props));
+  const relations = relsOn(projection).map((rel) => (
+    <Item key={rel} label={REL_LABEL[rel]}>
+      <RelLine rel={rel} />
+    </Item>
+  ));
   const added = addedItems(props);
   return (
     <>

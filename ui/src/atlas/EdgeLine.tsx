@@ -1,5 +1,5 @@
-// How a relation is drawn: its stroke, its dash, and the glyph at each end. The map, its key and the
-// fences around its boxes all draw with these.
+// How a relation is drawn: its stroke, its dash, and the glyph at each end. The map and its key draw
+// with these.
 import { clsx } from 'clsx';
 import type { Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
@@ -11,12 +11,11 @@ const DASH: Partial<Record<AtlasRel, string>> = {
   exposed_on: '1.5 3',
 };
 
-type EndMark = 'arrow' | 'prohibit' | 'triangle' | 'socket';
+type EndMark = 'arrow' | 'triangle' | 'socket';
 
 /** The glyph at each end: `[at src, at dst]`. */
 const ENDS: Record<AtlasRel, [EndMark | undefined, EndMark | undefined]> = {
   uses: [undefined, 'arrow'],
-  forbids: [undefined, 'prohibit'],
   implements: [undefined, 'triangle'],
   uses_interface: [undefined, 'socket'],
   calls: [undefined, 'arrow'],
@@ -28,7 +27,6 @@ const ENDS: Record<AtlasRel, [EndMark | undefined, EndMark | undefined]> = {
 
 export const REL_LABEL: Record<AtlasRel, string> = {
   uses: 'uses',
-  forbids: 'forbids',
   implements: 'implements',
   uses_interface: 'uses interface',
   calls: 'calls',
@@ -77,117 +75,44 @@ function roundedOrthoPath(points: readonly Point[], radius = 6): string {
 const STROKE_CLASS = {
   ink: 'stroke-ink',
   inkMuted: 'stroke-ink/60',
-  inkSoft: 'stroke-ink/40',
   rail: 'stroke-rail',
   railQuiet: 'stroke-rail/55',
-  forbid: 'stroke-forbid',
-  forbidQuiet: 'stroke-forbid/40',
 };
 const FILL_CLASS = {
   ink: 'fill-ink',
   inkMuted: 'fill-ink/60',
-  inkSoft: 'fill-ink/40',
   rail: 'fill-rail',
   railQuiet: 'fill-rail/55',
-  forbid: 'fill-forbid',
-  forbidQuiet: 'fill-forbid/40',
 };
 export type EdgePaint = keyof typeof STROKE_CLASS;
 
-/** The stroke of a forbidden boundary: barbed wire along `path`, as a line or as a fence. */
-export function BarbedWire({
-  path,
-  paint,
-  width = STROKE,
-}: {
-  path: string;
-  paint: EdgePaint;
-  width?: number;
-}) {
-  const className = clsx('fill-none', STROKE_CLASS[paint]);
-  return (
-    <>
-      <path
-        d={path}
-        className={className}
-        strokeWidth={Math.max(1, width * 0.85)}
-        strokeDasharray="4 3"
-      />
-      <path
-        d={path}
-        className={className}
-        strokeWidth={Math.max(5.5, width * 4.5)}
-        strokeDasharray="1.25 6.75"
-        opacity={0.75}
-      />
-    </>
-  );
-}
-
-function LineStroke({
-  path,
-  rel,
-  paint,
-  width,
-}: {
-  path: string;
-  rel: AtlasRel;
-  paint: EdgePaint;
-  width: number;
-}) {
-  if (rel === 'forbids') {
-    return <BarbedWire path={path} paint={paint} width={width} />;
-  }
-  return (
-    <path
-      d={path}
-      className={clsx('fill-none', STROKE_CLASS[paint])}
-      strokeWidth={width}
-      strokeDasharray={DASH[rel]}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  );
-}
-
-/** A line that bows around the boxes between its ends, as a cubic Bezier. */
-export interface Curve {
-  start: Point;
-  c1: Point;
-  c2: Point;
-  end: Point;
-}
-
 export function EdgeLine({
   points,
-  curve,
   rel,
   paint,
   width = STROKE,
 }: {
   points: readonly Point[];
-  /** Drawn in place of `points`. */
-  curve?: Curve;
   rel: AtlasRel;
   paint: EdgePaint;
   width?: number;
 }) {
   const [atSrc, atDst] = ENDS[rel];
   // The line's two ends, each with the point it leaves towards.
-  const [first, second, before, last] =
-    curve === undefined
-      ? [points[0], points[1], points.at(-2), points.at(-1)]
-      : [curve.start, curve.c1, curve.c2, curve.end];
+  const [first, second, before, last] = [points[0], points[1], points.at(-2), points.at(-1)];
   if (first === undefined || second === undefined || before === undefined || last === undefined) {
     return null;
   }
-  const path =
-    curve === undefined
-      ? roundedOrthoPath(points)
-      : `M ${first.x} ${first.y} C ${second.x} ${second.y} ${before.x} ${before.y} ${last.x} ${last.y}`;
   return (
     <>
-      <LineStroke path={path} rel={rel} paint={paint} width={width} />
+      <path
+        d={roundedOrthoPath(points)}
+        className={clsx('fill-none', STROKE_CLASS[paint])}
+        strokeWidth={width}
+        strokeDasharray={DASH[rel]}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
       {atSrc !== undefined && <End mark={atSrc} tip={first} from={second} paint={paint} />}
       {atDst !== undefined && <End mark={atDst} tip={last} from={before} paint={paint} />}
     </>
@@ -237,23 +162,5 @@ function End({
           strokeWidth={STROKE}
         />
       );
-    case 'prohibit': {
-      // The prohibit sign at the end it may not reach: a ring on the line, slashed.
-      const ringRadius = 4.5;
-      const cx = tip.x - ux * (ringRadius + 1.5);
-      const cy = tip.y - uy * (ringRadius + 1.5);
-      const slashOffset = ringRadius * Math.SQRT1_2;
-      return (
-        <g className={stroke} strokeWidth={STROKE}>
-          <circle cx={cx} cy={cy} r={ringRadius} className="fill-ground" />
-          <line
-            x1={cx - slashOffset}
-            y1={cy + slashOffset}
-            x2={cx + slashOffset}
-            y2={cy - slashOffset}
-          />
-        </g>
-      );
-    }
   }
 }

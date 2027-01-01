@@ -1,12 +1,13 @@
 // The system level's relations. At rest, a line for each use and a dashed line from a component to
-// each interface it implements. A lit box's lines stand out, and barbed wire fences off what it must
-// not use; the boundaries overlay fences every box that something must not use.
-import { useMemo } from 'react';
+// each interface it implements. A lit box's lines stand out, and each of its uses that a longer path
+// implies gets a fainter line.
+import type { Avoid } from 'libavoid-js';
+import { useEffect, useMemo, useState } from 'react';
 import type { Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
 import type { CanvasProps } from './Canvas';
-import { BarbedWire, EdgeLine } from './EdgeLine';
-import { outlineOf } from './fence';
+import { EdgeLine } from './EdgeLine';
+import { impliedLines, loadAvoid } from './impliedLines';
 import type { AtlasEdge } from './projection';
 
 interface Line {
@@ -14,12 +15,6 @@ interface Line {
   /** From `src` to `dst`. */
   points: readonly Point[];
 }
-
-/** From a box to the fence around it. */
-const FENCE = 4;
-
-const loopPath = (corners: readonly Point[]): string =>
-  `${corners.map(({ x, y }, i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ')} Z`;
 
 function Lines({
   lines,
@@ -36,47 +31,60 @@ function Lines({
   return (
     <g className={className}>
       {lines.map(({ edge, points }) => (
-        <EdgeLine
-          key={edge.id}
-          points={points}
-          // The use of an interface is a use.
-          rel={edge.rel === 'uses_interface' ? 'uses' : edge.rel}
-          paint={paint}
-          width={width}
-        />
+        <g key={edge.id} data-edge={edge.id}>
+          <EdgeLine
+            points={points}
+            // The use of an interface is a use.
+            rel={edge.rel === 'uses_interface' ? 'uses' : edge.rel}
+            paint={paint}
+            width={width}
+          />
+        </g>
       ))}
     </g>
   );
 }
 
+/** The router of the implied lines, once it has loaded. */
+function useAvoid(): Avoid | undefined {
+  const [avoid, setAvoid] = useState<Avoid>();
+  useEffect(() => {
+    void loadAvoid().then((loaded) => setAvoid(loaded));
+  }, []);
+  return avoid;
+}
+
+/** `edges` with the lines of `routes`, by edge id. */
+const linesOf = (
+  edges: readonly AtlasEdge[],
+  routes: ReadonlyMap<string, readonly Point[]>,
+): Line[] =>
+  edges.flatMap((edge) => {
+    const points = routes.get(edge.id);
+    return points === undefined ? [] : [{ edge, points }];
+  });
+
 export function SystemEdges({
   canvas,
   anchor,
-  forbidden,
 }: {
   canvas: CanvasProps;
   /** The selected or hovered node. */
   anchor: string | undefined;
-  /** The nodes fenced off. */
-  forbidden: readonly string[];
 }) {
   const { drawing, highlight, trust } = canvas;
   const { geometry, projection } = drawing;
-  const fenced = forbidden.join('\n');
-  const resting = useMemo(() => {
-    const edges = new Map(projection.edges.map((edge) => [edge.id, edge]));
-    return geometry.edges.flatMap(({ id, points }): Line[] => {
-      const edge = edges.get(id);
-      return edge === undefined ? [] : [{ edge, points }];
-    });
-  }, [projection, geometry]);
-  const fences = useMemo(() => {
-    const kept = new Set(fenced.split('\n'));
-    return outlineOf(
-      geometry.nodes.filter(({ key }) => kept.has(key)).map(({ box }) => box),
-      FENCE,
-    );
-  }, [geometry, fenced]);
+  const avoid = useAvoid();
+  const resting = useMemo(
+    () => linesOf(projection.edges, new Map(geometry.edges.map(({ id, points }) => [id, points]))),
+    [projection, geometry],
+  );
+  const implied = useMemo(() => {
+    const lit = projection.edges.filter(({ id, route }) => !route && highlight.edges.has(id));
+    return avoid === undefined || lit.length === 0
+      ? []
+      : linesOf(lit, impliedLines(avoid, geometry, lit));
+  }, [avoid, projection, geometry, highlight]);
   const crossings = trust?.crossings ?? new Set<string>();
   const crossing = resting.filter(({ edge }) => crossings.has(edge.id));
   const inside = resting.filter(
@@ -92,14 +100,12 @@ export function SystemEdges({
       height={geometry.height}
       className="pointer-events-none absolute top-0 left-0 overflow-visible"
     >
-      {fences.map((corners) => (
-        <BarbedWire key={loopPath(corners)} path={loopPath(corners)} paint="forbid" />
-      ))}
       <Lines
         lines={unlit}
         paint="rail"
         className={canvas.selected === undefined ? undefined : 'opacity-30'}
       />
+      <Lines lines={implied} paint="ink" className="opacity-40" />
       <Lines
         lines={inside.filter(({ edge }) => edge.dst === anchor)}
         paint="ink"

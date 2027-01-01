@@ -4,7 +4,7 @@ import type { Graph } from '../ael/graph';
 import type { Point } from '../diagrams/geometry';
 import { useMeasure } from '../diagrams/measure';
 import type { CanvasProps } from './Canvas';
-import { NO_HIGHLIGHT, nodeFocus } from './focus';
+import { NO_HIGHLIGHT } from './focus';
 import type { Projection } from './projection';
 import { nodesByKey } from './projection';
 import { SystemNodes } from './SystemNodes';
@@ -30,7 +30,6 @@ const NAME: Record<BoxPart, { text: string; side: 'left' | 'above' | 'below' }> 
 
 const NOTHING = () => undefined;
 const NO_EVENTS = { onHover: NOTHING, onMove: NOTHING, onReveal: NOTHING };
-const NO_FOCUS = nodeFocus([], NO_HIGHLIGHT, undefined);
 
 /** Where a part's name stands, and where its line leaves the name. */
 function named(side: 'left' | 'above' | 'below', at: Point, height: number) {
@@ -82,7 +81,6 @@ export function Anatomy({
   const canvas: CanvasProps = {
     graph,
     drawing,
-    edges: [],
     highlight: NO_HIGHLIGHT,
     steps: false,
     marks: new Map(),
@@ -102,7 +100,6 @@ export function Anatomy({
         <SystemNodes
           canvas={canvas}
           atlasNodes={nodesByKey(projection.nodes)}
-          focus={NO_FOCUS}
           hovered={undefined}
           fading={false}
           events={NO_EVENTS}

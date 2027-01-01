@@ -11,7 +11,7 @@ import { KindIcon } from '../atoms/KindIcon';
 import { layerText } from '../atoms/layer';
 import type { CanvasProps } from './Canvas';
 import type { PlacedNode } from './elk';
-import type { NodeFocus, SpotClass } from './focus';
+import type { SpotClass } from './focus';
 import type { Card } from './geometry';
 import type { NodeEvents, NodeHandlers, NodeState } from './NodeCard';
 import { Facts, Glyphs, handlersOf, NodeControls, NodeLink, nodeLabel, stateOf } from './NodeCard';
@@ -23,7 +23,6 @@ type Look =
   | Exclude<SpotClass, 'out'>
   | 'selected'
   | 'hovered'
-  | 'forbidden'
   | 'lit'
   | 'receded'
   | 'external'
@@ -39,7 +38,6 @@ const LOOK: Record<Look, { border: string; text: string; fill: string | undefine
   },
   selected: { border: 'border-accent', text: 'text-ink', fill: '--ael-selection' },
   hovered: { border: 'border-ink', text: 'text-ink', fill: '--ael-selection' },
-  forbidden: { border: 'border-forbid/50', text: 'text-ink', fill: '--ael-forbid-tint' },
   lit: { border: 'border-ink', text: 'text-ink', fill: '--ael-raised' },
   receded: { border: 'border-resting', text: 'text-secondary', fill: undefined },
   external: { border: 'border-rail', text: 'text-secondary', fill: undefined },
@@ -49,26 +47,20 @@ const LOOK: Record<Look, { border: string; text: string; fill: string | undefine
 export interface SystemProps {
   canvas: CanvasProps;
   atlasNodes: ReadonlyMap<string, AtlasNode>;
-  focus: NodeFocus;
   /** The node under the pointer or the keyboard's focus. */
   hovered: string | undefined;
   /** Something is selected: what it does not touch recedes. */
   fading: boolean;
 }
 
-function lookOf(
-  { canvas, focus, hovered, fading }: SystemProps,
-  key: string,
-  external: boolean,
-): Look {
+function lookOf({ canvas, hovered, fading }: SystemProps, key: string, external: boolean): Look {
   const spot =
     canvas.spotlight === undefined ? undefined : (canvas.spotlight.classes.get(key) ?? 'out');
   return match({
     spot,
     selected: canvas.selected === key,
     hovered: hovered === key,
-    forbidden: focus.forbids.get(key) === 'forbidden',
-    lit: focus.litKeys.has(key),
+    lit: canvas.highlight.keys.has(key),
     fading,
     external,
   })
@@ -77,7 +69,6 @@ function lookOf(
     .with({ spot: P.string }, ({ spot: spotClass }) => spotClass as Exclude<SpotClass, 'out'>)
     .with({ selected: true }, () => 'selected')
     .with({ hovered: true }, () => 'hovered')
-    .with({ forbidden: true }, () => 'forbidden')
     .with({ lit: true }, () => 'lit')
     .with({ fading: true }, () => 'receded')
     .with({ external: true }, () => 'external')
@@ -123,8 +114,9 @@ export function SystemFrames(system: SystemProps) {
 
 /** Every card and open container's title, in the drawing's order: Tab goes down the ranks. */
 export function SystemNodes({ events, ...system }: SystemProps & { events: NodeEvents }) {
-  const { canvas, atlasNodes, focus } = system;
+  const { canvas, atlasNodes } = system;
   const { geometry, cards } = canvas.drawing;
+  const litKeys = canvas.highlight.keys;
   const surfaces = containerSurfaces(geometry.nodes, atlasNodes);
   return geometry.nodes.map((placed) => {
     const { key } = placed;
@@ -134,9 +126,9 @@ export function SystemNodes({ events, ...system }: SystemProps & { events: NodeE
       return null;
     }
     const outer = surfaces.get(placed.parent ?? '')?.body ?? '--ael-ground';
-    const state = stateOf(canvas, key, focus.forbids.get(key));
+    const state = stateOf(canvas, key);
     const look = lookOf(system, key, card.tile.external);
-    const lit = litState(focus.litKeys.size > 0, focus.litKeys.has(key));
+    const lit = litState(litKeys.size > 0, litKeys.has(key));
     const shared = {
       placed,
       node,
@@ -187,7 +179,6 @@ function TileCard(props: TileProps) {
       style={{ ...place(placed.box), ...fillStyle(fill) }}
       data-atlas-node
       data-lit={props.lit}
-      data-forbid={state.forbidRole}
       data-spot={state.spot}
       {...props.hover}
     >
@@ -215,7 +206,7 @@ function TileCard(props: TileProps) {
 function TileTitle(props: TileProps & { body: string | undefined }) {
   const { placed, node, card, canvas, state, look, outer, body } = props;
   const title = card.tile?.title ?? node.key;
-  const marked = look === 'resting' || look === 'receded' || look === 'lit' || look === 'forbidden';
+  const marked = look === 'resting' || look === 'receded' || look === 'lit';
   const { text, fill } = LOOK[look];
   const notch = marked ? notchStyle(outer, body) : fillStyle(fill);
   return (
@@ -224,7 +215,6 @@ function TileTitle(props: TileProps & { body: string | undefined }) {
       style={place(clickBox(placed))}
       data-atlas-node
       data-lit={props.lit}
-      data-forbid={state.forbidRole}
       data-spot={state.spot}
       {...props.hover}
     >
@@ -287,9 +277,7 @@ function CardFace({ node, card, look }: { node: AtlasNode; card: Card; look: Loo
           </span>
         ))}
       </span>
-      {node.parts !== undefined && (
-        <Facts node={node} tone={muted} plain={filled} className="mt-1 h-[15px]" />
-      )}
+      {node.parts !== undefined && <Facts node={node} tone={muted} className="mt-1 h-[15px]" />}
       {statement !== undefined && look !== 'receded' && (
         <span className={clsx('t-label row-map pt-1', muted)}>{statement}</span>
       )}

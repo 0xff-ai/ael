@@ -123,13 +123,7 @@ test.describe('Workbench journeys', () => {
     );
     expect(searchParam(page, 'overlays')).toBeNull();
 
-    await overlays.getByRole('button', { name: 'Boundaries' }).click();
-    await expect.poll(() => searchParam(page, 'overlays')).toBe('boundaries,flows');
-
     await overlays.getByRole('button', { name: 'Flows' }).click();
-    await expect.poll(() => searchParam(page, 'overlays')).toBe('boundaries');
-
-    await overlays.getByRole('button', { name: 'Boundaries' }).click();
     await expect.poll(() => searchParam(page, 'overlays')).toBe('none');
 
     await overlays.getByRole('button', { name: 'Flows' }).click();

@@ -10,7 +10,6 @@ import {
   spotlightOf,
   trustCrossings,
   trustOf,
-  visibleEdges,
 } from './focus';
 import { project } from './projection';
 
@@ -159,17 +158,6 @@ describe('rollMarks', () => {
     expect(markWords({ findings: 0, pinned: true })).toEqual(words.slice(2));
     expect(markWords({ findings: 0, pinned: false })).toEqual([]);
     expect(markWords(undefined)).toEqual([]);
-  });
-});
-
-describe('visibleEdges', () => {
-  it('hides forbids without the boundaries overlay, and nothing else', () => {
-    const projection = system('self');
-    const shown = visibleEdges(projection.edges, new Set());
-
-    expect(shown.map((edge) => edge.rel)).not.toContain('forbids');
-    expect(shown.length).toBe(projection.edges.filter((edge) => edge.rel !== 'forbids').length);
-    expect(visibleEdges(projection.edges, new Set(['boundaries']))).toEqual(projection.edges);
   });
 });
 

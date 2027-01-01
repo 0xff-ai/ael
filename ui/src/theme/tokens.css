@@ -37,7 +37,6 @@
    * over ground, for hover and the boundary chart's blocked lane.
    */
   --ael-forbid: oklch(0.5 0.16 27);
-  --ael-forbid-tint: oklch(0.915 0.028 27);
   /* Schema field names in .ael source: warm rose-plum, distinct from all four facets and coral. */
   --ael-field: #844056;
   /* Code bindings (`impl.Bind`, `impl.Symbol`, `impl.File`, `impl.Glob`): crisp steel-cyan. */
@@ -95,7 +94,6 @@
   --ael-yellow: #edff00;
   --ael-selection: #2b2f45;
   --ael-forbid: oklch(0.72 0.13 24);
-  --ael-forbid-tint: oklch(0.27 0.035 24);
   --ael-field: #d89eb2;
   --ael-binding: #68c8de;
   /* The layer colour at 20% over ground. */
@@ -155,7 +153,6 @@
   --color-yellow: var(--ael-yellow);
   --color-selection: var(--ael-selection);
   --color-forbid: var(--ael-forbid);
-  --color-forbid-tint: var(--ael-forbid-tint);
   --color-field: var(--ael-field);
   --color-binding: var(--ael-binding);
   --color-tint-intent: var(--ael-tint-intent);

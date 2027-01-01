@@ -36,6 +36,20 @@ test('selecting on the map moves no box and leaves a closed pane closed until as
   expect(errors).toEqual([]);
 });
 
+test('a selected box gets a line for each use that a longer path implies', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/w/self?view=graph&spec=false');
+  const map = page.getByRole('region', { name: 'System graph' });
+  const implied = map.locator('[data-edge="component.ael_engine uses component.ael_model"]');
+  const engine = map.locator('[data-atlas-key="component.ael_engine"]');
+  await expect(engine).toBeVisible();
+  await expect(implied).toHaveCount(0);
+
+  await engine.click();
+  await expect(implied).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
 test('arrow keys on the map go to what stands that way, from an interface too', async ({
   page,
 }) => {

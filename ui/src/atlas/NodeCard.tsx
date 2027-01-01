@@ -6,7 +6,6 @@ import {
   ArrowsOutSimpleIcon,
   CaretRightIcon,
   KeyIcon,
-  ProhibitIcon,
   PushPinSimpleIcon,
   ShieldCheckIcon,
   ShieldWarningIcon,
@@ -26,18 +25,12 @@ import { useScope } from '../atoms/scope';
 import type { Box } from '../diagrams/geometry';
 import type { CanvasProps } from './Canvas';
 import type { PlacedNode } from './elk';
-import type { ForbidRole, NodeMarks, SpotClass, TrustMark } from './focus';
+import type { NodeMarks, SpotClass, TrustMark } from './focus';
 import { markWords, spotClass } from './focus';
 import type { Card } from './geometry';
 import { factsOf } from './geometry';
 import { cardBorder, cardFill, clickBox, dim, ICON_TONE, litState, place } from './nodeStyle';
 import type { AtlasNode } from './projection';
-
-/** The label word of a card that is forbidden, or that contains a forbidden component. */
-const FORBID_WORD: Record<ForbidRole, string> = {
-  forbidden: 'forbidden',
-  partial: 'contains forbidden component',
-};
 
 /** The label word a spotlight class adds to a card; `out` adds none. */
 const SPOT_WORD: Record<SpotClass, string | undefined> = {
@@ -63,33 +56,26 @@ export interface NodeState {
   /** The flow steps that stand as this node. */
   steps: readonly number[] | undefined;
   selected: boolean;
-  forbidRole: ForbidRole | undefined;
 }
 
-export const stateOf = (
-  canvas: CanvasProps,
-  key: string,
-  forbidRole: ForbidRole | undefined,
-): NodeState => ({
+export const stateOf = (canvas: CanvasProps, key: string): NodeState => ({
   spot: canvas.spotlight === undefined ? undefined : spotClass(canvas.spotlight, key),
   essential: canvas.spotlight?.essential.has(key) ?? false,
   marks: canvas.marks.get(key),
   trust: canvas.trust?.glyphs.get(key) ?? [],
   steps: canvas.steps ? canvas.highlight.steps.get(key) : undefined,
   selected: canvas.selected === key,
-  forbidRole,
 });
 
 /** A card's accessible name: its title, its kind, and a word for every state it is drawn in. */
 export function nodeLabel(node: AtlasNode, card: Card, state: NodeState): string {
-  const { spot, essential, marks, trust, steps, forbidRole } = state;
+  const { spot, essential, marks, trust, steps } = state;
   const title = card.tile?.title ?? card.lines.join(' ');
   return [
     card.owner === undefined ? title : `${card.owner} / ${title}`,
     node.entity.kind,
     node.stub ? 'outside' : undefined,
-    ...factsOf(node).map(({ text }) => text),
-    forbidRole === undefined ? undefined : FORBID_WORD[forbidRole],
+    ...factsOf(node),
     spot === undefined ? undefined : SPOT_WORD[spot],
     essential ? 'essential' : undefined,
     ...markWords(marks),
@@ -143,25 +129,20 @@ function NodeFace({
   );
 }
 
-/** What a closed container holds, uses and forbids, in words. */
+/** What a closed container holds and uses, in words. */
 export function Facts({
   node,
   tone,
-  plain,
   className,
 }: {
   node: AtlasNode;
   tone: string;
-  /** On a filled card, what it forbids keeps the card's ink. */
-  plain: boolean;
   className?: string;
 }) {
   return (
     <span className={clsx('t-note flex shrink-0 gap-2.5 whitespace-nowrap', tone, className)}>
-      {factsOf(node).map(({ text, forbids }) => (
-        <span key={text} className={forbids && !plain ? 'text-forbid' : undefined}>
-          {text}
-        </span>
+      {factsOf(node).map((fact) => (
+        <span key={fact}>{fact}</span>
       ))}
     </span>
   );
@@ -169,7 +150,7 @@ export function Facts({
 
 /** What hangs on a card's edges: essential to the spotlight, findings, flow steps, glyphs. */
 function NodeTags({ state }: { state: NodeState }) {
-  const { essential, marks, steps, trust, forbidRole } = state;
+  const { essential, marks, steps, trust } = state;
   return (
     <>
       {essential && (
@@ -177,14 +158,6 @@ function NodeTags({ state }: { state: NodeState }) {
           aria-hidden
           className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
         />
-      )}
-      {forbidRole === 'forbidden' && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -top-2 -right-2 z-10 flex size-[18px] items-center justify-center border border-forbid bg-forbid-tint text-forbid"
-        >
-          <ProhibitIcon size={11} weight="bold" aria-hidden />
-        </span>
       )}
       {marks !== undefined && marks.findings > 0 && (
         <span aria-hidden className="hazard pointer-events-none absolute inset-y-0 left-0 w-1" />
@@ -197,7 +170,7 @@ function NodeTags({ state }: { state: NodeState }) {
           {steps.join(', ')}
         </span>
       )}
-      {forbidRole !== 'forbidden' && <Corner marks={marks} trust={trust} />}
+      <Corner marks={marks} trust={trust} />
     </>
   );
 }
@@ -368,8 +341,6 @@ export function NodeCard({
   card,
   canvas,
   highlighting,
-  litKeys,
-  forbidRole,
   handlers,
 }: {
   placed: PlacedNode;
@@ -377,27 +348,24 @@ export function NodeCard({
   card: Card;
   canvas: CanvasProps;
   highlighting: boolean;
-  litKeys: ReadonlySet<string>;
-  forbidRole: ForbidRole | undefined;
   handlers: NodeHandlers;
 }) {
   const { key } = node;
-  const state = stateOf(canvas, key, forbidRole);
+  const state = stateOf(canvas, key);
   const { spot, selected } = state;
-  const forbidden = forbidRole === 'forbidden';
+  const litKeys = canvas.highlight.keys;
   return (
     <div
       className={clsx(
         'absolute flex items-stretch border-[1.5px]',
-        cardBorder(node.entity.kind, forbidden, node.stub, spot),
-        cardFill(spot, forbidden, node.stub),
+        cardBorder(node.entity.kind, node.stub, spot),
+        cardFill(spot, node.stub),
         dim(canvas, key, highlighting, litKeys),
         selected && 'outline-[1.5px] outline-accent outline-offset-[3px]',
       )}
       style={place(placed.box)}
       data-atlas-node
       data-lit={litState(highlighting, highlighting && litKeys.has(key))}
-      data-forbid={forbidRole}
       data-spot={spot}
       {...handlers.hover}
     >

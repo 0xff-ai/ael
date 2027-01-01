@@ -4,7 +4,6 @@ import { buildGraph } from '../ael/graph';
 import type { GraphReport } from '../ael/schema';
 import { MEASURERS } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
-import { elbow } from './elk';
 import { scopeDrawing } from './geometry';
 import { openParam, project, systemView } from './projection';
 import { layoutScope } from './scopeLayout';
@@ -55,28 +54,12 @@ describe('scoped layout', () => {
     expect(drawing.geometry.frame).toBeDefined();
     expect(geometryProblems(drawing.geometry, routed(projection))).toEqual([]);
   });
-
-  it('routes an unrouted edge orthogonally from one box to the other', () => {
-    const srcBox = { x: 0, y: 0, w: 100, h: 34 };
-    const dstBox = { x: 200, y: 100, w: 100, h: 34 };
-    const pts = elbow(srcBox, dstBox);
-    expect(pts[0]).toEqual({ x: 50, y: 34 });
-    expect(pts.at(-1)).toEqual({ x: 250, y: 100 });
-    for (let i = 1; i < pts.length; i++) {
-      const prevPoint = pts[i - 1];
-      const point = pts[i];
-      expect(prevPoint?.x === point?.x || prevPoint?.y === point?.y).toBe(true);
-    }
-    const side = elbow({ x: 0, y: 0, w: 100, h: 34 }, { x: 200, y: 10, w: 100, h: 34 });
-    expect(side[0]).toEqual({ x: 100, y: 17 });
-    expect(side.at(-1)).toEqual({ x: 200, y: 27 });
-  });
 });
 
 /**
  * A deep system shaped like SQLite's: a core of four subsystems (three parts each), an
  * extensions container of six, and ten standalone components; uses run across them, one
- * implied by two others, and a subsystem forbids an extension.
+ * implied by two others.
  */
 function deepSystem(): Graph {
   const key = (id: string) => ({ kind: 'component' as const, id });
@@ -104,7 +87,6 @@ function deepSystem(): Graph {
     { src: 'pager', rel: 'uses', dst: 'vfs' },
     { src: 'ext_1', rel: 'uses', dst: 'vdbe_2' },
     { src: 'tool_1', rel: 'uses', dst: 'vdbe' },
-    { src: 'vfs', rel: 'forbids', dst: 'ext' },
   );
   const matches = ids.map((id) => ({
     entity: { key: key(id), title: id.replaceAll('_', ' '), statement: '' },
@@ -128,12 +110,12 @@ describe('system view', () => {
     expect(core?.open).toBe(true);
     const vfs = core?.members.find((m) => m.key === 'component.vfs');
     expect(vfs?.parts).toBe(3);
-    expect(vfs?.rolled).toEqual({ uses: 0, forbids: 1 });
+    expect(vfs?.uses).toBe(0);
     const ext = projection.nodes.find((n) => n.key === 'component.ext');
     expect(ext?.open).toBeUndefined();
     expect(ext?.parts).toBe(6);
     // Its parts' uses roll up onto the card: ext_1 uses part of the VDBE.
-    expect(ext?.rolled).toEqual({ uses: 1, forbids: 0 });
+    expect(ext?.uses).toBe(1);
     expect(projection.standsFor.get('component.ext_1')).toBe('component.ext');
   });
 
@@ -197,7 +179,6 @@ describe('system view', () => {
     const uses = projection.edges.filter((e) => e.rel === 'uses');
     const routedUses = uses.filter((e) => e.route);
     expect(routedUses.length).toBeGreaterThan(0);
-    expect(projection.edges.filter((e) => e.rel === 'forbids' && e.route)).toEqual([]);
     // Every reduced use is still reachable through the routed ones.
     const next = Map.groupBy(routedUses, (e) => e.src);
     const reaches = (from: string, to: string) => {

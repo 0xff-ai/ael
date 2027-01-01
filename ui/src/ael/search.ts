@@ -29,11 +29,10 @@ export const MARK_LABEL: Record<Mark, string> = {
 };
 
 /** Graph overlays: what the atlas draws over its topology. They never move a node. */
-export const OVERLAYS = ['boundaries', 'flows', 'trust'] as const;
+export const OVERLAYS = ['flows', 'trust'] as const;
 export type Overlay = (typeof OVERLAYS)[number];
 
 export const OVERLAY_LABEL: Record<Overlay, string> = {
-  boundaries: 'Boundaries',
   flows: 'Flows',
   trust: 'Trust',
 };

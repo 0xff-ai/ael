@@ -37,11 +37,10 @@ import {
   spotlightOf,
   trustCrossings,
   trustOf,
-  visibleEdges,
 } from '../../atlas/focus';
 import { nodeTitle } from '../../atlas/geometry';
 import { Glyphs } from '../../atlas/NodeCard';
-import type { AtlasEdge, Projection } from '../../atlas/projection';
+import type { Projection } from '../../atlas/projection';
 import { containersOf, levelOf, project, systemView, toggleParam } from '../../atlas/projection';
 import { useAtlasDrawing } from '../../atlas/useAtlasDrawing';
 import { ErrorMessage, KindIcon, kindLabel, layerText, Ref } from '../../atoms';
@@ -70,7 +69,7 @@ const GUTTER = 12;
 const HOVER_DELAY = 90;
 
 /** The trust overlay: glyphs per drawn node, and the edges that cross privilege levels. */
-function trustOverlay(graph: Graph, shown: Projection, edges: readonly AtlasEdge[]) {
+function trustOverlay(graph: Graph, shown: Projection) {
   const glyphs = new Map<string, TrustMark[]>();
   for (const key of shown.standsFor.values()) {
     const trustMarks = trustOf(graph, key);
@@ -78,7 +77,7 @@ function trustOverlay(graph: Graph, shown: Projection, edges: readonly AtlasEdge
       glyphs.set(key, trustMarks);
     }
   }
-  return { glyphs, crossings: trustCrossings(graph, edges) };
+  return { glyphs, crossings: trustCrossings(graph, shown.edges) };
 }
 
 /** Whether the reader is picking a spotlight root. Esc gives up. */
@@ -167,16 +166,15 @@ function useMapDrawing(
   return { component, view, drawing, shown };
 }
 
-/** The overlays that are on, the edges they leave, and what the trust overlay marks. */
+/** The overlays that are on, and what the trust overlay marks. */
 function useOverlays(graph: Graph, shown: Projection, search: ShellSearch) {
   const overlays = overlaysOf(search);
   const trustable = useMemo(() => hasTrust(graph), [graph]);
-  const edges = useMemo(() => visibleEdges(shown.edges, overlays), [shown, overlays]);
   const trust = useMemo(
-    () => (trustable && overlays.has('trust') ? trustOverlay(graph, shown, edges) : undefined),
-    [trustable, overlays, shown, graph, edges],
+    () => (trustable && overlays.has('trust') ? trustOverlay(graph, shown) : undefined),
+    [trustable, overlays, shown, graph],
   );
-  return { overlays, trustable, edges, trust };
+  return { overlays, trustable, trust };
 }
 
 export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
@@ -206,7 +204,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
       resetScroll: false,
     });
 
-  const { overlays, trustable, edges, trust } = useOverlays(graph, shown, search);
+  const { overlays, trustable, trust } = useOverlays(graph, shown, search);
 
   const [hover, setHover] = useState<string>();
   const at = search.at !== undefined && graph.get(search.at) !== undefined ? search.at : undefined;
@@ -325,7 +323,6 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
             <Canvas
               graph={graph}
               drawing={drawing}
-              edges={edges}
               // Under the spotlight its classes fade the drawing; the focus only inks its edges.
               highlight={spotlight === undefined ? highlight : { ...highlight, keys: new Set() }}
               steps={overlays.has('flows')}
@@ -367,11 +364,6 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
                   <MapKey
                     graph={graph}
                     drawing={drawing}
-                    edges={edges}
-                    highlight={highlight}
-                    at={at}
-                    hovered={settled}
-                    overlays={overlays}
                     spotlight={spotlight}
                     trust={trust}
                     marks={marks}
