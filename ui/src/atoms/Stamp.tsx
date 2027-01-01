@@ -13,10 +13,7 @@ const TONE: Record<StampTone, string> = {
 export function Stamp({ tone, children }: { tone: StampTone; children: ReactNode }) {
   return (
     <span
-      className={clsx(
-        'inline-block border-[1.5px] px-[6px] py-px font-mono text-[11px] leading-4 uppercase',
-        TONE[tone],
-      )}
+      className={clsx('inline-block border-[1.5px] px-[6px] py-px t-mono-s uppercase', TONE[tone])}
     >
       {children}
     </span>

@@ -110,7 +110,7 @@ export const shellSearch = themeSearch.extend({
   ports: flag,
   /** Graph: the Agent Spotlight's root entity. Absent: off. */
   spot: entityKey.optional().catch(undefined),
-  /** Monograph density. Absent: prose. */
+  /** Monograph density. Absent: headline. */
   density: z.enum(DENSITIES).optional().catch(undefined),
 
   // Change: absent `base` is HEAD, absent `head` the worktree.
@@ -131,8 +131,10 @@ export const shellSearch = themeSearch.extend({
   snippets: flag,
   /** Show the Markdown the CLI prints instead of the rendered context or dossier. */
   raw: flag,
-  /** Docked `.ael` spec pane open beside the active view. */
+  /** The docked pane beside the active view: open unless `false`. */
   spec: flag,
+  /** Document: the docked pane keeps `at` as the reader scrolls on. Absent: it follows them. */
+  pin: flag,
   /** File: the edit contract or the source. Absent: the source when a `#L` range is named. */
   tab: z.enum(['contract', 'source']).optional().catch(undefined),
 });

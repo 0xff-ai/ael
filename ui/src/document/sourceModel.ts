@@ -249,3 +249,42 @@ export function widestLine(lines: readonly string[], tab = 4): number {
   }
   return widest;
 }
+
+/**
+ * 1-based last line of the KCL declaration that starts at `startLine` (1-based): the first line at
+ * whose end every bracket is closed. Brackets in strings and comments do not count.
+ */
+function declarationEnd(lines: readonly string[], startLine: number): number {
+  let depth = 0;
+  for (let i = startLine - 1; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    let quote = false;
+    for (let column = 0; column < line.length; column++) {
+      const ch = line[column] ?? '';
+      if (quote) {
+        if (ch === '\\') {
+          column++;
+        } else if (ch === '"') {
+          quote = false;
+        }
+      } else if (ch === '"') {
+        quote = true;
+      } else if (ch === '#') {
+        break;
+      } else if ('([{'.includes(ch)) {
+        depth++;
+      } else if (')]}'.includes(ch)) {
+        depth--;
+      }
+    }
+    if (depth <= 0) {
+      return i + 1;
+    }
+  }
+  return Math.max(startLine, Math.min(lines.length, startLine + 24));
+}
+
+/** The declaration that starts at `line`, or that line alone until the source has loaded. */
+export function declarationRange(line: number, source: readonly string[] | undefined): LineRange {
+  return { start: line, end: source === undefined ? line : declarationEnd(source, line) };
+}

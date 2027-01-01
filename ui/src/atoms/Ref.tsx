@@ -4,12 +4,14 @@ import { clsx } from 'clsx';
 import type { ComponentPropsWithRef, MouseEvent } from 'react';
 import type { EntityKey } from '../ael/keys';
 import { keyOf, layerOf } from '../ael/keys';
+import { fieldLabel, sentenceCase } from '../ael/labels';
 import type { ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { useCoarse } from '../theme/media';
 import { KindIcon } from './KindIcon';
-import { kindLabel, layerDecoration, layerLabel, layerText } from './layer';
+import { KindName } from './KindName';
+import { kindLabel, layerDecoration, layerLabel } from './layer';
 import { Breakable } from './Path';
 import { PAIR, PAIR_LABEL, PAIRS } from './pair';
 import { peekFacts } from './peek';
@@ -30,9 +32,9 @@ interface RefProps {
 
 /**
  * A reference to an entity, resolved against the enclosing WorkspaceScope. Its link is the
- * entity's page; where a `RefHandler` claims the click (the document unfolds it in place), a
+ * entity's page; where a `RefHandler` claims the click (the document selects it), a
  * plain click does that instead. Keys the graph does not know render as the raw key, dashed, with
- * no link. Every reference carries `data-ref`, which the document's margin follows.
+ * no link. Every reference carries `data-ref`.
  */
 export function Ref({ entityKey, peek = true, tone, fit = false }: RefProps) {
   const { graph } = useScope();
@@ -94,7 +96,8 @@ function RefLink({
       <span
         className={clsx(
           title.mono ? 't-mono' : 't-strong',
-          'underline decoration-[1.5px] underline-offset-[3px]',
+          // The reference stands on its name's baseline, not on its icon's foot.
+          'self-baseline underline decoration-[1.5px] underline-offset-[3px]',
           tone === 'forbid' ? 'decoration-forbid' : layerDecoration(entity.kind),
           fit && 'min-w-0 truncate',
         )}
@@ -128,8 +131,9 @@ function RefLink({
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
       return;
     }
-    if (handler.open?.(key) === true) {
+    if (handler.open !== undefined) {
       event.preventDefault();
+      handler.open(key);
     }
   };
   return (
@@ -139,7 +143,6 @@ function RefLink({
       params={{ ws, key }}
       search={(prev: unknown) => carried(shellSearch.parse(prev))}
       onClick={onClick}
-      aria-expanded={handler.isOpen?.(key)}
       title={hint}
       data-ref={key}
       className={className}
@@ -156,11 +159,11 @@ function Peek({ detail }: { detail: ShowEntityDetail }) {
   return (
     <div className={clsx(PAIRS, 'flex flex-col gap-1.5')}>
       <div className="flex items-start gap-2">
-        <KindIcon kind={entity.key.kind} size={18} className="mt-[14px] shrink-0" />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={clsx('t-note leading-none', layerText(entity.key.kind))}>
-            {kindLabel(entity.key.kind)}
-          </span>
+        <span className="mt-[21px]">
+          <KindIcon kind={entity.key.kind} size={18} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <KindName entity={entity} />
           <span className={title.mono ? 't-mono' : 't-strong'}>{title.text}</span>
           <span className="t-mono-s text-tertiary">{keyOf(entity.key)}</span>
         </div>
@@ -168,7 +171,9 @@ function Peek({ detail }: { detail: ShowEntityDetail }) {
       <p className="t-body line-clamp-3">{entity.statement}</p>
       {peekFacts(detail, graph).map((fact) => (
         <div key={fact.field} className={PAIR}>
-          <span className={clsx('t-label', PAIR_LABEL)}>{fact.field}</span>
+          <span className={clsx('t-label', PAIR_LABEL)}>
+            {sentenceCase(fieldLabel(fact.field))}
+          </span>
           <span className={fact.mono ? 't-mono' : 't-body'}>{fact.value}</span>
         </div>
       ))}

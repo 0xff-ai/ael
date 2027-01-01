@@ -19,6 +19,10 @@ const KIND_TITLE: Record<EntityKind, [singular: string, plural: string]> = {
 export const kindLabel = (kind: EntityKind, count = 1): string =>
   KIND_TITLE[kind][count === 1 ? 0 : 1];
 
+/** An entity's kind as its title carries it: "Interface", "External component". */
+export const kindText = (kind: EntityKind, external = false): string =>
+  external ? `External ${KIND_TITLE[kind][0].toLowerCase()}` : KIND_TITLE[kind][0];
+
 /** Sentence-case English name of a facet. */
 export const layerLabel = (layer: Layer): string => layer.charAt(0).toUpperCase() + layer.slice(1);
 

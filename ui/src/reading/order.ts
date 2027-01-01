@@ -80,6 +80,12 @@ export function sectionPath(sections: readonly Section[], key: string): Section[
   return [];
 }
 
+/** The components that hold `key`, outermost first; empty for what belongs to no component. */
+export const holdersOf = (graph: Graph, key: string): EntityKey[] =>
+  sectionPath(byComponent(graph), key)
+    .flatMap(({ lead }) => lead?.entity.key ?? [])
+    .filter((holder) => keyOf(holder) !== key);
+
 /** Facet › kind sections over `entities`, which must be in graph order. */
 function byLayer(entities: readonly ShowEntityDetail[], prefix = ''): Section[] {
   return LAYER_ORDER.flatMap((layer) => {

@@ -1,6 +1,6 @@
 // Workspace Context (`ael.System` and `ael.Term`): shown ahead of the four specification facets.
 import type { WorkspaceContext } from '../ael/schema';
-import { CapsLabel, Stamp } from '../atoms';
+import { SectionLabel, Stamp } from '../atoms';
 
 /** True when `context` carries a `System` framing or at least one canonical `Term`. */
 export function hasMapContext(
@@ -45,8 +45,8 @@ export function ContextView({
       data-testid="context-view"
       className="flex min-w-0 flex-col gap-4"
     >
-      <h2 className="leading-none">
-        <CapsLabel>Context</CapsLabel>
+      <h2 className="flex">
+        <SectionLabel>Context</SectionLabel>
       </h2>
 
       {system !== undefined && (

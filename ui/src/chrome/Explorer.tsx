@@ -71,7 +71,7 @@ export function Explorer(props: ExplorerProps) {
   return (
     <div id="explorer" className="flex h-full min-w-0 flex-col">
       <div className="flex h-10 shrink-0 items-center justify-between pr-1 pl-3">
-        <h2 className="t-caps text-secondary">Explorer</h2>
+        <h2 className="t-section text-secondary">Explorer</h2>
         {onClose !== undefined && (
           <button
             type="button"
@@ -214,7 +214,7 @@ function Rows({
                 className="flex h-6 items-end pr-3 pb-0.5"
                 style={{ paddingLeft: indent(depth) + TWISTY }}
               >
-                <span className="t-caps min-w-0 truncate text-tertiary">{node.title}</span>
+                <span className="t-section min-w-0 truncate text-tertiary">{node.title}</span>
               </div>
               <Rows nodes={node.children} depth={depth} ctx={ctx} />
             </div>

@@ -1,11 +1,15 @@
-// The docked `.ael` spec pane: lives beside Overview, Document, System map, and Health check,
-// following the currently selected entity to its `.ael/*.k` declaration while letting the reader
-// browse any `.ael/` file in the workspace. On System map with a node selected, offers a unified
-// `Summary | .ael` switch so there are never two competing right-hand sidebars.
+// The docked pane beside a view, following the selected entity. On the Document and the System map it
+// shows the entity in full; elsewhere, or with nothing selected, an `.ael/*.k` file at the entity's
+// declaration, and any other `.ael/` file the reader picks.
 import { Select } from '@base-ui/react/select';
-import { Toggle } from '@base-ui/react/toggle';
-import { ToggleGroup } from '@base-ui/react/toggle-group';
-import { ArrowSquareOutIcon, CaretDownIcon, CrosshairIcon, XIcon } from '@phosphor-icons/react';
+import {
+  ArrowSquareOutIcon,
+  ArrowsOutSimpleIcon,
+  CaretDownIcon,
+  CrosshairIcon,
+  PushPinIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { clsx } from 'clsx';
@@ -16,17 +20,15 @@ import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { MapReport, ShowEntityDetail } from '../ael/schema';
 import type { ShellSearch } from '../ael/search';
-import { atDocument, carried, shellSearch } from '../ael/search';
+import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
-import { levelOf, openParam, project, systemView } from '../atlas/projection';
-import { Glide, KindIcon, Note, RefHandlerProvider } from '../atoms';
-import { GroundingCard } from '../document/Grounding';
+import { levelOf, nodesByKey, project, systemView, toggleParam } from '../atlas/projection';
+import { Glide, KindIcon, Note } from '../atoms';
 import { SourceViewer } from '../document/SourceViewer';
 import type { LineRange } from '../document/sourceModel';
-import { lineHash } from '../document/sourceModel';
+import { declarationRange, lineHash } from '../document/sourceModel';
 import { TONE } from '../reading/tone';
-import { SEGMENT, SEGMENTS } from './controls';
-import { EntitySummaryCard } from './EntitySummaryCard';
+import { EntityActions } from './EntitySummaryCard';
 
 const SPEC_KEY = [
   { label: 'Intent', swatch: TONE.intent.bg },
@@ -35,8 +37,6 @@ const SPEC_KEY = [
   { label: 'Reasoning', swatch: TONE.reasoning.bg },
   { label: 'Forbids', swatch: 'bg-forbid' },
 ] as const;
-
-type PaneMode = 'spec' | 'summary';
 
 const LISTED_FIRST: readonly string[] = ['.ael/system.k', '.ael/kcl.mod'];
 
@@ -75,70 +75,30 @@ function collectSpecFiles(
   ];
 }
 
-/** 1-based closing line of the KCL block opening at `startLine` (1-based). */
-function blockEnd(lines: readonly string[], startLine: number): number {
-  const start = startLine - 1;
-  if (start < 0 || start >= lines.length) {
-    return startLine;
-  }
-  let depth = 0;
-  let opened = false;
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i] ?? '';
-    let quote = false;
-    for (let column = 0; column < line.length; column++) {
-      const ch = line[column];
-      if (quote) {
-        if (ch === '\\') {
-          column++;
-        } else if (ch === '"') {
-          quote = false;
-        }
-      } else if (ch === '"') {
-        quote = true;
-      } else if (ch === '#') {
-        break;
-      } else if (ch === '{') {
-        depth++;
-        opened = true;
-      } else if (ch === '}') {
-        depth--;
-      }
-    }
-    if (opened && depth <= 0) {
-      return i + 1;
-    }
-    if (!opened && i > start) {
-      return startLine;
-    }
-  }
-  return Math.min(lines.length, startLine + 24);
-}
-
-/** The declaration that starts at `line`, or that line alone until the source has loaded. */
-function declarationRange(line: number, source: readonly string[] | undefined): LineRange {
-  return { start: line, end: source === undefined ? line : blockEnd(source, line) };
-}
-
 export function SpecPane({
   ws,
   graph,
   current,
   mapView,
-  documentView = false,
+  inspect,
   fullPage = false,
+  pin,
   onClose,
 }: {
   ws: string;
   graph: Graph;
   /** Currently focused entity across Document, System map, `.ael`, or Entity page. */
   current?: string;
-  /** On System map, show a unified `.ael | Summary` switch when an entity is selected. */
+  /** The entity view offers the map's own actions. */
   mapView: boolean;
-  /** On Document, show a unified `.ael | Grounding` switch when an entity is selected. */
-  documentView?: boolean;
+  /**
+   * Renders the selected entity in full, `actions` over it. Absent: the pane shows source only.
+   */
+  inspect?: (detail: ShowEntityDetail, actions: ReactNode) => ReactNode;
   /** Full-page `.ael` perspective: hides pop-out and close buttons. */
   fullPage?: boolean;
+  /** Where the pane follows the reader: whether it is held on `current` instead. */
+  pin?: { on: boolean; toggle: () => void };
   onClose: () => void;
 }) {
   const map = useMapReport(ws);
@@ -150,7 +110,6 @@ export function SpecPane({
   const detail = current === undefined ? undefined : graph.get(current);
   const currentLoc = detail?.entity.loc;
 
-  const [mode, setMode] = useState<PaneMode>('spec');
   const [pinnedFile, setPinnedFile] = useState<string>();
   const [manualRange, setManualRange] = useState<LineRange | null>(null);
 
@@ -161,15 +120,13 @@ export function SpecPane({
     setManualRange(null);
   }, [current]);
 
-  const showSecondaryToggle = !fullPage && (mapView || documentView) && detail !== undefined;
-  const secondaryLabel = documentView ? 'Grounding' : 'Summary';
-  const activeMode: PaneMode = showSecondaryToggle ? mode : 'spec';
+  const inspects = !fullPage && inspect !== undefined && detail !== undefined;
   const activeFile = pinnedFile ?? currentLoc?.file ?? specFiles[0];
   const following = pinnedFile === undefined || pinnedFile === currentLoc?.file;
 
   const sourceData = useQuery({
     ...fullSourceQuery(ws, activeFile ?? ''),
-    enabled: activeFile !== undefined,
+    enabled: !inspects && activeFile !== undefined,
   }).data;
 
   const autoRange =
@@ -181,20 +138,10 @@ export function SpecPane({
   const displayTitle = detail === undefined ? undefined : titleOf(detail.entity).text;
 
   let paneContent: ReactNode;
-  if (activeMode === 'summary' && detail !== undefined) {
-    paneContent = (
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        {documentView ? (
-          <DocumentGrounding ws={ws} detail={detail} />
-        ) : (
-          <EntitySummary
-            ws={ws}
-            graph={graph}
-            entity={keyOf(detail.entity.key)}
-            onShowSpec={() => setMode('spec')}
-          />
-        )}
-      </div>
+  if (inspects) {
+    paneContent = inspect(
+      detail,
+      mapView ? <MapActions ws={ws} graph={graph} entity={keyOf(detail.entity.key)} /> : undefined,
     );
   } else if (activeFile === undefined) {
     paneContent = (
@@ -230,27 +177,7 @@ export function SpecPane({
   const body = (
     <>
       <header className="flex h-9 shrink-0 items-center gap-2 border-resting border-b bg-panel px-2.5">
-        {showSecondaryToggle && (
-          <ToggleGroup
-            aria-label="Pane view"
-            value={[activeMode]}
-            onValueChange={(value) => {
-              const next = value[0];
-              if (next === 'spec' || next === 'summary') {
-                setMode(next);
-              }
-            }}
-            className={clsx(SEGMENTS, 'shrink-0')}
-          >
-            <Toggle value="spec" className={SEGMENT}>
-              .ael
-            </Toggle>
-            <Toggle value="summary" className={SEGMENT}>
-              {secondaryLabel}
-            </Toggle>
-          </ToggleGroup>
-        )}
-        {activeMode === 'spec' && activeFile !== undefined && (
+        {!inspects && activeFile !== undefined && (
           <SpecFilePicker
             files={specFiles}
             value={activeFile}
@@ -260,17 +187,14 @@ export function SpecPane({
             }}
           />
         )}
-        {fullPage && activeMode === 'spec' && detail !== undefined && following && (
+        {fullPage && detail !== undefined && following && (
           <span className="hidden min-w-0 items-center gap-1.5 border-resting border-l pl-2 sm:inline-flex">
             <KindIcon kind={detail.entity.key.kind} size={14} className="shrink-0" />
             <span className="t-label truncate text-secondary">{displayTitle}</span>
           </span>
         )}
-        {activeMode === 'summary' && displayTitle !== undefined && (
-          <span className="t-strong min-w-0 truncate">{displayTitle}</span>
-        )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {activeMode === 'spec' && !following && currentLoc !== undefined && (
+          {!inspects && !following && currentLoc !== undefined && (
             <button
               type="button"
               onClick={() => {
@@ -284,7 +208,7 @@ export function SpecPane({
               Follow
             </button>
           )}
-          {!fullPage && activeMode === 'spec' && activeFile !== undefined && (
+          {!fullPage && !inspects && activeFile !== undefined && (
             <Link
               to="/w/$ws/file/$"
               params={{ ws, _splat: activeFile }}
@@ -300,11 +224,38 @@ export function SpecPane({
               <ArrowSquareOutIcon size={14} aria-hidden />
             </Link>
           )}
+          {inspects && (
+            <Link
+              to="/w/$ws/e/$key"
+              params={{ ws, key: keyOf(detail.entity.key) }}
+              // The page is the same view at the page's width: nothing stands beside it.
+              search={(prev: unknown) => ({ ...carried(shellSearch.parse(prev)), spec: false })}
+              className="touch-hit t-label inline-flex h-6 items-center gap-1.5 px-1.5 text-secondary hover:bg-selection hover:text-ink"
+            >
+              <ArrowsOutSimpleIcon size={13} aria-hidden />
+              Open page
+            </Link>
+          )}
+          {pin !== undefined && detail !== undefined && (
+            <button
+              type="button"
+              aria-pressed={pin.on}
+              aria-label="Pin"
+              title={pin.on ? 'Unpin' : 'Pin'}
+              onClick={pin.toggle}
+              className={clsx(
+                'touch-hit flex size-6 items-center justify-center transition-transform duration-100 ease-out active:scale-[0.97]',
+                pin.on ? 'bg-invert text-on-invert' : 'text-secondary hover:text-ink',
+              )}
+            >
+              <PushPinIcon size={14} weight={pin.on ? 'fill' : 'regular'} aria-hidden />
+            </button>
+          )}
           {!fullPage && (
             <button
               type="button"
-              aria-label="Close .ael pane"
-              title="Close .ael pane (\)"
+              aria-label="Close pane"
+              title="Close pane (\)"
               onClick={onClose}
               className="touch-hit flex size-6 items-center justify-center text-secondary transition-transform duration-100 ease-out hover:text-ink active:scale-[0.97]"
             >
@@ -319,16 +270,19 @@ export function SpecPane({
 
   if (fullPage) {
     return (
-      <div data-testid="spec-pane" className="flex h-full min-h-0 flex-1 flex-col bg-ground">
+      <div
+        data-testid="spec-pane"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ground"
+      >
         {body}
       </div>
     );
   }
   return (
     <aside
-      aria-label=".ael spec"
+      aria-label={inspects ? 'Entity' : '.ael spec'}
       data-testid="spec-pane"
-      className="flex h-full min-h-0 flex-1 flex-col bg-ground"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-ground"
     >
       {body}
     </aside>
@@ -375,20 +329,23 @@ function SpecFilePicker({
           alignItemWithTrigger={false}
           className="z-50"
         >
-          <Select.Popup className="surface-popup motion-popup max-h-[320px] min-w-[220px] overflow-y-auto overscroll-contain py-1">
-            <Glide source="highlighted" fill="bg-selection">
-              <Select.List>
-                {files.map((file) => (
-                  <Select.Item
-                    key={file}
-                    value={file}
-                    className="t-mono-s flex h-7 cursor-default items-center px-3 text-ink data-selected:font-medium pointer-coarse:h-10"
-                  >
-                    <Select.ItemText>{file}</Select.ItemText>
-                  </Select.Item>
-                ))}
-              </Select.List>
-            </Glide>
+          <Select.Popup className="surface-popup motion-popup min-w-[220px]">
+            {/* The scroller stands inside: its fade is an animation the popup would wait for. */}
+            <div className="max-h-[320px] overflow-y-auto overscroll-contain py-1">
+              <Glide source="highlighted" fill="bg-selection">
+                <Select.List>
+                  {files.map((file) => (
+                    <Select.Item
+                      key={file}
+                      value={file}
+                      className="t-mono-s flex h-7 cursor-default items-center px-3 text-ink data-selected:font-medium pointer-coarse:h-10"
+                    >
+                      <Select.ItemText>{file}</Select.ItemText>
+                    </Select.Item>
+                  ))}
+                </Select.List>
+              </Glide>
+            </div>
           </Select.Popup>
         </Select.Positioner>
       </Select.Portal>
@@ -396,80 +353,30 @@ function SpecFilePicker({
   );
 }
 
-function DocumentGrounding({ ws, detail }: { ws: string; detail: ShowEntityDetail }) {
+/** What the map can do with the selected entity: open or close it there, draw its interior. */
+function MapActions({ ws, graph, entity }: { ws: string; graph: Graph; entity: string }) {
   const navigate = useNavigate();
-  return (
-    <RefHandlerProvider
-      value={{
-        open: (key) => {
-          void navigate({
-            to: '/w/$ws',
-            params: { ws },
-            search: (prev: unknown) => atDocument(shellSearch.parse(prev), key),
-            resetScroll: false,
-          });
-          return true;
-        },
-        peek: false,
-      }}
-    >
-      <GroundingCard key={keyOf(detail.entity.key)} detail={detail} pinned />
-    </RefHandlerProvider>
-  );
-}
-
-function EntitySummary({
-  ws,
-  graph,
-  entity,
-  onShowSpec,
-}: {
-  ws: string;
-  graph: Graph;
-  entity: string;
-  onShowSpec: () => void;
-}) {
-  const navigate = useNavigate();
-  const scope = useSearch({ strict: false, select: (s) => (s as Partial<ShellSearch>).scope });
-  const open = useSearch({ strict: false, select: (s) => (s as Partial<ShellSearch>).open });
-  const ports = useSearch({ strict: false, select: (s) => (s as Partial<ShellSearch>).ports });
+  const { scope, open, ports }: Partial<ShellSearch> = useSearch({ strict: false });
   const view = useMemo(() => systemView(graph, open, ports), [graph, open, ports]);
-  const projection = useMemo(
-    () => project(graph, levelOf(graph, scope), view),
+  const nodes = useMemo(
+    () => nodesByKey(project(graph, levelOf(graph, scope), view).nodes),
     [graph, scope, view],
   );
+  const go = (patch: Partial<ShellSearch>) =>
+    void navigate({
+      to: '.',
+      search: (prev: unknown) => ({ ...shellSearch.parse(prev), ...patch }),
+      resetScroll: false,
+    });
   return (
-    <EntitySummaryCard
+    <EntityActions
       ws={ws}
-      graph={graph}
       entity={entity}
-      projection={projection}
-      onShowSpec={onShowSpec}
-      onToggle={(container, nextOpen) => {
-        const next = new Set(view.open);
-        if (nextOpen) {
-          next.add(container);
-        } else {
-          next.delete(container);
-        }
-        void navigate({
-          to: '.',
-          search: (prev: unknown) => ({
-            ...shellSearch.parse(prev),
-            open: openParam(graph, next),
-          }),
-          replace: false,
-          resetScroll: false,
-        });
-      }}
-      onDrill={(component) =>
-        void navigate({
-          to: '.',
-          search: (prev: unknown) => ({ ...shellSearch.parse(prev), scope: component }),
-          replace: false,
-          resetScroll: false,
-        })
+      node={nodes.get(entity)}
+      onToggle={(container, next) =>
+        go({ open: toggleParam(graph, view.open, { container, open: next }) })
       }
+      onDrill={(component) => go({ scope: component })}
     />
   );
 }

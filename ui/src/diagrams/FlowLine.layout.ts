@@ -80,8 +80,8 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
     Math.max(
       MIN_COLUMN,
       NUMBER_X + textWidth(number(Math.max(0, steps.length - 1)), 'mono-s', measure) + LANE_PAD,
-      ...(triggers.length > 0 ? [textWidth(TRIGGERED_BY, 'caps', measure) + LANE_PAD] : []),
-      ...(recovers.length > 0 ? [textWidth(RECOVERS, 'caps', measure) + LANE_PAD] : []),
+      ...(triggers.length > 0 ? [textWidth(TRIGGERED_BY, 'section', measure) + LANE_PAD] : []),
+      ...(recovers.length > 0 ? [textWidth(RECOVERS, 'section', measure) + LANE_PAD] : []),
     ),
   );
 
@@ -105,7 +105,7 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
 
   let y = 0;
   if (triggers.length > 0) {
-    labels.push(textLabel(TRIGGERED_BY, 'caps', 0, y, measure, { h: ROW_H }));
+    labels.push(textLabel(TRIGGERED_BY, 'section', 0, y, measure, { h: ROW_H }));
     for (const trigger of triggers) {
       const { condition } = trigger;
       y = refsRow([triggerSource(trigger)], column, y) + HEAD_GAP;
@@ -117,7 +117,7 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
     }
   }
   if (recovers.length > 0) {
-    labels.push(textLabel(RECOVERS, 'caps', 0, y, measure, { h: ROW_H }));
+    labels.push(textLabel(RECOVERS, 'section', 0, y, measure, { h: ROW_H }));
     y = refsRow(recovers, column, y) + HEAD_GAP;
   }
   if (y > 0) {
@@ -162,9 +162,9 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
         { x: marker.x, y: ey },
       ]);
       rects.push({ box: marker, fill: 'ground', outline: 'rail' });
-      const caps = textLabel('On error', 'caps', column, y, measure, { h: ROW_H });
-      labels.push(caps);
-      y = refsRow([flowStep.on_error], caps.box.x + caps.box.w + GAP, y);
+      const label = textLabel('On error', 'section', column, y, measure, { h: ROW_H });
+      labels.push(label);
+      y = refsRow([flowStep.on_error], label.box.x + label.box.w + GAP, y);
     }
     y += STEP_GAP;
   });
@@ -181,7 +181,7 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
 
   if (spec.preserves !== undefined) {
     const label = 'Preserves';
-    labels.push(textLabel(label, 'caps', 0, y, measure, { h: ROW_H }));
+    labels.push(textLabel(label, 'section', 0, y, measure, { h: ROW_H }));
     y = refsRow(spec.preserves, labelLane([label], measure), y) + HEAD_GAP;
   }
 

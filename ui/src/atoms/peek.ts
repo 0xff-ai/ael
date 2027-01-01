@@ -1,5 +1,5 @@
-// The body facts a peek shows: up to three per kind, in a fixed order, labelled with the
-// engine's own field names. Reference values show derived titles, enums stay mono.
+// The body facts a peek shows: up to three per kind, in a fixed order, under the names the document
+// gives them. Reference values show derived titles, enums stay mono.
 import type { Graph } from '../ael/graph';
 import type { EntityKey } from '../ael/keys';
 import { keyOf } from '../ael/keys';
@@ -9,6 +9,7 @@ import { bodyOf, triggerSource } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
 interface PeekFact {
+  /** The body field it reads. */
   field: string;
   value: string;
   mono: boolean;
@@ -42,7 +43,7 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
         return [];
       case 'invariant':
         return [
-          ...fact('holds in', body.spec.holds_in?.map(regimeText).join(', or ')),
+          ...fact('holds_in', body.spec.holds_in?.map(regimeText).join(', or ')),
           ...fact('category', body.spec.category, true),
           ...fact('scope', body.spec.scope),
         ];

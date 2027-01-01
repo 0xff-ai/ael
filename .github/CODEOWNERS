@@ -5,3 +5,6 @@
 /.ael/ @raulk
 /.github/ @raulk
 /scripts/ @raulk
+
+# A new type role or token needs the same review: the lint accepts whatever the theme defines.
+/ui/src/theme/ @raulk

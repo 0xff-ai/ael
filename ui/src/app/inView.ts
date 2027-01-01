@@ -1,18 +1,15 @@
 import { useEffect, useState } from 'react';
 
-/** Height of the sticky top bar: content under it is not on screen. */
-const BAR = 40;
-
 /** Before `b` in the document: above it, in a column. */
 const precedes = (a: Element, b: Element): boolean =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 /**
- * Keys of the `[data-entity-key]` elements under `container` that intersect the viewport below the
- * top bar, in document order (the first is the topmost). Elements that mount later (suspended
- * lens data) are picked up as they appear.
+ * Keys of the `[data-entity-key]` elements on screen in the scroller `container`, below a bar `bar`
+ * high that covers its top, in document order (the first is the topmost). Elements that mount later
+ * (suspended lens data) are picked up as they appear.
  */
-export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<string> {
+export function useEntitiesInView(container: HTMLElement | null, bar: number): ReadonlySet<string> {
   const [keys, setKeys] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (container === null) {
@@ -39,7 +36,7 @@ export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<st
         }
         publish();
       },
-      { rootMargin: `-${BAR}px 0px 0px 0px` },
+      { root: container, rootMargin: `-${bar}px 0px 0px 0px` },
     );
     const observed = new Set<Element>();
     const sync = () => {
@@ -68,6 +65,6 @@ export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<st
       mutation.disconnect();
       intersection.disconnect();
     };
-  }, [container]);
+  }, [container, bar]);
   return keys;
 }

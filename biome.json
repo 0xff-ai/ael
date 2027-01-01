@@ -8,7 +8,8 @@
     "./scripts/lint/clsx-class-names.grit",
     "./scripts/lint/copying-sort.grit",
     "./scripts/lint/optional-properties.grit",
-    "./scripts/lint/index-casts.grit"
+    "./scripts/lint/index-casts.grit",
+    "./scripts/lint/type-roles.grit"
   ],
   "linter": {
     "rules": {

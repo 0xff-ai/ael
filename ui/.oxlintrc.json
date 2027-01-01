@@ -1,11 +1,15 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  // Biome is the main linter. Oxlint runs only outtrue: its accessibility rules, scroll containment
-  // in popups, and three rules that report Tailwind classes with no effect. In `e2e` it also runs
-  // the Playwright rules against races and missing assertions.
+  // Biome is the main linter. Oxlint runs outtrue: its accessibility rules, scroll containment in
+  // popups, and three rules that report Tailwind classes with no effect. `no-unknown-classes` reads
+  // the theme and reports a class that generates no CSS. In `e2e` it also runs the Playwright rules
+  // against races and missing assertions.
   "categories": { "correctness": "off" },
   "plugins": [],
-  "jsPlugins": ["outtrue"],
+  "jsPlugins": ["outtrue", "oxlint-tailwindcss"],
+  "settings": {
+    "tailwindcss": { "entryPoint": "src/styles.css", "attributePatterns": ["ClassName$"] }
+  },
   "ignorePatterns": ["dist", "dist-pages", "e2e/artifacts"],
   "rules": {
     "outtrue/aria-label-needs-role": "error",
@@ -48,7 +52,8 @@
     "outtrue/reveal-on-focus": "error",
     "outtrue/stable-live-region": "error",
     "outtrue/valid-transition-list": "error",
-    "outtrue/visible-focus": "error"
+    "outtrue/visible-focus": "error",
+    "tailwindcss/no-unknown-classes": "error"
   },
   "overrides": [
     {

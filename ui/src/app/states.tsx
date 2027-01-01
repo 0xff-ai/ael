@@ -67,7 +67,7 @@ function FrameShell({ children }: { children: ReactNode }) {
   return (
     <div className="grid min-h-dvh grid-rows-[40px_36px_1fr] lg:min-w-[1280px]">
       <div className="flex h-10 items-center bg-bar px-4">
-        <span className="t-strong tracking-[0.04em] text-on-bar">AEL</span>
+        <span className="t-wordmark text-on-bar">AEL</span>
       </div>
       <div className="border-resting border-b bg-panel" />
       <div className="flex">

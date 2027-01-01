@@ -435,7 +435,7 @@ function placeOffLine(plan: RailPlan, { trackY }: RailFrame, left: number) {
   const rects: Rect[] = [];
   const stations: Station[] = [];
   if (offStates.length > 0) {
-    labels.push(textLabel(OFF_LABEL, 'caps', left, trackY - REF_CLEAR - 16, measure));
+    labels.push(textLabel(OFF_LABEL, 'section', left, trackY - REF_CLEAR - 16, measure));
   }
   let stationLeft = left;
   for (const state of offStates) {

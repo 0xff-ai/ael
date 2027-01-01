@@ -10,3 +10,13 @@ export async function stateSpec(page: Page, ws: string, id: string): Promise<Sta
   }
   return match.entity.body.State;
 }
+
+/** The title of the entity `key` (`<kind>.<id>`) as `ael serve` reports it. */
+export async function entityTitle(page: Page, ws: string, key: string): Promise<string> {
+  const graph: GraphReport = await (await page.request.get(`/api/w/${ws}/graph`)).json();
+  const match = graph.matches.find(({ entity }) => `${entity.key.kind}.${entity.key.id}` === key);
+  if (match === undefined) {
+    throw new Error(`${ws} has no ${key}`);
+  }
+  return match.entity.title;
+}

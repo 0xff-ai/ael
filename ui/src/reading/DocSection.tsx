@@ -7,7 +7,7 @@ import type { ShowEntityDetail } from '../ael/schema';
 import { Glide } from '../atoms';
 import { DOT_RULE } from '../theme/dots';
 import type { ItemStyle } from './DocItem';
-import { HOSTED } from './DocItem';
+import { HOSTED, JUMP_MARGIN } from './DocItem';
 import type { Section } from './order';
 import { tone } from './tone';
 
@@ -21,36 +21,33 @@ interface ItemContext {
 interface DocSectionProps {
   section: Section;
   item?: ItemStyle;
-  /** A caps label at the end of this section's rule: the enclosing layer, whose own heading it replaces. */
+  /** A section label at the end of this section's rule: the enclosing layer, whose own heading it replaces. */
   tag?: string;
   /** 0 for a top-level section. */
   depth?: number;
   renderItem: (detail: ShowEntityDetail, ctx: ItemContext) => ReactNode;
 }
 
-/** Element id of a section heading, for jumps. */
-const sectionId = (id: string): string => `sec-${id}`;
+/** Element id of a section, for jumps. */
+export const sectionId = (id: string): string => `sec-${id}`;
 
 const level = (depth: number): 2 | 3 | 4 => ([2, 3] as const)[depth] ?? 4;
 
-/** A jump to a section leaves the breadcrumb and a little air above it. */
-const JUMP_MARGIN = 'scroll-mt-[calc(var(--page-top)+56px)]';
-
 function Title({ section, className }: { section: Section; className: string }) {
   return (
-    <span className={clsx(section.file !== undefined && 'font-mono! text-[0.8em]!', className)}>
+    <span className={section.file === undefined ? className : 't-subtitle-mono'}>
       {section.title}
     </span>
   );
 }
 
-/** The dotted rule in the section's layer colour, with the caps tag (a layer name) at its end. */
+/** The dotted rule in the section's layer colour, with the tag (a layer name) at its end. */
 function Dots({ section, tag }: { section: Section; tag?: string }) {
   const color = tone(section.layer).text;
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-2">
       <span aria-hidden style={DOT_RULE} className={clsx('min-w-4 flex-1', color)} />
-      {tag !== undefined && <span className={clsx('t-caps shrink-0', color)}>{tag}</span>}
+      {tag !== undefined && <span className={clsx('t-section shrink-0', color)}>{tag}</span>}
     </span>
   );
 }
@@ -62,7 +59,7 @@ function Heading({ section, depth, tag }: { section: Section; depth: number; tag
     <HeadingTag className={kind ? 'flex items-baseline gap-3' : 'flex items-baseline gap-2.5'}>
       <Title
         section={section}
-        className={depth === 0 && !kind ? 't-caps text-ink' : 't-subtitle'}
+        className={depth === 0 && !kind ? 't-section text-ink' : 't-subtitle'}
       />
       {kind && <Dots section={section} tag={tag} />}
     </HeadingTag>
@@ -107,7 +104,9 @@ export function DocSection({
     section.lead === undefined &&
     section.items.length === 0 &&
     section.sections[0]?.kind !== undefined;
-  const [top, below] = AIR_CAPS[Math.min(depth, 2)] ?? ['pt-6', 'gap-3'];
+  const [air, below] = AIR_CAPS[Math.min(depth, 2)] ?? ['pt-6', 'gap-3'];
+  // The heading a layer's name rides on stands where the layer's own would.
+  const top = tag === undefined ? air : '';
   const items = section.items.length > 0 && (
     <Glide fill="bg-panel" className="flex flex-col gap-5">
       {section.items.map((detail) => (

@@ -6,7 +6,7 @@ import type { EntityRef } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
 
 /**
- * A row on the 96px label lane: caps label left, content right. An absent label leaves the
+ * A row on the 96px label lane: section label left, content right. An absent label leaves the
  * lane empty. Labels never wrap: the content is exactly the width right of the lane, so a
  * label wider than 96 pushes it onto the next line, where `ml-auto` keeps it indented 96.
  * Under 480 of width the label stacks over full-width content instead.
@@ -16,7 +16,7 @@ export function Lane({ label, children }: { label?: string; children: ReactNode 
     <div className="@container">
       <div className="flex flex-wrap">
         {label !== undefined && (
-          <span className="t-caps w-full pt-0.5 pr-2 whitespace-nowrap @min-[480px]:w-auto @min-[480px]:min-w-24">
+          <span className="t-section w-full pt-0.5 pr-2 whitespace-nowrap @min-[480px]:w-auto @min-[480px]:min-w-24">
             {label}
           </span>
         )}
@@ -28,11 +28,11 @@ export function Lane({ label, children }: { label?: string; children: ReactNode 
   );
 }
 
-/** A section: caps label, 6px, then content. */
+/** A section: its label, 6px, then content. */
 export function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-1.5">
-      <h3 className="t-caps">{label}</h3>
+    <section data-section={label} className="flex flex-col gap-1.5">
+      <h3 className="t-section">{label}</h3>
       {children}
     </section>
   );

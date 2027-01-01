@@ -1,0 +1,18 @@
+// Type comes from the `t-*` roles in `ui/src/theme/type.css`: nothing else sets a size, a face, a
+// line height or tracking, in a class or an inline style. Tests may hold such text as data.
+or {
+  or {
+    JsStringLiteralExpression(),
+    JsxString(),
+    JsTemplateChunkElement()
+  } as $text where {
+    $filename <: not r".*\.test\.tsx?",
+    $text <: r"(?s)(?:.*[\s\"'`:!])?(?:text-(?:\[(?:length:)?[0-9.]|\(length:)|leading-[\[0-9a-z]|tracking-[\[a-z]|font-(?:sans|serif|mono|\[)|\[(?:font|line-height|letter-spacing)).*",
+    register_diagnostic(span=$text, message="Set type with a t-* role from ui/src/theme/type.css.")
+  },
+  `$key: $value` as $property where {
+    $key <: r"^(?:font|fontFamily|fontSize|letterSpacing)$",
+    $property <: within JsxAttribute(),
+    register_diagnostic(span=$property, message="Set type with a t-* role from ui/src/theme/type.css, not an inline style.")
+  }
+}

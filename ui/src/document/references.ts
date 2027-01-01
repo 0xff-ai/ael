@@ -2,49 +2,9 @@
 // relation they arrive through, the decisions that affect it, and its code anchors.
 import type { EntityKey } from '../ael/keys';
 import { byKey, compareCodeUnits, keyOf } from '../ael/keys';
-import type {
-  AnchorPinKind,
-  CodeRef,
-  ContextEnvelope,
-  CoreEdgeRel,
-  Edge,
-  VerifierRef,
-} from '../ael/schema';
+import { incomingLabel } from '../ael/labels';
+import type { AnchorPinKind, CodeRef, ContextEnvelope, Edge, VerifierRef } from '../ael/schema';
 import { CORE_EDGE_RELS } from '../ael/schema';
-
-/** A relation read from its target's side, as a heading over the sources: "called by", "owns". */
-const PHRASE: Record<CoreEdgeRel, string> = {
-  scope: 'in scope of',
-  assumes: 'assumed by',
-  parent: 'parent of',
-  uses: 'used by',
-  forbids: 'forbidden to',
-  forbids_per: 'forbid basis for',
-  implements: 'implemented by',
-  satisfies: 'satisfied by',
-  preserves: 'preserved by',
-  derived_from: 'derived into',
-  transitions: 'drives',
-  owner: 'owns',
-  exposed_on: 'exposes',
-  calls: 'called by',
-  reads: 'read by',
-  writes: 'written by',
-  sanitizes: 'sanitized by',
-  triggered_by: 'triggers',
-  recovers: 'recovered by',
-  steps: 'step of',
-  motivated_by: 'motivates',
-  affects: 'affected by',
-  via: 'mediates',
-  sides: 'traded off in',
-};
-
-const isCore = (rel: string): rel is CoreEdgeRel => Object.hasOwn(PHRASE, rel);
-
-/** Core relations get a passive phrase; extension relations keep the engine's field name. */
-export const relationPhrase = (rel: string): string =>
-  isCore(rel) ? PHRASE[rel] : rel.replaceAll('_', ' ');
 
 interface RelationGroup {
   rel: string;
@@ -53,8 +13,11 @@ interface RelationGroup {
   refs: EntityKey[];
 }
 
-const relRank = (rel: string): number =>
-  isCore(rel) ? CORE_EDGE_RELS.indexOf(rel) : CORE_EDGE_RELS.length;
+const ONTOLOGY: readonly string[] = CORE_EDGE_RELS;
+const relRank = (rel: string): number => {
+  const at = ONTOLOGY.indexOf(rel);
+  return at === -1 ? ONTOLOGY.length : at;
+};
 
 const distinctSources = (edges: Edge[]): EntityKey[] => {
   const seen = new Map(edges.map((edge) => [keyOf(edge.src), edge.src]));
@@ -72,7 +35,7 @@ export function referencedBy(incoming: Edge[]): RelationGroup[] {
   );
   return Array.from(byRel)
     .sort(([a], [b]) => relRank(a) - relRank(b) || compareCodeUnits(a, b))
-    .map(([rel, edges]) => ({ rel, phrase: relationPhrase(rel), refs: distinctSources(edges) }));
+    .map(([rel, edges]) => ({ rel, phrase: incomingLabel(rel), refs: distinctSources(edges) }));
 }
 
 /** The entity's decisions: those whose `affects` names it. */

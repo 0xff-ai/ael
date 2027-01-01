@@ -83,8 +83,8 @@ export function layoutTradeoffBeam(
     if (members.length === 0) {
       continue;
     }
-    labels.push(textLabel(direction, 'caps', x, 0, measure));
-    let y = LINE.caps + ROW_GAP;
+    labels.push(textLabel(direction, 'section', x, 0, measure));
+    let y = LINE.section + ROW_GAP;
     for (const { s: side, index } of members) {
       const top = y;
       const [item] = refRow([side.item], x, y, right).out;
@@ -124,7 +124,7 @@ export function layoutTradeoffBeam(
   );
   let y = rail + FULCRUM + UNDER_DY;
   for (const row of rows) {
-    labels.push(textLabel(row.label, 'caps', 0, y, measure, { h: LINE.body }));
+    labels.push(textLabel(row.label, 'section', 0, y, measure, { h: LINE.body }));
     if (row.text === undefined) {
       y = refRow(row.refs ?? [], lane, y, width).bottom + ROW_GAP;
     } else {

@@ -73,10 +73,7 @@ export function FileSubject({
       resetScroll: false,
     });
   const header = (
-    <SubjectHeader
-      kicker={TAB_LABEL[tab]}
-      title={<Path path={path} className="font-medium font-mono text-[22px] leading-[32px]" />}
-    >
+    <SubjectHeader kicker={TAB_LABEL[tab]} title={<Path path={path} className="t-title-mono" />}>
       {readable && (
         <ToggleGroup
           aria-label="Reading"

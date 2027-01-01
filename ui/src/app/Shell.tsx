@@ -1,14 +1,15 @@
 // The shell: one frame for every subject. The top bar, and under it the perspectives (the
 // subjects by name). From 1024, the sidemap's column and the Explorer, always there and level
 // with the workspace, the Explorer's edge a sash that drags its width. Right of them the
-// workspace: one view, whole and scrolling on its own (the System Map full-bleed, the document
-// with its margin, a page). Below 1024 the Explorer is a drawer. `frame.ts` decides what shows.
+// workspace: one view, whole and scrolling on its own (the System Map full-bleed, the document, a
+// page), and the docked pane. Below 1024 the Explorer is a drawer. `frame.ts` decides what shows.
 // Chrome components take data and callbacks; this file owns fetching and navigation.
 //
 // The Explorer, the sidemap and Jump take the reader to an entity where they are looking: on the
 // System Map they select it, anywhere else the document scrolls to its passage (`at`).
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation, useNavigate, useParams } from '@tanstack/react-router';
+import type { CSSProperties } from 'react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { match, P } from 'ts-pattern';
 import {
@@ -44,8 +45,9 @@ import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
 import type { Section } from '../reading/order';
 import { entitiesOf, orderDocument } from '../reading/order';
+import { useCoarse } from '../theme/media';
 import { ShellLayoutProvider } from './document';
-import { MAIN_WIDTH, oneColumn, SIDEMAP, shellLayout } from './frame';
+import { DOCUMENT_BAR, MAIN_WIDTH, oneColumn, SIDEMAP, shellLayout } from './frame';
 import { useEntitiesInView } from './inView';
 import { useKeptPlace } from './keptPlace';
 import { useShellKeys } from './keyboard';
@@ -53,6 +55,7 @@ import { MarksProvider, useMarkData } from './marks';
 import { Panes } from './Panes';
 import { atPerspective, findPerspective, useWorkbenchPerspectives } from './perspective';
 import { workbenchSections } from './sections';
+import { EntityInspector } from './subjects/EntityView';
 
 const subscribeResize = (onChange: () => void) => {
   window.addEventListener('resize', onChange);
@@ -148,19 +151,47 @@ function useDeferredCheck(ws: string, overview: boolean) {
 }
 
 /** Changes the search params where the reader is: the place (a file's `#L` lines) stays. */
-function useSearchInPlace(): (patch: (prev: ShellSearch) => ShellSearch) => void {
+function useSearchInPlace(): (
+  patch: (prev: ShellSearch) => ShellSearch,
+  options?: { replace: boolean },
+) => void {
   const navigate = useNavigate();
-  return (patch) =>
+  return (patch, options) =>
     void navigate({
       to: '.',
       search: (prev) => patch(shellSearch.parse(prev)),
+      ...options,
       hash: true,
       hashScrollIntoView: false,
       resetScroll: false,
     });
 }
 
+/** The document's pin on the docked pane. */
+const pinOf = (search: ShellSearch, setInPlace: ReturnType<typeof useSearchInPlace>) => ({
+  on: search.pin === true,
+  // Not a step to go back over.
+  toggle: () =>
+    setInPlace((prev) => ({ ...prev, pin: prev.pin === true ? undefined : true }), {
+      replace: true,
+    }),
+});
+
 const keep = (prev: unknown) => carried(shellSearch.parse(prev));
+
+/** The room under the top bar and the perspectives. */
+const PAGE_HEIGHT = `calc(100dvh - ${40 + PERSPECTIVES}px)`;
+
+/**
+ * What the page's text measures by: its height, and where the text starts under a bar `bar` high
+ * that stays at its top, which is where jumps land and the scroll fade begins.
+ */
+const pageStyle = (bar: number): CSSProperties =>
+  ({
+    '--page-height': PAGE_HEIGHT,
+    '--page-top': `${bar}px`,
+    '--fade-offset': `${bar}px`,
+  }) as CSSProperties;
 
 type JumpState = { open: false } | { open: true; query?: string };
 
@@ -178,7 +209,10 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const [drawer, setDrawer] = useState(false);
   // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const inView = useEntitiesInView(scroller);
+  const coarse = useCoarse();
+  const barred = documentView || (subject.kind === 'entity' && search.view !== 'context');
+  const bar = barred ? DOCUMENT_BAR[coarse ? 'coarse' : 'fine'] : 0;
+  const inView = useEntitiesInView(scroller, bar);
   const viewport = useViewportWidth();
   const layout = shellLayout({ viewport });
   const single = oneColumn(layout);
@@ -207,8 +241,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     onPlace: show,
     openJump,
     toggleExplorer: single ? () => setDrawer((d) => !d) : undefined,
-    toggleSpec: () =>
-      setInPlace((prev) => ({ ...prev, spec: prev.spec === false ? undefined : false })),
+    toggleSpec: () => setInPlace((prev) => ({ ...prev, spec: specOpen ? false : undefined })),
   });
 
   // Space and the page keys scroll the workspace, the window having nothing to scroll: wherever
@@ -222,7 +255,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     }
     scroller?.focus({ preventScroll: true });
   }, [scroller, href]);
-  const { width: pageWidth, onPointerDown } = useKeptPlace(scroller);
+  const { width: pageWidth, onPointerDown } = useKeptPlace(scroller, bar);
 
   // The served workspaces, plus the pinned GitHub workspace this route compiles in the browser.
   const listed = useQuery(workspacesQuery()).data?.workspaces;
@@ -281,7 +314,8 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
         data-scroll-restoration-id="page"
         tabIndex={-1}
         onPointerDown={onPointerDown}
-        className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
+        className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none"
+        style={pageStyle(bar)}
       >
         <CompileErrorsBanner errors={graph.compileErrors} />
         {showsCheckError && checkError !== null && (
@@ -342,7 +376,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
             </header>
             {/* A sash's press starts no native drag of a link under it, which would cancel its own. */}
             <div
-              style={{ height: `calc(100dvh - ${40 + PERSPECTIVES}px)` }}
+              style={{ height: PAGE_HEIGHT }}
               className="splits flex"
               onPointerDownCapture={(event) => {
                 if (event.target instanceof Element && event.target.classList.contains('sash')) {
@@ -373,7 +407,19 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                         graph={graph}
                         current={current}
                         mapView={mapView}
-                        documentView={documentView}
+                        inspect={
+                          mapView || documentView
+                            ? (detail, actions) => (
+                                <EntityInspector
+                                  ws={ws}
+                                  detail={detail}
+                                  onSelect={show}
+                                  actions={actions}
+                                />
+                              )
+                            : undefined
+                        }
+                        pin={documentView ? pinOf(search, setInPlace) : undefined}
                         onClose={() => setInPlace((prev) => ({ ...prev, spec: false }))}
                       />
                     )

@@ -1,44 +1,45 @@
-// One entity as a passage of the reading document: its title, then its inline fields flowing
-// as prose (the `body`), then the digest of what is folded. No id, no box. The title is the
-// button that selects the entity; its hit area stretches over the passage, and everything
-// interactive inside the passage (references, digest parts) sits above that area.
+// One entity as an entry of the reading document: its title over its body. No id, no box. The title
+// is the button that selects the entity; its hit area stretches over the entry, and everything
+// interactive inside the body (references, the history) sits above that area.
 import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import { Breakable, KindIcon, kindLabel, layerText } from '../atoms';
-import { ITEM_TITLE, ITEM_TITLE_MONO } from './tone';
+import { Breakable, KindIcon, KindName } from '../atoms';
 
-/** Element id of a passage, for jumps and scrolling. */
+/** Element id of an entry, for jumps and scrolling. */
 export const itemId = (key: string): string => `item-${key}`;
 
-/** Where a jump to a passage leaves it: below the breadcrumb, a little air under it. */
-export const ITEM_SCROLL = 'scroll-mt-[calc(var(--page-top)+92px)] scroll-mb-6';
+/** Where a jump leaves what it lands on: this far below the page's bar, clear of the scroll fade. */
+export const LANDING = 48;
+/** The scroll margin of what a jump lands on: `LANDING` below the bar (`--page-top`). */
+export const JUMP_MARGIN = 'scroll-mt-[calc(var(--page-top)+48px)]';
+export const ITEM_SCROLL = `${JUMP_MARGIN} scroll-mb-6`;
 
+/** Where the icon stands: in the gutter left of the text, or inside a narrow column. */
 export type ItemStyle = 'hang' | 'bullet';
 
 interface DocItemProps {
   detail: ShowEntityDetail;
   style: ItemStyle;
   selected: boolean;
-  /** The inline fields, typeset. */
-  body?: ReactNode;
-  /** The digest line under the passage. */
-  digest?: ReactNode;
-  /** Heading level when the passage leads its section (component order). */
+  /** The entry's body, under the title. */
+  children: ReactNode;
+  /** Heading level when the entry leads its section (component order). */
   lead?: 2 | 3 | 4;
-  /** Show a quiet facet-coloured kind label on the left above the title (mixed-kind sections). */
+  /** Name the kind after the title at rest too: the section holds other kinds. */
   showKind?: boolean;
   onOpen?: () => void;
 }
 
 /** A lead's title by heading level: serif, then mono (a file or symbol title). */
 const LEAD_TITLE: Record<2 | 3 | 4, [string, string]> = {
-  2: ['t-title', 'font-mono text-[21px] leading-[32px] font-medium'],
-  3: ['t-subtitle', 'font-mono text-[17px] leading-[26px] font-medium'],
-  4: ['t-subtitle', 'font-mono text-[17px] leading-[26px] font-medium'],
+  2: ['t-title', 't-title-mono'],
+  3: ['t-subtitle', 't-subtitle-mono'],
+  4: ['t-subtitle', 't-subtitle-mono'],
 };
+/** The first line of a title: its icon is centred on it. */
 const LEAD_LINE: Record<2 | 3 | 4, string> = { 2: 'h-[32px]', 3: 'h-[26px]', 4: 'h-[26px]' };
 
 /**
@@ -51,17 +52,17 @@ export const HOSTED: Record<ItemStyle, string> = {
 };
 
 /**
- * The passage's box bleeds past the text column so the hover glide and the selection band
- * frame it with air: 12px each side, and on the left past a hanging icon (22px) as well.
+ * The entry's box bleeds 12 past its icon and its text, so the hover glide and the selected title
+ * have air. The icon takes 22: in the gutter, or in the column.
  */
 const BLEED: Record<ItemStyle, string> = {
-  hang: '-my-1.5 -mr-3 -ml-[34px] py-1.5 pr-3 pl-[34px]',
-  bullet: '-mx-3 -my-1.5 px-3 py-1.5',
+  hang: '-my-1.5 -mr-3 -ml-[34px]',
+  bullet: '-mx-3 -my-1.5',
 };
 
 function titleClassOf(lead: 2 | 3 | 4 | undefined, mono: boolean): string {
   if (lead === undefined) {
-    return mono ? ITEM_TITLE_MONO : ITEM_TITLE;
+    return mono ? 't-item-mono' : 't-item';
   }
   return LEAD_TITLE[lead][mono ? 1 : 0];
 }
@@ -79,12 +80,21 @@ function headingOf(lead: 2 | 3 | 4 | undefined, titleButton: ReactNode): ReactNo
   }
 }
 
+/**
+ * The kind after the title. Where the section's heading already names it, it shows with the pointer
+ * or the focus on the entry, and while the entry is selected.
+ * Its room is always kept, so a column too narrow for it beside most titles leaves it out, as does a
+ * touch screen, which has no pointer to rest.
+ */
+const KIND_BY_SECTION = 'pointer-coarse:hidden @max-[480px]:hidden';
+const KIND_ON_HOVER =
+  'opacity-0 transition-opacity duration-100 group-hover/entry:opacity-100 group-focus-within/entry:opacity-100';
+
 export function DocItem({
   detail,
   style,
   selected,
-  body,
-  digest,
+  children,
   lead,
   showKind = false,
   onOpen,
@@ -92,89 +102,53 @@ export function DocItem({
   const { entity } = detail;
   const key = keyOf(entity.key);
   const title = titleOf(entity);
-  const titleType = titleClassOf(lead, title.mono);
-
-  const titleButton = (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-current={selected ? 'true' : undefined}
-      className={clsx(
-        "cursor-pointer text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-accent focus-visible:after:outline-offset-2",
-        titleType,
-      )}
-    >
-      <span className="box-decoration-clone">
-        <Breakable text={title.text} />
-      </span>
-    </button>
-  );
-  const heading = headingOf(lead, titleButton);
-
-  // References and digest parts stay clickable above the stretched title area.
-  const bodyEl =
-    body === undefined ? null : (
-      <div data-body className="relative z-[1] flex flex-col gap-1.5">
-        {body}
-      </div>
-    );
-  const digestEl =
-    digest === undefined ? null : <div className="relative z-[1] mt-1">{digest}</div>;
-  const icon = <KindIcon kind={entity.key.kind} size={lead === undefined ? 14 : 18} />;
-  const kindKicker = showKind ? (
-    <span className={clsx('t-note leading-none', layerText(entity.key.kind))}>
-      {kindLabel(entity.key.kind)}
-    </span>
-  ) : null;
-
-  let passage: ReactNode;
-  switch (style) {
-    case 'hang':
-      // The icon hangs in the gutter (14 + 8 left of the text edge), centred on the title's first line.
-      passage = (
-        <div className="flex min-w-0 flex-col gap-1">
-          {kindKicker}
-          <div className="relative">
-            <span
-              className={clsx(
-                'absolute top-0 right-full mr-2 flex items-center',
-                lead === undefined ? 'h-[22px]' : LEAD_LINE[lead],
-              )}
-            >
-              {icon}
-            </span>
-            {heading}
-          </div>
-          {bodyEl}
-          {digestEl}
-        </div>
-      );
-      break;
-    case 'bullet':
-      passage = (
-        <div className="flex min-w-0 flex-col gap-1">
-          {kindKicker}
-          <div className="grid grid-cols-[22px_minmax(0,1fr)]">
-            <span className={clsx('flex', lead === 2 ? 'pt-[7px]' : 'pt-[4px]')}>{icon}</span>
-            <div className="flex min-w-0 flex-col gap-1">
-              <div>{heading}</div>
-              {bodyEl}
-              {digestEl}
-            </div>
-          </div>
-        </div>
-      );
-      break;
-  }
-
   return (
     <article
       id={itemId(key)}
       data-entity-key={key}
       data-glide-item
-      className={clsx('@container relative', ITEM_SCROLL, BLEED[style], selected && 'bg-selection')}
+      className={clsx('group/entry relative', ITEM_SCROLL, BLEED[style])}
     >
-      <div className="@container">{passage}</div>
+      <div className={clsx('flex px-3 py-1.5', selected && 'bg-selection')}>
+        <span
+          className={clsx(
+            'flex w-[22px] shrink-0 items-center',
+            lead === undefined ? 'h-[22px]' : LEAD_LINE[lead],
+          )}
+        >
+          <KindIcon kind={entity.key.kind} size={lead === undefined ? 14 : 18} />
+        </span>
+        <div className="@container min-w-0 flex-1">
+          {headingOf(
+            lead,
+            <button
+              type="button"
+              onClick={onOpen}
+              aria-current={selected ? 'true' : undefined}
+              className={clsx(
+                "cursor-pointer text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-accent focus-visible:after:outline-offset-2",
+                titleClassOf(lead, title.mono),
+              )}
+            >
+              <span className="box-decoration-clone">
+                <Breakable text={title.text} />
+              </span>
+            </button>,
+          )}
+          <KindName
+            entity={entity}
+            className={clsx(
+              'ml-2 whitespace-nowrap',
+              !showKind && KIND_BY_SECTION,
+              !(showKind || selected) && KIND_ON_HOVER,
+            )}
+          />
+        </div>
+      </div>
+      {/* References and controls stay clickable above the title's stretched area. */}
+      <div data-body className="relative z-[1] pr-3 pb-1.5 pl-[34px]">
+        {children}
+      </div>
     </article>
   );
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { titleOf } from '../ael/title';
-import { GAP, MARGIN_AT, spreadOf } from '../app/subjects/spread';
+import { DENSITIES } from '../document/fields';
 import { fixtureGraph } from '../testing/live';
-import { relationGroups } from './relations';
+import { passage } from './passage';
 import { estimateHeight, searchText } from './window';
 
 const redis = fixtureGraph('redis');
@@ -10,65 +10,28 @@ const bgsave = redis.get('operation.bgsave_cmd');
 expect.assert(bgsave !== undefined, 'redis has operation.bgsave_cmd');
 
 describe('searchText', () => {
-  it('holds the title, the statement and every relation line a placeholder stands for', () => {
-    const text = searchText(bgsave, redis, true, 'full');
-    expect(text).toContain(titleOf(bgsave.entity).text);
-    if (bgsave.entity.statement !== '') {
-      expect(text).toContain(bgsave.entity.statement);
+  it.each(DENSITIES)('holds the title, the statement and every field written at %s', (density) => {
+    const { entity } = bgsave;
+    const [title, statement, ...rows] = searchText(bgsave, redis, density).split('\n');
+    expect([title, statement]).toEqual([titleOf(entity).text, entity.statement]);
+    const fields = passage(bgsave, density);
+    expect(rows).toHaveLength(fields.length);
+    for (const [i, { label, group }] of fields.entries()) {
+      const row = rows[i] ?? '';
+      expect(row.startsWith(label), `${label}: ${row}`).toBe(true);
+      const names = (group?.refs ?? []).map((key) => redis.get(key)?.entity.title ?? '');
+      expect(names.filter((name) => !row.includes(name))).toEqual([]);
     }
-    const incoming = relationGroups(bgsave).filter((g) => g.dir === 'in');
-    expect(incoming.length).toBeGreaterThan(0);
-    const verbs = relationGroups(bgsave).map((group) => group.verb);
-    expect(verbs.filter((verb) => !text.includes(verb))).toEqual([]);
-
-    // The margin shows incoming relations instead: the placeholder leaves them out.
-    const withoutIncoming = searchText(bgsave, redis, false, 'full');
-    const incomingVerbs = incoming.map((group) => group.verb);
-    expect(incomingVerbs.filter((verb) => withoutIncoming.includes(`${verb} `))).toEqual([]);
   });
 });
 
 describe('estimateHeight', () => {
-  it('grows as the column narrows, as relation lines are added and for a lead', () => {
-    const wide = estimateHeight(bgsave, redis, 640, false, false);
-    expect(estimateHeight(bgsave, redis, 360, false, false)).toBeGreaterThan(wide);
-    expect(estimateHeight(bgsave, redis, 640, true, false)).toBeGreaterThan(wide);
-    expect(estimateHeight(bgsave, redis, 640, false, true)).toBeGreaterThan(wide);
-  });
-});
-
-describe('spreadOf', () => {
-  const at = (width: number) => ({ width, ...spreadOf(width, true) });
-  // Narrow to wide, from the narrowest page that still shows the margin.
-  const pages = Array.from({ length: 160 }, (_, i) => at(MARGIN_AT + i * 8));
-  const [narrowest] = pages;
-  const widest = pages.at(-1);
-  expect.assert(narrowest !== undefined && widest !== undefined, 'there are pages to compare');
-
-  it('keeps text, gutter and margin on the page, and centres them where there is air', () => {
-    for (const { width, left, text, margin } of pages) {
-      const right = width - left - (text + GAP + margin);
-      expect(left).toBeGreaterThan(0);
-      expect(right, `${width}`).toBeGreaterThanOrEqual(0);
-      if (left > narrowest.left) {
-        expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
-      }
-    }
-    const alone = spreadOf(MARGIN_AT, false);
-    expect(alone.margin).toBe(0);
-    expect(Math.abs(MARGIN_AT - alone.text - 2 * alone.left)).toBeLessThanOrEqual(1);
-  });
-
-  it('gives up the air, then the margin, then the measure as the page narrows', () => {
-    expect(narrowest.text).toBeLessThan(widest.text);
-    expect(narrowest.margin).toBeLessThan(widest.margin);
-    for (const page of pages) {
-      if (page.margin < widest.margin) {
-        expect(page.left).toBe(narrowest.left);
-      }
-      if (page.text < widest.text) {
-        expect(page.margin).toBe(narrowest.margin);
-      }
-    }
+  it('grows as the column narrows, as the text writes more and for a lead', () => {
+    const at = (width: number, density: (typeof DENSITIES)[number] = 'prose', lead = false) =>
+      estimateHeight(bgsave, redis, density, width, lead);
+    expect(at(360)).toBeGreaterThan(at(640));
+    expect(at(640)).toBeGreaterThan(at(640, 'headline'));
+    expect(at(640, 'full')).toBeGreaterThan(at(640));
+    expect(at(640, 'prose', true)).toBeGreaterThan(at(640));
   });
 });

@@ -2,45 +2,11 @@
 // relation, each group named by a verb that reads from this entity's side.
 import type { EntityKey } from '../ael/keys';
 import { byKey, compareCodeUnits, keyOf } from '../ael/keys';
-import type { CoreEdgeRel, Edge, ShowEntityDetail } from '../ael/schema';
-import { relationPhrase } from '../document/references';
-
-/** A relation read from its source's side: "BGSAVE reads Keyspace". */
-const ACTIVE: Record<CoreEdgeRel, string> = {
-  scope: 'scopes',
-  assumes: 'assumes',
-  parent: 'part of',
-  uses: 'uses',
-  forbids: 'forbids',
-  forbids_per: 'forbids per',
-  implements: 'implements',
-  satisfies: 'satisfies',
-  preserves: 'preserves',
-  derived_from: 'derived from',
-  transitions: 'transitions',
-  owner: 'owned by',
-  exposed_on: 'exposed on',
-  calls: 'calls',
-  reads: 'reads',
-  writes: 'writes',
-  sanitizes: 'sanitizes',
-  triggered_by: 'triggered by',
-  recovers: 'recovers',
-  steps: 'steps through',
-  motivated_by: 'motivated by',
-  affects: 'affects',
-  via: 'via',
-  sides: 'weighs',
-};
-
-const isCore = (rel: string): rel is CoreEdgeRel => Object.hasOwn(ACTIVE, rel);
-
-/** The verb of an outgoing relation (or body field of that name): "reads", "owned by". */
-export const activeVerb = (rel: string): string =>
-  isCore(rel) ? ACTIVE[rel] : rel.replaceAll('_', ' ');
+import { incomingLabel, outgoingLabel } from '../ael/labels';
+import type { Edge, ShowEntityDetail } from '../ael/schema';
 
 /** Group order: why first, then what the entity does, then what points at it. */
-const REL_ORDER: readonly string[] = [
+export const REL_ORDER: readonly string[] = [
   'satisfies',
   'preserves',
   'motivated_by',
@@ -90,7 +56,7 @@ function groups(dir: 'out' | 'in', edges: readonly Edge[]): RelGroup[] {
     .map(([rel, list]) => {
       const other = list.map((e) => (dir === 'out' ? e.dst : e.src));
       const refs = Array.from(new Map(other.map((k) => [keyOf(k), k])).values()).sort(byKey);
-      const verb = dir === 'in' ? relationPhrase(rel) : activeVerb(rel);
+      const verb = dir === 'in' ? incomingLabel(rel) : outgoingLabel(rel);
       return { id: `${dir}.${rel}`, dir, rel, verb, refs };
     });
 }
@@ -100,7 +66,3 @@ export const relationGroups = (detail: ShowEntityDetail): RelGroup[] => [
   ...groups('out', detail.outgoing ?? []),
   ...groups('in', detail.incoming ?? []),
 ];
-
-/** "broken anchor" for `bind/broken-anchor`. */
-export const ruleWords = (rule: string): string =>
-  (rule.split('/')[1] ?? rule).replaceAll('-', ' ');

@@ -75,7 +75,7 @@ export function TopBar({
             <ListIcon size={18} aria-hidden />
           </button>
         )}
-        <span className="t-strong shrink-0 pl-1 tracking-[0.04em]">AEL</span>
+        <span className="t-wordmark shrink-0 pl-1">AEL</span>
         <WorkspaceSwitcher ws={ws} workspaces={workspaces} onWorkspace={onWorkspace} />
         <button
           type="button"
@@ -98,7 +98,7 @@ export function TopBar({
       )}
     >
       <div className="flex min-w-0 items-center gap-3">
-        <span className="t-strong tracking-[0.04em]">AEL</span>
+        <span className="t-wordmark">AEL</span>
         <WorkspaceSwitcher ws={ws} workspaces={workspaces} onWorkspace={onWorkspace} />
         {git !== undefined && <GitLabel git={git} onClick={onRevision} />}
       </div>
@@ -114,10 +114,7 @@ export function TopBar({
         <span aria-hidden className="t-label">
           {JUMP_PLACEHOLDER}
         </span>
-        <kbd
-          aria-hidden
-          className="ml-auto border border-on-bar-secondary px-1 font-sans text-[11px] leading-4 text-secondary"
-        >
+        <kbd aria-hidden className="t-note ml-auto border border-on-bar-secondary px-1">
           ⌘K
         </kbd>
       </button>

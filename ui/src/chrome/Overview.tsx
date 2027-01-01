@@ -7,7 +7,7 @@ import type { Layer } from '../ael/keys';
 import { keyOf, LAYER_ORDER, layerOf } from '../ael/keys';
 import type { CheckReport, MapComponent, MapReport } from '../ael/schema';
 import { atDocument, carried, shellSearch } from '../ael/search';
-import { CapsLabel, ErrorMessage, FileLink, useScope } from '../atoms';
+import { ErrorMessage, FileLink, SectionLabel, useScope } from '../atoms';
 import { BoundaryMatrix } from '../diagrams';
 import { TONE } from '../reading/tone';
 import { ContextView, CoverageMeter, StatusPlate } from '../review';
@@ -76,7 +76,7 @@ export function Overview({
       {roots.length > 0 && (
         <section>
           <h2 className="mb-1.5">
-            <CapsLabel>Root components</CapsLabel>
+            <SectionLabel>Root components</SectionLabel>
           </h2>
           {stubs(roots)}
         </section>

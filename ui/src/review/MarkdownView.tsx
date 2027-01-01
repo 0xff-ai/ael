@@ -33,7 +33,7 @@ export function MarkdownView({ markdown, files }: MarkdownViewProps) {
             section.title !== null && 'border-resting border-t pt-3',
           )}
         >
-          {section.title !== null && <h2 className="t-caps">{section.title}</h2>}
+          {section.title !== null && <h2 className="t-section">{section.title}</h2>}
           <Blocks blocks={section.blocks} files={files} />
         </section>
       ))}

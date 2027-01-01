@@ -1,20 +1,5 @@
-import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
-
-function watchErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      errors.push(`console.error: ${msg.text()}`);
-    }
-  });
-  return errors;
-}
-
-function searchParam(page: Page, key: string): string | null {
-  return new URL(page.url()).searchParams.get(key);
-}
+import { searchParam, watchErrors } from './page.ts';
 
 test.describe('Workbench journeys', () => {
   test('Spotlight and agent context switch between essential and full scope', async ({
@@ -110,31 +95,25 @@ test.describe('Workbench journeys', () => {
     await expect.poll(() => searchParam(page, 'order')).toBeNull();
     await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
 
-    // Density switching: full renders inline fields that headline folds away
+    // Density: headline is what the document opens at, and full renders the fields it leaves out
     const density = doc.getByRole('group', { name: 'Density' });
-    await expect(density.getByRole('button', { name: 'Prose' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-
-    await density.getByRole('button', { name: 'Headline' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBe('headline');
-    await expect(density.getByRole('button', { name: 'Headline' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    const pressed = (name: string) =>
+      expect(density.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+    await pressed('Headline');
     const headlineFields = await doc.locator('[data-field]').count();
+
+    await density.getByRole('button', { name: 'Prose' }).click();
+    await expect.poll(() => searchParam(page, 'density')).toBe('prose');
+    await pressed('Prose');
 
     await density.getByRole('button', { name: 'Full' }).click();
     await expect.poll(() => searchParam(page, 'density')).toBe('full');
-    await expect(density.getByRole('button', { name: 'Full' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await pressed('Full');
     await expect.poll(() => doc.locator('[data-field]').count()).toBeGreaterThan(headlineFields);
 
-    await density.getByRole('button', { name: 'Prose' }).click();
+    await density.getByRole('button', { name: 'Headline' }).click();
     await expect.poll(() => searchParam(page, 'density')).toBeNull();
+    await pressed('Headline');
 
     expect(errors).toEqual([]);
   });

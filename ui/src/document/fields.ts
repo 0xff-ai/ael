@@ -19,7 +19,7 @@ import {
 } from '../ael/schema';
 
 /**
- * `heading`: under the statement it qualifies. `prose`: a t-body paragraph under a caps label,
+ * `heading`: under the statement it qualifies. `prose`: a t-body paragraph under a section label,
  * above the table. `table`: a row of the field table. `section`: only a section renderer can show
  * it (see `sections.ts`), so every renderer for the kind must own it.
  */
@@ -120,70 +120,64 @@ type DensityTable = {
 };
 
 /**
- * The least density that writes each body field inline. Typed like `PLACEMENT`: a field added
- * to a kind's spec is a compile error here until it has a density. Written words (prose fields,
- * contracts as sentences, rejected alternatives) are `prose`; structure, references and
- * diagrammed fields are `full`. `holds_in` is `headline`: a statement without its condition would
- * promise too much.
+ * The least density that writes each body field in the text. Typed like `PLACEMENT`: a field added
+ * to a kind's spec is a compile error here until it has a density. `holds_in` is `headline`: a
+ * statement without its condition would promise too much. What the spec says in words and what the
+ * entity points at are `prose`. One-word facts and a state's lifecycle are `full`.
  */
 export const DENSITY: DensityTable = {
   requirement: {},
-  invariant: {
-    category: 'full',
-    scope: 'full',
-    holds_in: 'headline',
-    assumes: 'full',
-  },
+  invariant: { category: 'full', scope: 'prose', holds_in: 'headline', assumes: 'prose' },
   component: {
-    parent: 'full',
+    parent: 'prose',
     external: 'full',
-    uses: 'full',
-    forbids: 'full',
-    implements: 'full',
-    satisfies: 'full',
-    preserves: 'full',
+    uses: 'prose',
+    forbids: 'prose',
+    implements: 'prose',
+    satisfies: 'prose',
+    preserves: 'prose',
   },
-  interface: { mechanism: 'full', compatibility: 'prose', preserves: 'full' },
+  interface: { mechanism: 'full', compatibility: 'prose', preserves: 'prose' },
   state: {
-    owner: 'full',
+    owner: 'prose',
     access: 'full',
-    derived_from: 'full',
+    derived_from: 'prose',
     guarantees: 'prose',
     phases: 'full',
     transitions: 'full',
-    preserves: 'full',
+    preserves: 'prose',
   },
   operation: {
-    owner: 'full',
-    exposed_on: 'full',
-    calls: 'full',
-    reads: 'full',
-    writes: 'full',
+    owner: 'prose',
+    exposed_on: 'prose',
+    calls: 'prose',
+    reads: 'prose',
+    writes: 'prose',
     pre: 'prose',
     post: 'prose',
     errors: 'prose',
-    satisfies: 'full',
-    preserves: 'full',
+    satisfies: 'prose',
+    preserves: 'prose',
   },
   flow: {
-    triggered_by: 'full',
-    recovers: 'full',
-    steps: 'full',
-    satisfies: 'full',
-    preserves: 'full',
+    triggered_by: 'prose',
+    recovers: 'prose',
+    steps: 'prose',
+    satisfies: 'prose',
+    preserves: 'prose',
   },
   decision: {
     rejected_alternatives: 'prose',
-    motivated_by: 'full',
-    affects: 'full',
-    assumes: 'full',
+    motivated_by: 'prose',
+    affects: 'prose',
+    assumes: 'prose',
   },
-  tradeoff: { via: 'full', sides: 'full', assumes: 'full' },
+  tradeoff: { via: 'prose', sides: 'prose', assumes: 'prose' },
   assumption: { if_broken: 'prose' },
 };
 
-/** Whether `density` writes a field of density `field` inline. */
-export const inlineAt = (field: Density, density: Density): boolean =>
+/** Whether the text at `density` writes a field of density `field`. */
+export const writtenAt = (field: Density, density: Density): boolean =>
   DENSITIES.indexOf(field) <= DENSITIES.indexOf(density);
 
 interface ProseField {
@@ -205,7 +199,7 @@ interface SheetFields {
   table: FieldRow[];
   /** Non-empty field names the kind's section renders. */
   section: string[];
-  /** Non-empty `entity.extra` fields, shown under the subtype's caps label. */
+  /** Non-empty `entity.extra` fields, shown under the subtype's section label. */
   extra: FieldRow[];
 }
 
@@ -254,6 +248,3 @@ export function classifyFields(
   }
   return out;
 }
-
-/** `derived_from` -> `derived from`: engine field names as labels. */
-export const fieldLabel = (field: string): string => field.replaceAll('_', ' ');

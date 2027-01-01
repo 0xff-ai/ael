@@ -58,13 +58,13 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
           {errors > 0 && (
             <span className="flex items-center gap-1.5">
               <HazardSwatch onBar={compact} />
-              <span className={clsx('t-strong', ink)}>{tally(errors, 'error')}</span>
+              <span className={clsx('t-strong tabular-nums', ink)}>{tally(errors, 'error')}</span>
             </span>
           )}
           {warnings > 0 && (
             <span
               className={clsx(
-                't-strong px-1.5 outline-[1.5px] -outline-offset-[1.5px] outline-solid',
+                't-strong px-1.5 tabular-nums outline-[1.5px] -outline-offset-[1.5px] outline-solid',
                 compact ? 'text-on-bar outline-on-bar' : 'text-ink outline-ink',
               )}
             >
@@ -83,7 +83,9 @@ function Waived({ count, compact }: { count: number; compact: boolean }) {
     return null;
   }
   return (
-    <span className={compact ? 't-note text-on-bar-secondary' : 't-note'}>{count} waived</span>
+    <span className={clsx('t-note tabular-nums', compact && 'text-on-bar-secondary')}>
+      {count} waived
+    </span>
   );
 }
 
@@ -92,7 +94,7 @@ function Band({ label }: { label: string }) {
   return (
     <div role="status" className="hazard w-full px-3 py-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 bg-ground px-3 py-2">
-        <span className="t-caps text-ink">{label}</span>
+        <span className="t-section text-ink">{label}</span>
       </div>
     </div>
   );
@@ -101,7 +103,7 @@ function Band({ label }: { label: string }) {
 function BarBand({ label }: { label: string }) {
   return (
     <div role="status" className="hazard-on-bar px-1.5 py-1">
-      <span className="t-caps block bg-on-bar px-1.5 text-bar">{label}</span>
+      <span className="t-section block bg-on-bar px-1.5 text-bar">{label}</span>
     </div>
   );
 }

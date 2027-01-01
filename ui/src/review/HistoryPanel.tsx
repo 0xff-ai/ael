@@ -16,10 +16,12 @@ interface HistoryPanelProps {
    * out, as it leaves out the statement, description and rationale the page prints.
    */
   shown: readonly string[];
+  /** Set over the Git history, after everything the spec says. */
+  children?: ReactNode;
 }
 
 /** Why an entity is the way it is: governing decisions, tradeoffs, assumptions, active changes, history. */
-export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelProps) {
+export function HistoryPanel({ history, renderTradeoff, shown, children }: HistoryPanelProps) {
   const { decisions, tradeoffs, assumptions, changes } = historyParts(history, shown);
   return (
     <div className="flex flex-col gap-7">
@@ -59,6 +61,7 @@ export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelPro
           </div>
         </Section>
       )}
+      {children}
       <ProvenanceLedger git={history.git} id={history.entity.id} label="History" />
     </div>
   );

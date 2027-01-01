@@ -27,7 +27,7 @@ const PLATE_ICON = 18 + 8;
 const PLATE_ID_GAP = 4;
 const MIN_PLATE_H = 96;
 const REF_GAP = 10;
-const CAPS_GAP = 6;
+const SECTION_GAP = 6;
 /** Strokes stop short of the box they point at. */
 const CLEAR = 3;
 const TIER_DY = 20;
@@ -97,7 +97,7 @@ export function layoutBlastRadius(
     measure,
   );
   const columnH = (rowCount: number) =>
-    LINE.caps + CAPS_GAP + rowCount * REF_H + Math.max(0, rowCount - 1) * REF_GAP;
+    LINE.section + SECTION_GAP + rowCount * REF_H + Math.max(0, rowCount - 1) * REF_GAP;
   const id = showKey ? wrap(keyOf(key), 'mono-s', PLATE - 2 * PLATE_PAD, measure) : [];
   const plateContent =
     2 * PLATE_PAD +
@@ -113,10 +113,10 @@ export function layoutBlastRadius(
       return [];
     }
     let y = (plateH - columnH(keys.length)) / 2;
-    const caps = textLabel(caption, 'caps', 0, y, measure);
-    caps.box.x = edge === 'right' ? readsW - caps.box.w : writesX;
-    add(caps);
-    y += LINE.caps + CAPS_GAP;
+    const label = textLabel(caption, 'section', 0, y, measure);
+    label.box.x = edge === 'right' ? readsW - label.box.w : writesX;
+    add(label);
+    y += LINE.section + SECTION_GAP;
     return keys.map((refKey) => {
       const w = refWidth(refKey, graph, measure);
       const refLabel = ref(refKey, edge === 'right' ? readsW - w : writesX, y);
@@ -140,7 +140,7 @@ export function layoutBlastRadius(
     viaWrites: [],
   };
 
-  // Under the three columns: a caps label in the lane, then what the calls reach.
+  // Under the three columns: a section label in the lane, then what the calls reach.
   const right = Math.max(BLAST_WIDTH, writesX + writesW);
   const calls = [...(spec.calls ?? []), ...without(footprint?.transitive_calls, spec.calls)];
   const viaReads = without(footprint?.transitive_reads, reads);
@@ -160,7 +160,7 @@ export function layoutBlastRadius(
   };
 
   let y = plateH + TIER_DY;
-  add(textLabel(viaCalls, 'caps', 0, y, measure, { h: REF_H }));
+  add(textLabel(viaCalls, 'section', 0, y, measure, { h: REF_H }));
   if (calls.length + viaReads.length + viaWrites.length === 0) {
     add(textLabel('no calls declared', 'note', lane, y, measure, { h: REF_H }));
     y += REF_H + ROW_GAP;

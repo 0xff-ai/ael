@@ -14,9 +14,11 @@ export const carried = (search: ShellSearch): ShellSearch => ({
   ...(search.spec !== undefined && { spec: search.spec }),
 });
 
-/** The document at `key`: its passage scrolled to and marked. */
+/** The document at `key`: its passage scrolled to and marked, and the pane that shows it open. */
 export const atDocument = (search: ShellSearch, key: string): ShellSearch => ({
   ...carried(search),
+  spec: undefined,
+  ...(search.view === 'read' && search.pin === true && { pin: true }),
   density: search.density,
   scope: search.view === 'read' ? search.scope : undefined,
   view: 'read',

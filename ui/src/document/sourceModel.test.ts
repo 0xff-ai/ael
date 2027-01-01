@@ -4,6 +4,7 @@ import type { SourceAnchor } from './sourceModel';
 import {
   clampRange,
   clickRange,
+  declarationRange,
   displayLines,
   lineHash,
   parseLineHash,
@@ -43,6 +44,26 @@ const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => 
   signature: null,
   symbol: 'src::pager::Pager',
   ...over,
+});
+
+describe('a declaration', () => {
+  const source = [
+    'ael.Component("a") {',
+    '    title = "A } in a \\" string" # and } in a comment',
+    '    binds = [impl.Bind {code = [impl.Glob("a/**")]}]',
+    '}',
+    '',
+    'ael.Extern("b")',
+    'ael.Component("c") { title = "C" }',
+  ];
+
+  it.each<[string, number, number]>([
+    ['ends at the brace that closes it', 1, 4],
+    ['without a block is its line', 6, 6],
+    ['may close on its first line', 7, 7],
+  ])('%s', (_name, start, end) => {
+    expect(declarationRange(start, source)).toEqual({ start, end });
+  });
 });
 
 describe('the `#L` range', () => {

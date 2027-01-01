@@ -1,47 +1,71 @@
 // `/w/$ws?view=read`: the Document. The whole spec as one continuous editorial document, in the
 // navigator's order, at a density (`passage` presets: headline, prose, full), optionally scoped
-// to one component and what it owns. Its prose sets in Inter Variable at a reading measure; a
-// reference opens its entity in place, below (`reading/Inline`). Beside it, on a wide page, the
-// Tufte margin: quiet at rest, it shows the grounding of whatever entity, reference or anchor is
-// under the pointer or the focus, level with it; a title click, cmd/ctrl-click or the pin keeps
-// one there until unpinned (the same click again, the pin, or Esc). Narrower, a title opens that
-// grounding in a sheet. `at` is the reader's place: the document scrolls to it unless the reader
-// just put it there.
-import { Toggle } from '@base-ui/react/toggle';
-import { ToggleGroup } from '@base-ui/react/toggle-group';
+// to one component and what it owns. The bar over it stays: where the reader is, and those settings.
+// The text sets at a reading measure and at one place, whatever stands beside it. The docked pane
+// shows the entity the reader is at in full and follows them through the document until it is pinned;
+// a click on an entry or a reference shows that one. On a narrow page a click opens it in a sheet.
+// `at` is that entity: the document scrolls to it unless the reader is already there.
+import { ArrowsOutSimpleIcon, XIcon } from '@phosphor-icons/react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import type { ComponentProps, MouseEvent, RefObject } from 'react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { clsx } from 'clsx';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCheckReport, useGraph, useMapReport } from '../../ael/api';
 import { keyOf } from '../../ael/keys';
 import type { ShowEntityDetail } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
-import { atDocument, shellSearch } from '../../ael/search';
+import { atDocument, carried, shellSearch } from '../../ael/search';
 import { titleOf } from '../../ael/title';
 import { RefHandlerProvider } from '../../atoms';
-import { Choice } from '../../chrome/Choice';
-import { SEGMENT, SEGMENTS, SWITCH_NAME } from '../../chrome/controls';
 import { Sheet } from '../../chrome/Sheet';
-import type { Density } from '../../document/fields';
-import { DENSITIES } from '../../document/fields';
-import { GroundingCard } from '../../document/Grounding';
-import type { ItemStyle } from '../../reading/DocItem';
-import { itemId } from '../../reading/DocItem';
+import { itemId, JUMP_MARGIN } from '../../reading/DocItem';
+import { sectionId } from '../../reading/DocSection';
 import type { Section } from '../../reading/order';
 import { orderDocument } from '../../reading/order';
 import { ReadingDocument } from '../../reading/ReadingDocument';
-import { ContextView } from '../../review';
-import { Document, SubjectHeader, useSetSearch, useShellLayout } from '../document';
+import { ContextView, hasMapContext } from '../../review';
+import { Document, useShellLayout } from '../document';
 import { oneColumn } from '../frame';
-import { GAP, MARGIN_AT, spreadOf, TEXT } from './spread';
-import type { Shown } from './useMargin';
-import { entityAt, useConnector, useMarginEntity } from './useMargin';
+import { DocumentBar } from './DocumentBar';
+import { EntityInspector } from './EntityView';
+import { entryOf, stopsOf, useStop } from './stops';
+import { useReading } from './useReading';
 
-const DENSITY_LABEL: Record<Density, string> = {
-  headline: 'Headline',
-  prose: 'Prose',
-  full: 'Full',
-};
+/** The workspace's context as the document's first section. */
+const CONTEXT: Section = { id: 'context', title: 'Context', items: [], sections: [] };
+
+/** A landing has settled once it has not moved for this many frames. */
+const SETTLED = 20;
+
+/**
+ * Lands on `id`'s element at once and holds it there while the page settles: its type loads, its
+ * figures are measured, the passages above mount. Returns a function that lets go; so does the
+ * reader, by any act.
+ */
+function holdLanding(id: string): () => void {
+  const held = new AbortController();
+  let frame = 0;
+  let still = 0;
+  let top: number | undefined;
+  const hold = () => {
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    const now = el?.getBoundingClientRect().top;
+    still = now === top && document.fonts.status === 'loaded' ? still + 1 : 0;
+    top = now;
+    if (still < SETTLED) {
+      frame = requestAnimationFrame(hold);
+    }
+  };
+  const letGo = () => {
+    cancelAnimationFrame(frame);
+    held.abort();
+  };
+  for (const act of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    window.addEventListener(act, letGo, { passive: true, signal: held.signal });
+  }
+  hold();
+  return letGo;
+}
 
 /**
  * Scrolls to `at`, the reader's place, when it arrives from elsewhere (the map, the Explorer, a
@@ -58,39 +82,49 @@ function useReaderPlace(at: string | undefined): (key: string) => void {
       placedHere.current = undefined;
       return;
     }
-    // Arriving with a place, the document opens there at once; after the router has restored
-    // the column's scroll, which would otherwise put it back at the top.
-    const first = !arrived.current;
-    arrived.current = true;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let letGo = () => {};
+    // After the router has restored the column's scroll, which would otherwise put it back.
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() =>
+      frame = requestAnimationFrame(() => {
+        // Arriving with a place, the document opens there at once; from a place in it, it moves.
+        if (!arrived.current) {
+          arrived.current = true;
+          letGo = holdLanding(itemId(at));
+          return;
+        }
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         document
           .getElementById(itemId(at))
-          ?.scrollIntoView({ behavior: first || reduce ? 'instant' : 'smooth', block: 'start' }),
-      );
+          ?.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth', block: 'start' });
+      });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      letGo();
+    };
   }, [at]);
   return (key) => {
     placedHere.current = key;
   };
 }
 
+/** The measure of the text. */
+const MEASURE = 600;
+
 export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const graph = useGraph(ws);
-  const map = useMapReport(ws);
+  const context = useMapReport(ws)?.context;
   const navigate = useNavigate();
   const order = search.order ?? 'layer';
-  const density = search.density ?? 'prose';
+  const density = search.density ?? 'headline';
   const single = oneColumn(useShellLayout());
-  const item: ItemStyle = single ? 'bullet' : 'hang';
   const check = useCheckReport(ws);
   // Ordered once per graph and setting: a new array here re-renders every passage.
   const components = useMemo(
     () => orderDocument(graph, 'component').filter((s) => s.lead !== undefined),
     [graph],
   );
+  const leads = useMemo(() => components.flatMap(({ lead }) => lead ?? []), [components]);
   const scoped = components.find(
     (s) => s.lead !== undefined && keyOf(s.lead.entity.key) === search.scope,
   );
@@ -98,245 +132,113 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
     () => (scoped === undefined ? orderDocument(graph, order) : [scoped]),
     [graph, order, scoped],
   );
+  const opensOnContext = scoped === undefined && hasMapContext(context);
+  const outline = useMemo(
+    () => (opensOnContext ? [CONTEXT, ...sections] : sections),
+    [opensOnContext, sections],
+  );
 
-  const rootRef = useRef<HTMLDivElement>(null);
-  const width = useWidth(rootRef);
-  const dockedSpec = !single && search.spec !== false;
-  const margin = !single && !dockedSpec && width >= MARGIN_AT;
-  const spread = spreadOf(width, margin);
-  const { shown, pinned, setPin, togglePin, tracking } = useMarginEntity(margin);
-  const { columnRef, paneRef, wireRef } = useConnector(rootRef, shown, margin);
+  /** The entity a narrow page's sheet shows. */
   const [sheet, setSheet] = useState<string>();
   const setPlacedHere = useReaderPlace(search.at);
+  const bar = useRef<HTMLDivElement>(null);
+  const stops = useMemo(() => stopsOf(outline), [outline]);
+  const stop = useStop(bar, stops);
+  useReading({
+    at: search.at,
+    reading: stop === undefined ? undefined : entryOf(stop),
+    follows: !single && search.spec !== false && search.pin !== true,
+    onFollow: (key) => {
+      setPlacedHere(key);
+      void navigate({
+        to: '.',
+        search: (prev) => ({ ...shellSearch.parse(prev), at: key }),
+        // Reading on is not a step to go back over.
+        replace: true,
+        resetScroll: false,
+      });
+    },
+  });
 
-  const place = (key: string) => {
-    setPlacedHere(key);
+  /** Selects an entity and shows it in full. `stay`: it is on screen, so the text does not move. */
+  const select = (key: string, stay: boolean) => {
+    if (stay && key !== search.at) {
+      setPlacedHere(key);
+    }
+    if (single) {
+      setSheet(key);
+    }
     void navigate({
       to: '.',
-      search: (prev) => ({
-        ...atDocument(shellSearch.parse(prev), key),
-        ...(!single && { spec: undefined }),
-      }),
-      replace: true,
+      search: (prev) => atDocument(shellSearch.parse(prev), key),
+      replace: key === search.at,
       resetScroll: false,
     });
   };
-  const pinAt = (next: Shown) => {
-    if (single) {
-      setSheet(next.key);
-    } else if (margin) {
-      togglePin(next);
-    }
-  };
-  // Cmd/ctrl-click on a reference pins it in the margin instead of opening a tab.
-  const onClickCapture = (event: MouseEvent) => {
-    if (!(event.metaKey || event.ctrlKey) || !(event.target instanceof Element)) {
-      return;
-    }
-    const hit = event.target.closest('[data-margin]') === null ? entityAt(event.target) : undefined;
-    if (hit === undefined) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    pinAt(hit);
-  };
-  const shownDetail = shown === undefined ? undefined : graph.get(shown.key);
-  // A reference in the margin or the sheet moves the reader's place to it.
-  const moveTo = {
-    open: (key: string) => {
-      setSheet(undefined);
-      setPin(undefined);
-      void navigate({
-        to: '.',
-        search: (prev) => atDocument(shellSearch.parse(prev), key),
-        resetScroll: false,
-      });
-      return true;
-    },
-    peek: false,
-  };
 
   return (
-    <Document label="Document">
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated hover and focus tracking; every control inside is its own button or link */}
-      <div
-        ref={rootRef}
-        className="relative flex min-w-0"
-        style={single ? undefined : { paddingLeft: spread.left }}
-        onPointerOver={tracking.onPointerOver}
-        onPointerLeave={tracking.onPointerLeave}
-        onFocus={tracking.onFocus}
-        onClickCapture={onClickCapture}
-      >
-        <div
-          className={single ? 'min-w-0 flex-1 px-5' : 'min-w-0 max-w-full shrink-0'}
-          style={
-            single
-              ? undefined
-              : { width: spread.text + (margin ? GAP : 0), paddingRight: margin ? GAP : 0 }
+    <Document
+      label="Document"
+      bar={
+        <DocumentBar
+          ref={bar}
+          title={
+            scoped?.lead === undefined ? 'Document' : `${titleOf(scoped.lead.entity).text} document`
           }
-        >
-          <div
-            ref={columnRef}
-            className="reading mx-auto flex flex-col gap-8"
-            style={{ maxWidth: single ? TEXT.max : spread.text }}
-          >
-            <DocumentHeader
-              scoped={scoped}
-              components={components}
-              density={density}
-              scope={search.scope}
-            />
-            {scoped === undefined && <ContextView context={map?.context} />}
+          stop={stop}
+          density={density}
+          scope={search.scope}
+          components={leads}
+        />
+      }
+    >
+      <div
+        className={clsx(
+          'min-h-[calc(var(--page-height)-var(--page-top))] min-w-0 py-6',
+          // Beside the Explorer the icons hang in the air left of the text.
+          // The last entry scrolls up to where the inspector follows it.
+          single ? 'px-5' : 'pr-6 pb-[calc(var(--page-height)-var(--page-top)-160px)] pl-9',
+        )}
+      >
+        <div className="flex flex-col gap-8" style={{ maxWidth: MEASURE }}>
+          {opensOnContext && (
+            <div id={sectionId(CONTEXT.id)} className={JUMP_MARGIN}>
+              <ContextView context={context} />
+            </div>
+          )}
+          <RefHandlerProvider value={{ open: (key) => select(key, false) }}>
             <ReadingDocument
               graph={graph}
               sections={sections}
               density={density}
-              item={item}
+              item={single ? 'bullet' : 'hang'}
               check={check}
               selected={search.at}
-              incoming={!margin}
-              onOpen={(key) => {
-                place(key);
-                pinAt({ key, el: document.getElementById(itemId(key)) });
-              }}
+              onOpen={(key) => select(key, true)}
             />
-          </div>
+          </RefHandlerProvider>
         </div>
-        {margin && (
-          <aside
-            aria-label="Margin"
-            data-margin
-            className="relative shrink-0 border-resting border-l"
-            style={{ width: spread.margin }}
-          >
-            {/* Top-anchored: the grounding reads from the top of the view, clear of the
-                column's fade, and the connector carries the eye from the passage to it. */}
-            <div
-              ref={paneRef}
-              className="sticky top-12 max-h-[calc(100dvh-172px)] overflow-y-auto px-5 pb-6"
-            >
-              {shownDetail !== undefined && shown !== undefined && (
-                <RefHandlerProvider value={moveTo}>
-                  <GroundingCard
-                    key={shown.key}
-                    detail={shownDetail}
-                    pinned={pinned}
-                    onPin={(on) => (on ? setPin(shown) : setPin(undefined))}
-                  />
-                </RefHandlerProvider>
-              )}
-            </div>
-          </aside>
-        )}
-        {margin && <Connector pathRef={wireRef} />}
       </div>
-      <GroundingSheet
-        detail={sheet === undefined ? undefined : graph.get(sheet)}
-        moveTo={moveTo}
+      <EntitySheetOver
+        ws={ws}
+        detail={!single || sheet === undefined ? undefined : graph.get(sheet)}
+        onSelect={(key) => select(key, false)}
         onClose={() => setSheet(undefined)}
       />
     </Document>
   );
 }
 
-/** The Document's hidden title, and the controls for its density and scope. */
-function DocumentHeader({
-  scoped,
-  components,
-  density,
-  scope,
-}: {
-  /** The component the document is scoped to. */
-  scoped: Section | undefined;
-  components: readonly Section[];
-  density: Density;
-  scope: string | undefined;
-}) {
-  const set = useSetSearch();
-  return (
-    <SubjectHeader
-      quiet
-      title={
-        scoped?.lead === undefined ? 'Document' : `${titleOf(scoped.lead.entity).text} document`
-      }
-    >
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-        <span className="flex items-center">
-          <span className={SWITCH_NAME}>Density</span>
-          <ToggleGroup
-            aria-label="Density"
-            value={[density]}
-            onValueChange={(value) => {
-              const next = DENSITIES.find((d) => d === value[0]);
-              if (next !== undefined) {
-                set({ density: next === 'prose' ? undefined : next });
-              }
-            }}
-            className={SEGMENTS}
-          >
-            {DENSITIES.map((densityOption) => (
-              <Toggle key={densityOption} value={densityOption} className={SEGMENT}>
-                {DENSITY_LABEL[densityOption]}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        </span>
-        <Choice
-          label="Scope"
-          value={scope ?? ''}
-          width="w-[240px]"
-          items={[
-            { value: '', label: 'Every component' },
-            ...components.flatMap(({ lead }) =>
-              lead === undefined
-                ? []
-                : [{ value: keyOf(lead.entity.key), label: titleOf(lead.entity).text }],
-            ),
-          ]}
-          onChange={(v) => set({ scope: v === '' ? undefined : v })}
-        />
-        {scope !== undefined && (
-          <Link
-            to="."
-            search={(prev) => ({ ...shellSearch.parse(prev), scope: undefined })}
-            className="t-label text-secondary hover:text-ink"
-          >
-            Clear scope
-          </Link>
-        )}
-      </div>
-    </SubjectHeader>
-  );
-}
-
-/** The line from the text to the margin's card; `useConnector` draws it. */
-function Connector({ pathRef }: { pathRef: RefObject<SVGPathElement | null> }) {
-  return (
-    <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
-      <path
-        ref={pathRef}
-        data-connector
-        fill="none"
-        stroke="var(--ael-tertiary)"
-        strokeOpacity={0.55}
-        strokeWidth={1}
-        shapeRendering="crispEdges"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
-/** Where there is no room for the margin: the grounding of an entity, open while there is one. */
-function GroundingSheet({
+/** Where there is no room for the pane: the selected entity in a sheet over the text. */
+function EntitySheetOver({
+  ws,
   detail,
-  moveTo,
+  onSelect,
   onClose,
 }: {
+  ws: string;
   detail: ShowEntityDetail | undefined;
-  moveTo: ComponentProps<typeof RefHandlerProvider>['value'];
+  onSelect: (key: string) => void;
   onClose: () => void;
 }) {
   return (
@@ -344,32 +246,33 @@ function GroundingSheet({
       kind="bottom"
       open={detail !== undefined}
       onClose={onClose}
-      label={detail === undefined ? 'Grounding' : `${titleOf(detail.entity).text} grounding`}
+      label={detail === undefined ? 'Entity' : titleOf(detail.entity).text}
     >
       {detail !== undefined && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 py-4">
-          <RefHandlerProvider value={moveTo}>
-            <GroundingCard detail={detail} pinned onPin={onClose} onClose={onClose} />
-          </RefHandlerProvider>
-        </div>
+        <>
+          <div className="flex shrink-0 items-center justify-between px-3 pt-1">
+            <Link
+              to="/w/$ws/e/$key"
+              params={{ ws, key: keyOf(detail.entity.key) }}
+              search={(prev: unknown) => carried(shellSearch.parse(prev))}
+              className="t-label flex h-10 items-center gap-1.5 px-2 text-secondary hover:text-ink"
+            >
+              <ArrowsOutSimpleIcon size={14} aria-hidden />
+              Open page
+            </Link>
+            <button
+              type="button"
+              aria-label="Close"
+              title="Close"
+              onClick={onClose}
+              className="flex size-10 items-center justify-center text-secondary hover:text-ink"
+            >
+              <XIcon size={16} aria-hidden />
+            </button>
+          </div>
+          <EntityInspector ws={ws} detail={detail} onSelect={onSelect} />
+        </>
       )}
     </Sheet>
   );
-}
-
-/** An element's content width, kept current. */
-function useWidth(ref: RefObject<HTMLElement | null>): number {
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el === null) {
-      return;
-    }
-    const read = () => setW(el.clientWidth);
-    read();
-    const observer = new ResizeObserver(read);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref]);
-  return w;
 }

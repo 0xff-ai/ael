@@ -42,7 +42,7 @@ import {
 import { nodeTitle, useAtlasDrawing } from '../../atlas/geometry';
 import { Glyphs, TRUST_ICON } from '../../atlas/NodeCard';
 import type { AtlasEdge, AtlasRel, Projection } from '../../atlas/projection';
-import { containersOf, levelOf, openParam, project, systemView } from '../../atlas/projection';
+import { containersOf, levelOf, project, systemView, toggleParam } from '../../atlas/projection';
 import { ErrorMessage, HazardSwatch, KindIcon, Ref } from '../../atoms';
 import { SEGMENT, SEGMENTS, SWITCH, SWITCH_NAME } from '../../chrome/controls';
 import { EntitySummaryCard } from '../../chrome/EntitySummaryCard';
@@ -205,14 +205,9 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const hasContext = hasMapContext(map?.context);
 
   const toggle = (container: string, open: boolean) => {
-    const next = new Set(view.open);
-    if (open) {
-      next.add(container);
-    } else {
-      next.delete(container);
-    }
     setHover(undefined);
-    set((prev) => ({ ...prev, open: openParam(graph, next) }), false);
+    const param = toggleParam(graph, view.open, { container, open });
+    set((prev) => ({ ...prev, open: param }), false);
   };
   const drill = (entityKey: string) => {
     setHover(undefined);
@@ -223,8 +218,8 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const toolbarH = useHeight(toolbarRef);
   const sheetRef = useRef<HTMLDivElement>(null);
   const sheetH = useHeight(sheetRef);
-  // When the docked `.ael` pane is open on desktop (default), it hosts the unified `.ael | Summary`
-  // panel so the System map never shows two competing right-hand sidebars.
+  // The docked pane, open on a desktop unless closed, shows the selected entity: the map then shows
+  // no card of its own.
   const dockedSpec = !stacked && search.spec !== false;
   // The card stays for the selection; a hover only previews over it.
   const cardKey = dockedSpec ? undefined : (hovered ?? at);
@@ -367,18 +362,19 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         sheetRef={sheetRef}
         card={
           cardKey !== undefined && (
-            <EntitySummaryCard
-              ws={ws}
-              graph={graph}
-              projection={shown}
-              entity={cardKey}
-              mapCard
-              pinned={cardKey === at}
-              onToggle={toggle}
-              onDrill={drill}
-              onClose={() => set((prev) => ({ ...prev, at: undefined }))}
-              onKeep={() => setHover(cardKey)}
-            />
+            <div onPointerEnter={cardKey === at ? undefined : () => setHover(cardKey)}>
+              <EntitySummaryCard
+                ws={ws}
+                graph={graph}
+                projection={shown}
+                entity={cardKey}
+                onToggle={toggle}
+                onDrill={drill}
+                onClose={
+                  cardKey === at ? () => set((prev) => ({ ...prev, at: undefined })) : undefined
+                }
+              />
+            </div>
           )
         }
         rail={
@@ -1026,7 +1022,7 @@ function CrossCutting({
     <div className="flex flex-col gap-4">
       {projection.rail.map((group) => (
         <section key={group.kind} className="flex flex-col gap-1">
-          <h2 className="t-caps text-secondary">{kindPlural(group.kind)}</h2>
+          <h2 className="t-section text-secondary">{kindPlural(group.kind)}</h2>
           <ul className="flex flex-col">
             {group.keys.map((key) => {
               const detail = graph.get(key);

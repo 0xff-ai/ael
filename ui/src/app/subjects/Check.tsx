@@ -9,7 +9,7 @@ import { checkQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { CheckReport } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
 import { shellSearch } from '../../ael/search';
-import { CapsLabel, ErrorMessage, Mono } from '../../atoms';
+import { ErrorMessage, Mono, SectionLabel } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
 import { ChangeEnvelope, CoverageMeter, DiagnosticList, StatusPlate } from '../../review';
@@ -97,7 +97,7 @@ function CheckBody({
       <Findings ws={ws} check={check} rule={rule} />
       {check.status === 'evaluated' && check.active_changes.length > 0 && (
         <section className="flex flex-col gap-3">
-          <CapsLabel>Active changes</CapsLabel>
+          <SectionLabel>Active changes</SectionLabel>
           {check.active_changes.map((activeChange) => (
             <ChangeEnvelope
               key={activeChange.id}

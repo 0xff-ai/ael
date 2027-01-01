@@ -8,9 +8,9 @@ interface TextProps {
 const join = (role: string, className: string | undefined) =>
   className === undefined ? role : `${role} ${className}`;
 
-/** Section and field captions: `t-caps`. */
-export const CapsLabel = ({ children, className }: TextProps) => (
-  <span className={join('t-caps', className)}>{children}</span>
+/** Section and field captions: `t-section`. */
+export const SectionLabel = ({ children, className }: TextProps) => (
+  <span className={join('t-section', className)}>{children}</span>
 );
 
 /** Identifiers, enum values, paths: `t-mono`. */

@@ -15,5 +15,9 @@ export const SEGMENT =
 export const SWITCH =
   't-label inline-flex items-center border border-resting px-1.5 py-px data-pressed:bg-invert data-pressed:text-on-invert pointer-coarse:h-9 pointer-coarse:px-2.5';
 
-/** A switch's static name: caps in the secondary ink, outside the segments' frame. */
-export const SWITCH_NAME = 't-caps pr-1.5 text-secondary';
+/** A switch's static name: a section label, outside the segments' frame. */
+export const SWITCH_NAME = 't-section pr-1.5 text-secondary';
+
+/** A button that acts at once, outlined as a switch is. */
+export const ACTION =
+  't-label border border-resting px-1.5 py-px text-ink hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent';

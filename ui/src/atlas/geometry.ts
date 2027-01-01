@@ -33,7 +33,7 @@ const CARD = {
   /** A title or owner line. */
   line: 18,
   /** The facts line of a closed container. */
-  facts: 16,
+  facts: 20,
   /** A title wraps past this width, and its second line truncates there. */
   text: 136,
   /** An expand, collapse or drill button. */

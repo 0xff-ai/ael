@@ -25,8 +25,11 @@ function putBack(scroller: HTMLElement, anchor: { current: Anchor | undefined })
   anchor.current = anchorOf(kept.at, scroller);
 }
 
-/** Keeps the reader's place in `scroller` as its width changes. Returns that width. */
-export function useKeptPlace(scroller: HTMLElement | null) {
+/**
+ * Keeps the reader's place in `scroller`, below a bar `bar` high, as its width changes. Returns that
+ * width.
+ */
+export function useKeptPlace(scroller: HTMLElement | null, bar: number) {
   const [width, setWidth] = useState(0);
   const anchor = useRef<Anchor>(undefined);
   useEffect(() => {
@@ -43,7 +46,7 @@ export function useKeptPlace(scroller: HTMLElement | null) {
           return;
         }
         const box = scroller.getBoundingClientRect();
-        const at = document.elementFromPoint(box.left + 48, box.top + 24);
+        const at = document.elementFromPoint(box.left + 48, box.top + bar + 24);
         if (at !== null && scroller.contains(at)) {
           anchor.current = anchorOf(at, scroller);
         }
@@ -54,7 +57,7 @@ export function useKeptPlace(scroller: HTMLElement | null) {
       cancelAnimationFrame(frame);
       scroller.removeEventListener('scroll', onScroll);
     };
-  }, [scroller]);
+  }, [scroller, bar]);
   useLayoutEffect(() => {
     if (scroller === null) {
       return;

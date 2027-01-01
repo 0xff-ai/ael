@@ -53,7 +53,6 @@ function SpecView({ ws, search }: { ws: string; search: ShellSearch }) {
         graph={graph}
         current={search.at}
         mapView={false}
-        documentView={false}
         fullPage
         onClose={() => {}}
       />

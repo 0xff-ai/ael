@@ -158,7 +158,7 @@ function NodeFace({
       <KindIcon kind={kind} className={clsx('shrink-0', !container && 'mt-0.5', iconTone)} />
       <span className="flex min-w-0 flex-1 flex-col">
         {(card.kind !== undefined || card.owner !== undefined) && (
-          <span className="t-note truncate leading-[18px]">
+          <span className="t-note row-map truncate">
             {card.kind !== undefined && (
               <span className={inverse ? textTone : layerText(kind)}>{card.kind}</span>
             )}
@@ -172,18 +172,13 @@ function NodeFace({
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: a title's lines never reorder
             key={i}
-            className={clsx('truncate leading-[18px]', card.mono ? 't-mono' : 't-strong')}
+            className={clsx('row-map truncate', card.mono ? 't-mono' : 't-strong')}
           >
             {line}
           </span>
         ))}
         {node.parts !== undefined && (
-          <span
-            className={clsx(
-              't-mono flex items-center gap-2.5 whitespace-nowrap leading-4',
-              textTone,
-            )}
-          >
+          <span className={clsx('t-mono flex items-center gap-2.5 whitespace-nowrap', textTone)}>
             <span>{partsText(node.parts)}</span>
             {(node.rolled?.uses ?? 0) > 0 && (
               <span className="flex items-center gap-[3px]">
