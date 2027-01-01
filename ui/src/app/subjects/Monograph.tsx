@@ -5,15 +5,15 @@
 // shows the entity the reader is at in full and follows them through the document until it is pinned;
 // a click on an entry or a reference shows that one. On a narrow page a click opens it in a sheet.
 // `at` is that entity: the document scrolls to it unless the reader is already there.
-import { ArrowsOutSimpleIcon, XIcon } from '@phosphor-icons/react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { XIcon } from '@phosphor-icons/react';
+import { useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCheckReport, useGraph, useMapReport } from '../../ael/api';
 import { keyOf } from '../../ael/keys';
 import type { ShowEntityDetail } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
-import { atDocument, carried, shellSearch } from '../../ael/search';
+import { atDocument, shellSearch } from '../../ael/search';
 import { titleOf } from '../../ael/title';
 import { RefHandlerProvider } from '../../atoms';
 import { Sheet } from '../../chrome/Sheet';
@@ -250,16 +250,7 @@ function EntitySheetOver({
     >
       {detail !== undefined && (
         <>
-          <div className="flex shrink-0 items-center justify-between px-3 pt-1">
-            <Link
-              to="/w/$ws/e/$key"
-              params={{ ws, key: keyOf(detail.entity.key) }}
-              search={(prev: unknown) => carried(shellSearch.parse(prev))}
-              className="t-label flex h-10 items-center gap-1.5 px-2 text-secondary hover:text-ink"
-            >
-              <ArrowsOutSimpleIcon size={14} aria-hidden />
-              Open page
-            </Link>
+          <div className="flex shrink-0 justify-end px-3 pt-1">
             <button
               type="button"
               aria-label="Close"

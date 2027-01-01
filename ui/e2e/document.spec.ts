@@ -136,11 +136,6 @@ test('selecting an entry shows it whole beside the text, and a reference there s
   await page.goBack();
   await expect(inspected(key)).toBeVisible();
   await expect(entry(key)).toBeInViewport();
-
-  await pane.getByRole('link', { name: 'Open page' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.goBack();
-  await expect(inspected(key)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -249,7 +244,7 @@ test('on a phone the selected entry opens in a sheet over the text, and closes',
   expect(errors).toEqual([]);
 });
 
-test('an entry names its kind under the pointer, and selecting it opens a closed pane', async ({
+test('an entry names its kind under the pointer, and a click on its text opens a closed pane', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -262,10 +257,19 @@ test('an entry names its kind under the pointer, and selecting it opens a closed
   await entry(key).hover();
   await expect(kind).toHaveCSS('opacity', '1');
 
-  await entry(key).getByRole('button').first().click();
+  await entry(key).locator('[data-body] p').first().click();
   await expect.poll(() => searchParam(page, 'at')).toBe(key);
   await expect(inspected(key)).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('the document opens with its pane after the map was left with none', async ({ page }) => {
+  await page.goto(`/w/self?view=graph&spec=false&at=${COMPILE}`);
+  await page
+    .getByRole('navigation', { name: 'Perspectives' })
+    .getByRole('link', { name: 'Document' })
+    .click();
+  await expect(partsOf(page).inspected(COMPILE)).toBeVisible();
 });
 
 test('the scope is chosen with the keyboard, holds the document to it, and clears', async ({

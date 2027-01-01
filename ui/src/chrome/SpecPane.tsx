@@ -4,7 +4,6 @@
 import { Select } from '@base-ui/react/select';
 import {
   ArrowSquareOutIcon,
-  ArrowsOutSimpleIcon,
   CaretDownIcon,
   CrosshairIcon,
   PushPinIcon,
@@ -222,18 +221,6 @@ export function SpecPane({
               className="touch-hit flex size-6 items-center justify-center text-secondary transition-transform duration-100 ease-out hover:text-ink active:scale-[0.97]"
             >
               <ArrowSquareOutIcon size={14} aria-hidden />
-            </Link>
-          )}
-          {inspects && (
-            <Link
-              to="/w/$ws/e/$key"
-              params={{ ws, key: keyOf(detail.entity.key) }}
-              // The page is the same view at the page's width: nothing stands beside it.
-              search={(prev: unknown) => ({ ...carried(shellSearch.parse(prev)), spec: false })}
-              className="touch-hit t-label inline-flex h-6 items-center gap-1.5 px-1.5 text-secondary hover:bg-selection hover:text-ink"
-            >
-              <ArrowsOutSimpleIcon size={13} aria-hidden />
-              Open page
             </Link>
           )}
           {pin !== undefined && detail !== undefined && (

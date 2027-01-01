@@ -76,9 +76,10 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
     await expect.poll(() => graphs.has(ws)).toBe(true);
     await perspectives.getByRole('link', { name: 'System map', exact: true }).click();
     await expect(map).toBeVisible();
-    await map.locator(`[data-atlas-key="${component}"]`).press('Enter');
-    const pane = page.getByRole('complementary', { name: 'Entity', exact: true });
-    await pane.getByRole('link', { name: 'Open page', exact: true }).click();
+    const box = map.locator(`[data-atlas-key="${component}"]`);
+    await box.press('Enter');
+    await expect(box).toHaveAttribute('aria-current', 'true');
+    await box.click({ modifiers: ['ControlOrMeta'] });
     const sheet = doc.locator(`[data-entity-key="${component}"]`);
     await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(sheet.getByRole('region', { name: /Boundaries of/ })).toBeVisible();

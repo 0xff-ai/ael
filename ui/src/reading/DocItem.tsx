@@ -1,8 +1,8 @@
-// One entity as an entry of the reading document: its title over its body. No id, no box. The title
-// is the button that selects the entity; its hit area stretches over the entry, and everything
-// interactive inside the body (references, the history) sits above that area.
+// One entity as an entry of the reading document: its title over its body. No id, no box. A click
+// anywhere in the entry selects the entity, except on a link or a button of its own. The title is
+// the button that does so from the keyboard.
 import { clsx } from 'clsx';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
@@ -102,12 +102,22 @@ export function DocItem({
   const { entity } = detail;
   const key = keyOf(entity.key);
   const title = titleOf(entity);
+  const onClick = ({ target, currentTarget }: MouseEvent<HTMLElement>) => {
+    // A popup opened from the entry stands outside it, and its clicks still arrive here.
+    const inside = target instanceof Element && currentTarget.contains(target);
+    const selecting = window.getSelection()?.isCollapsed === false;
+    if (inside && !selecting && target.closest('a, button') === null) {
+      onOpen?.();
+    }
+  };
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users reach the title's button, which does the same.
     <article
       id={itemId(key)}
       data-entity-key={key}
       data-glide-item
-      className={clsx('group/entry relative', ITEM_SCROLL, BLEED[style])}
+      onClick={onClick}
+      className={clsx('group/entry relative cursor-pointer', ITEM_SCROLL, BLEED[style])}
     >
       <div className={clsx('flex px-3 py-1.5', selected && 'bg-selection')}>
         <span

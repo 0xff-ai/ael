@@ -100,13 +100,13 @@ export function EntityBar({
                 {...props}
                 to="/w/$ws"
                 params={{ ws }}
-                // The whole document opens at this entity, with the pane that shows it. A section opens
-                // at its start, and leaves the pane as it is.
+                // The document opens with its pane: at this entity, or at the start of a section.
                 search={(prev) =>
                   id === ROOT
                     ? atDocument(shellSearch.parse(prev), key)
                     : {
                         ...carried(shellSearch.parse(prev)),
+                        spec: undefined,
                         view: 'read' as const,
                         at: target,
                       }

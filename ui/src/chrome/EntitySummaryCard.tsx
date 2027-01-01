@@ -3,11 +3,10 @@
 import { XIcon } from '@phosphor-icons/react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { clsx } from 'clsx';
-import type { ReactNode } from 'react';
 import { regimesOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { atDocument, atMap, carried, shellSearch } from '../ael/search';
+import { atDocument, atMap, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { atPerspective, useWorkbenchPerspectives } from '../app/perspective';
 import { partsText } from '../atlas/geometry';
@@ -116,16 +115,7 @@ export function EntitySummaryCard({
             </ul>
           </div>
         ))}
-        <EntityActions ws={ws} entity={entity} node={node} onToggle={onToggle} onDrill={onDrill}>
-          <Link
-            to="/w/$ws/e/$key"
-            params={{ ws, key: entity }}
-            search={(prev: unknown) => carried(shellSearch.parse(prev))}
-            className={ENTITY_ACTION}
-          >
-            Open page
-          </Link>
-        </EntityActions>
+        <EntityActions ws={ws} entity={entity} node={node} onToggle={onToggle} onDrill={onDrill} />
       </section>
     </RefHandlerProvider>
   );
@@ -137,14 +127,7 @@ const ENTITY_ACTION = clsx(
 );
 
 /** Where the map leads from an entity: the document, its interior, another perspective. */
-export function EntityActions({
-  ws,
-  entity,
-  node,
-  onToggle,
-  onDrill,
-  children,
-}: EntityActionsProps & { children?: ReactNode }) {
+export function EntityActions({ ws, entity, node, onToggle, onDrill }: EntityActionsProps) {
   const activeView = useSearch({ strict: false, select: (s) => (s as { view?: string }).view });
   const extraPerspectives = useWorkbenchPerspectives();
   return (
@@ -157,7 +140,6 @@ export function EntityActions({
       >
         Read in document
       </Link>
-      {children}
       {node !== undefined && (node.parts !== undefined || node.open === true) && (
         <button
           type="button"
