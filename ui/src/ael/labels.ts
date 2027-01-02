@@ -26,7 +26,7 @@ const OUTGOING: Record<CoreEdgeRel, string> = {
   steps: 'steps through',
   motivated_by: 'motivated by',
   affects: 'affects',
-  via: 'via',
+  through: 'through',
   sides: 'weighs',
 };
 
@@ -54,7 +54,7 @@ const INCOMING: Record<CoreEdgeRel, string> = {
   steps: 'step of',
   motivated_by: 'motivates',
   affects: 'affected by',
-  via: 'mediates',
+  through: 'mediates',
   sides: 'traded off in',
 };
 

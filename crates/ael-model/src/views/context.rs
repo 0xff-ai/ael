@@ -300,7 +300,7 @@ impl ContextNeighborhood {
             }
             if key.kind == EntityKind::Tradeoff {
                 for edge in graph.outgoing(key) {
-                    if matches!(edge.rel, EdgeRel::Via | EdgeRel::Assumes) {
+                    if matches!(edge.rel, EdgeRel::Through | EdgeRel::Assumes) {
                         included.insert(edge.dst.clone());
                         record_dist(&mut entity_distance, &edge.dst, 2);
                     }

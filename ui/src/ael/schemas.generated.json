@@ -3042,14 +3042,14 @@
           "statement": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
+          },
+          "title": {
+            "type": "string"
           }
         },
         "required": ["key", "title", "statement"],
@@ -3447,7 +3447,7 @@
             },
             "type": "array"
           },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
@@ -7470,14 +7470,14 @@
           "statement": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
+          },
+          "title": {
+            "type": "string"
           }
         },
         "required": ["key", "title", "statement"],
@@ -7943,14 +7943,14 @@
           "statement": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
+          },
+          "title": {
+            "type": "string"
           }
         },
         "required": ["key", "title", "statement"],
@@ -10417,14 +10417,14 @@
           "statement": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
+          },
+          "title": {
+            "type": "string"
           }
         },
         "required": ["key", "title", "statement"],
@@ -10822,7 +10822,7 @@
             },
             "type": "array"
           },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
@@ -13572,7 +13572,7 @@
               "steps",
               "motivated_by",
               "affects",
-              "via",
+              "through",
               "sides"
             ],
             "type": "string"
@@ -14135,14 +14135,14 @@
           "statement": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
+          },
+          "title": {
+            "type": "string"
           }
         },
         "required": ["key", "title", "statement"],
@@ -14567,7 +14567,7 @@
             },
             "type": "array"
           },
-          "via": {
+          "through": {
             "items": {
               "$ref": "#/$defs/SubjectRef"
             },

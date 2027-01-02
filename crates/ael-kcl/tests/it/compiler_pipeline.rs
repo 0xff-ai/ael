@@ -693,7 +693,7 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         }
     "#
 )]
-#[case::tradeoff_via_rejects_requirement(
+#[case::tradeoff_through_rejects_requirement(
     r#"
         //- .ael/system.k
         ael.Requirement("r1") { **_doc }
@@ -705,7 +705,24 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
                 ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
                 ael.TradeoffSide { item = ref.Requirement("r2"), direction = "degrades", explanation = "worse" }
             ]
-            via = [ref.Requirement("r1")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef]
+            through = [ref.Requirement("r1")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef]
+        }
+    "#
+)]
+#[case::tradeoff_rejects_removed_via(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Requirement("r1") { **_doc }
+        ael.Requirement("r2") { **_doc }
+        ael.Tradeoff("t") {
+            **_doc
+            rationale = "Why."
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
+                ael.TradeoffSide { item = ref.Requirement("r2"), direction = "degrades", explanation = "worse" }
+            ]
+            via = [ref.Component("c")] # error: spec/schema Cannot add member 'via' to schema 'Tradeoff'
         }
     "#
 )]

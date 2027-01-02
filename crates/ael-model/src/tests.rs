@@ -420,7 +420,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "motivated_by": [rtrd("durability_vs_latency")], "affects": [rc("storage")], "assumes": [rasm("asm_fsync")]
         })),
         (K::Tradeoff, "durability_vs_latency", json!({
-            "statement": "Stronger fsync per write", "rationale": "Group commit batching", "via": [rc("storage")],
+            "statement": "Stronger fsync per write", "rationale": "Group commit batching", "through": [rc("storage")],
             "sides": [
                 { "item": rinv("inv_wal"), "direction": "improves", "explanation": "Zero committed write loss" },
                 { "item": rreq("req_durability"), "direction": "degrades", "explanation": "Higher tail latency under burst" }
@@ -866,7 +866,7 @@ fn tradeoffs_and_graph_queries() {
         .req("low_latency", json!({ "statement": "Fast responses" }))
         .inv("strict_durability", &["engine"])
         .tradeoff("lat_vs_dur", json!({
-            "statement": "Batch fsync", "rationale": "Group commit", "via": [rc("engine")],
+            "statement": "Batch fsync", "rationale": "Group commit", "through": [rc("engine")],
             "sides": [
                 { "item": rreq("low_latency"), "direction": "improves", "explanation": "Amortizes disk sync" },
                 { "item": rinv("strict_durability"), "direction": "degrades", "explanation": "Window before sync" }

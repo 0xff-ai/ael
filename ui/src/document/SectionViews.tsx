@@ -217,16 +217,16 @@ export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
   if (body.kind !== 'tradeoff') {
     return null;
   }
-  const { via, sides } = body.spec;
+  const { through, sides } = body.spec;
   const columns = (['improves', 'degrades'] as const).map((direction) => ({
     direction,
     sides: (sides ?? []).filter((s) => s.direction === direction),
   }));
   return (
     <>
-      {via !== undefined && via.length > 0 && (
-        <Group label="via">
-          <RefList keys={via} />
+      {through !== undefined && through.length > 0 && (
+        <Group label="through">
+          <RefList keys={through} />
         </Group>
       )}
       {(sides?.length ?? 0) > 0 && (

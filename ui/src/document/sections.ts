@@ -64,7 +64,7 @@ export const sections: Sections = {
     render: (detail) => createElement(DecisionSection, { detail }),
   },
   tradeoff: {
-    owns: ['via', 'sides'],
+    owns: ['through', 'sides'],
     render: (detail) => createElement(TradeoffSection, { detail }),
   },
 };

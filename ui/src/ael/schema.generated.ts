@@ -1022,7 +1022,7 @@ export type TradeoffSide = z.infer<typeof TradeoffSide>;
 export const TradeoffSpec = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
   sides: z.array(TradeoffSide).optional(),
-  via: z.array(SubjectRef).optional(),
+  through: z.array(SubjectRef).optional(),
 });
 export type TradeoffSpec = z.infer<typeof TradeoffSpec>;
 
@@ -1140,8 +1140,8 @@ export const ParsedTradeoff = z.strictObject({
   rationale: z.string().optional(),
   sides: z.array(TradeoffSide).optional(),
   statement: z.string(),
+  through: z.array(SubjectRef).optional(),
   title: z.string(),
-  via: z.array(SubjectRef).optional(),
 });
 export type ParsedTradeoff = z.infer<typeof ParsedTradeoff>;
 
@@ -1747,7 +1747,7 @@ export const EdgeRel = z.union([
     'steps',
     'motivated_by',
     'affects',
-    'via',
+    'through',
     'sides',
   ]),
   z.string(),

@@ -62,7 +62,7 @@ pub enum EdgeRel {
     Steps,
     MotivatedBy,
     Affects,
-    Via,
+    Through,
     Sides,
     /// Repo-local `.ael/ext/*.k` extension relation field.
     #[strum(default, transparent)]
@@ -105,7 +105,7 @@ impl EdgeRel {
             Self::Steps => Some("step of"),
             Self::MotivatedBy => Some("motivates"),
             Self::Affects => Some("affected by"),
-            Self::Via => Some("mediates"),
+            Self::Through => Some("mediates"),
             Self::Sides => Some("traded off in"),
             Self::Extra(_) => None,
         }
@@ -1266,14 +1266,15 @@ impl Graph {
         })
     }
 
-    /// Return all [`ParsedTradeoff`]s where `target` appears in `via` or any `side.item`.
+    /// Return all [`ParsedTradeoff`]s where `target` appears in `through` or any `side.item`.
     #[must_use]
     pub fn tradeoffs_involving(&self, target: &EntityKey) -> Vec<ParsedTradeoff> {
         let trd_keys: BTreeSet<&EntityKey> = self
             .incoming(target)
             .iter()
             .filter(|e| {
-                e.src.kind == EntityKind::Tradeoff && matches!(e.rel, EdgeRel::Via | EdgeRel::Sides)
+                e.src.kind == EntityKind::Tradeoff
+                    && matches!(e.rel, EdgeRel::Through | EdgeRel::Sides)
             })
             .map(|e| &e.src)
             .collect();

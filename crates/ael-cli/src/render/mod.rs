@@ -197,10 +197,10 @@ pub(super) fn tradeoff_details(trd: &ParsedTradeoff) -> Vec<DetailItem> {
     {
         details.push(DetailItem::line(format!("rationale: {rationale}")));
     }
-    if !trd.spec.via.is_empty() {
+    if !trd.spec.through.is_empty() {
         details.push(DetailItem::line(format!(
-            "via: {}",
-            code_list(&trd.spec.via)
+            "through: {}",
+            code_list(&trd.spec.through)
         )));
     }
     for side in &trd.spec.sides {
@@ -251,8 +251,8 @@ pub(super) fn render_tradeoff_body(
     {
         let _ = writeln!(out, "- **Rationale:** {rationale}");
     }
-    if !trd.spec.via.is_empty() {
-        let _ = writeln!(out, "- **Via:** {}", code_list(&trd.spec.via));
+    if !trd.spec.through.is_empty() {
+        let _ = writeln!(out, "- **Through:** {}", code_list(&trd.spec.through));
     }
     out.push_str("- **Sides:**\n");
     for side in &trd.spec.sides {

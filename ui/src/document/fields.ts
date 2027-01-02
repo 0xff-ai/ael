@@ -104,9 +104,9 @@ export const PLACEMENT: Placements = {
     affects: 'table',
     assumes: 'section',
   },
-  // The tradeoff beam draws the sides and via.
+  // The tradeoff beam draws the sides and through.
   tradeoff: {
-    via: 'section',
+    through: 'section',
     sides: 'section',
     assumes: 'table',
   },
