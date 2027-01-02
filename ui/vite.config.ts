@@ -97,8 +97,6 @@ export default defineConfig({
     tailwindcss(),
     staticDemo && pagesFallback(),
   ],
-  // Prebundled, libavoid would look for its WebAssembly file beside the dev server's bundle.
-  optimizeDeps: { exclude: ['libavoid-js'] },
   build: {
     // The Workbench ships these packages, and their licenses ask for their text to go along.
     license: { fileName: 'licenses.md' },

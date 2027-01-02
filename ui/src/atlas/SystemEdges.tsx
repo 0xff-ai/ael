@@ -1,13 +1,12 @@
 // The system level's relations. At rest, a line for each use and a dashed line from a component to
 // each interface it implements. A lit box's lines stand out, and each of its uses that a longer path
 // implies gets a fainter line.
-import type { Avoid } from 'libavoid-js';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
 import type { CanvasProps } from './Canvas';
 import { EdgeLine } from './EdgeLine';
-import { impliedLines, loadAvoid } from './impliedLines';
+import { impliedLines } from './impliedLines';
 import type { AtlasEdge } from './projection';
 
 interface Line {
@@ -45,15 +44,6 @@ function Lines({
   );
 }
 
-/** The router of the implied lines, once it has loaded. */
-function useAvoid(): Avoid | undefined {
-  const [avoid, setAvoid] = useState<Avoid>();
-  useEffect(() => {
-    void loadAvoid().then((loaded) => setAvoid(loaded));
-  }, []);
-  return avoid;
-}
-
 /** `edges` with the lines of `routes`, by edge id. */
 const linesOf = (
   edges: readonly AtlasEdge[],
@@ -74,17 +64,14 @@ export function SystemEdges({
 }) {
   const { drawing, highlight, trust } = canvas;
   const { geometry, projection } = drawing;
-  const avoid = useAvoid();
   const resting = useMemo(
     () => linesOf(projection.edges, new Map(geometry.edges.map(({ id, points }) => [id, points]))),
     [projection, geometry],
   );
   const implied = useMemo(() => {
     const lit = projection.edges.filter(({ id, route }) => !route && highlight.edges.has(id));
-    return avoid === undefined || lit.length === 0
-      ? []
-      : linesOf(lit, impliedLines(avoid, geometry, lit));
-  }, [avoid, projection, geometry, highlight]);
+    return lit.length === 0 ? [] : linesOf(lit, impliedLines(geometry, lit));
+  }, [projection, geometry, highlight]);
   const crossings = trust?.crossings ?? new Set<string>();
   const crossing = resting.filter(({ edge }) => crossings.has(edge.id));
   const inside = resting.filter(

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { MEASURERS } from '../diagrams/testing';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
-import { impliedLines, loadAvoid } from './impliedLines';
+import { impliedLines } from './impliedLines';
 import { clickBox } from './nodeStyle';
 import { project, systemView } from './projection';
 import { SystemDrawings } from './systemDrawing';
@@ -12,7 +12,6 @@ const normal = MEASURERS.find((m) => m.name === 'normal')?.measure ?? (() => 0);
 for (const ws of WORKSPACES) {
   it(`${ws}: a box's implied uses each have a line, clear of every other box`, async () => {
     const graph = fixtureGraph(ws);
-    const avoid = await loadAvoid();
     for (const view of [systemView(graph, 'none', false), ALL_OPEN(graph)]) {
       const projection = project(graph, { kind: 'system' }, view);
       const drawings = new SystemDrawings(projection, graph, normal);
@@ -21,7 +20,7 @@ for (const ws of WORKSPACES) {
       const implied = projection.edges.filter((edge) => !edge.route);
       for (const at of boxes.keys()) {
         const links = implied.filter(({ src, dst }) => src === at || dst === at);
-        const lines = impliedLines(avoid, geometry, links);
+        const lines = impliedLines(geometry, links);
         const problems = links.flatMap(({ id, src, dst }) => {
           const [from, to] = [boxes.get(src), boxes.get(dst)];
           expect.assert(from !== undefined && to !== undefined, `${id} joins two boxes`);
