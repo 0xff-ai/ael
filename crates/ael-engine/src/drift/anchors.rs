@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 use ael_ast::normalize_repo_path;
 use ael_model::{
-    CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph, Rule,
-    VerifierRef,
+    CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Rule, VerifierRef,
 };
 
 use crate::anchor_recipe::AnchorScope;
@@ -17,10 +16,6 @@ use crate::spec_fs::SpecDir;
 pub(crate) fn is_missing_repo_file(bound: &BoundWorkspace<'_>, path: &str) -> bool {
     let norm = normalize_repo_path(path);
     !SpecDir::is_safe_relative_path(norm.as_ref()) || !bound.repo_files().contains(norm.as_ref())
-}
-
-pub(crate) fn governing_decision(graph: &Graph, key: &EntityKey) -> Option<GoverningDecision> {
-    GoverningDecision::from_entity(graph.entities.get(key)?)
 }
 
 impl BoundWorkspace<'_> {
@@ -38,7 +33,7 @@ impl BoundWorkspace<'_> {
             .map(|edge| &edge.src)
             .collect();
         keys.into_iter()
-            .filter_map(|key| governing_decision(graph, key))
+            .filter_map(|key| GoverningDecision::from_entity(graph.entities.get(key)?))
             .collect()
     }
 

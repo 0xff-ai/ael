@@ -7,7 +7,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use nutype::nutype;
 use typed_path::Utf8UnixPath;
 
-use crate::{CodeRef, Diagnostic, EntityKey, EntityKind, GlobRef, Graph, Rule};
+use crate::EntityKey;
 
 /// A lossless repository-relative path with Unix separators.
 #[nutype(
@@ -65,16 +65,18 @@ fn ownership_path(raw: &str) -> Cow<'_, str> {
     }
 }
 
-/// One compiled pattern retaining the authored spelling for edit contracts.
-pub struct OwnerGlob<'a> {
-    pub pattern: &'a str,
-    pub specificity: usize,
-    normalized: Cow<'a, str>,
+/// One compiled ownership pattern retaining the authored spelling for edit contracts.
+#[derive(Debug, Clone)]
+pub struct OwnerGlob {
+    pattern: String,
+    specificity: usize,
+    normalized: String,
     matcher: GlobSet,
 }
 
-impl<'a> OwnerGlob<'a> {
-    pub fn compile(pattern: &'a str) -> Result<Self, globset::Error> {
+impl OwnerGlob {
+    /// Compile one ownership glob, returning a diagnostic-ready error on malformed syntax.
+    pub fn compile(pattern: &str) -> Result<Self, globset::Error> {
         let trimmed = ownership_path(pattern);
         let literal_prefix = trimmed.find(['*', '?', '[', '{']).unwrap_or(trimmed.len());
         let glob = GlobBuilder::new(&trimmed)
@@ -82,74 +84,71 @@ impl<'a> OwnerGlob<'a> {
             .case_insensitive(false)
             .build()?;
         Ok(Self {
-            pattern,
+            pattern: pattern.to_owned(),
             specificity: literal_prefix * 1024 + trimmed.len(),
-            normalized: trimmed,
+            normalized: trimmed.into_owned(),
             matcher: GlobSetBuilder::new().add(glob).build()?,
         })
+    }
+
+    /// Authored glob spelling.
+    #[must_use]
+    pub fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    /// Specificity score (`literal_prefix * 1024 + length`).
+    #[must_use]
+    pub const fn specificity(&self) -> usize {
+        self.specificity
+    }
+
+    /// Whether this pattern matches a repository-relative path.
+    #[must_use]
+    pub fn is_match(&self, file: &str) -> bool {
+        let file = ownership_path(file);
+        self.normalized == file.as_ref() || self.matcher.is_match(file.as_ref())
     }
 }
 
 /// Each component contributes its most specific match, in entity key order.
-#[derive(Default)]
-pub struct OwnerGlobSet<'a> {
-    components: BTreeMap<&'a EntityKey, Vec<OwnerGlob<'a>>>,
-    pub diagnostics: Vec<Diagnostic>,
+#[derive(Debug, Clone, Default)]
+pub struct OwnerGlobSet {
+    components: BTreeMap<EntityKey, Vec<OwnerGlob>>,
 }
 
-impl<'a> OwnerGlobSet<'a> {
-    /// Compile independently so a rejected pattern cannot erase other owners.
-    #[must_use]
-    pub fn compile(graph: &'a Graph) -> Self {
-        let mut set = Self::default();
-        for key in graph
-            .entities
-            .keys()
-            .filter(|key| key.kind == EntityKind::Component)
-        {
-            for pattern in graph.owned_globs(key) {
-                match OwnerGlob::compile(pattern) {
-                    Ok(glob) => set.components.entry(key).or_default().push(glob),
-                    Err(error) => set.diagnostics.push(
-                        Diagnostic::new(
-                            Rule::SpecInvalidBind,
-                            format!("Invalid ownership glob `{pattern}` for {key}: {error}"),
-                        )
-                        .with_entity(key.clone())
-                        .with_loc(graph.code_loc(key, &CodeRef::Glob(GlobRef::new(pattern)))),
-                    ),
-                }
-            }
-        }
-        set
+impl OwnerGlobSet {
+    pub(crate) fn insert(&mut self, key: EntityKey, glob: OwnerGlob) {
+        self.components.entry(key).or_default().push(glob);
     }
 
-    fn best_matches(&self, file: &str) -> BTreeMap<&'a EntityKey, &OwnerGlob<'a>> {
+    fn best_in<'a>(globs: &'a [OwnerGlob], file: &str) -> Option<&'a OwnerGlob> {
+        globs
+            .iter()
+            .filter(|glob| glob.normalized == file || glob.matcher.is_match(file))
+            .max_by_key(|glob| glob.specificity)
+    }
+
+    fn best_matches(&self, file: &str) -> BTreeMap<&EntityKey, &OwnerGlob> {
         let file = ownership_path(file);
         self.components
             .iter()
-            .filter_map(|(&key, globs)| {
-                let best = globs
-                    .iter()
-                    .filter(|glob| glob.normalized == file || glob.matcher.is_match(file.as_ref()))
-                    .max_by_key(|glob| glob.specificity)?;
-                Some((key, best))
-            })
+            .filter_map(|(key, globs)| Some((key, Self::best_in(globs, file.as_ref())?)))
             .collect()
     }
 
-    /// Equal scores select the last declaration, as in the native contract.
+    /// Equal scores select the lexicographically last pattern (matching `owned_globs` order).
     #[must_use]
-    pub fn matches(&self, file: &str) -> BTreeMap<&'a EntityKey, &'a str> {
+    pub fn matches(&self, file: &str) -> BTreeMap<&EntityKey, &str> {
         self.best_matches(file)
             .into_iter()
-            .map(|(key, glob)| (key, glob.pattern))
+            .map(|(key, glob)| (key, glob.pattern()))
             .collect()
     }
 
     /// Most-specific matching component owners for `file`, matching native primary glob ownership.
     #[must_use]
-    pub fn primary_matches(&self, file: &str) -> BTreeSet<&'a EntityKey> {
+    pub fn primary_matches(&self, file: &str) -> BTreeSet<&EntityKey> {
         let matched = self.best_matches(file);
         let nearest = matched.values().map(|glob| glob.specificity).max();
         matched
@@ -157,5 +156,43 @@ impl<'a> OwnerGlobSet<'a> {
             .filter(|(_, glob)| Some(glob.specificity) == nearest)
             .map(|(key, _)| key)
             .collect()
+    }
+
+    /// Each matching component with its most-specific matching glob score.
+    #[must_use]
+    pub fn matching_specificity(&self, file: &str) -> BTreeMap<&EntityKey, usize> {
+        self.best_matches(file)
+            .into_iter()
+            .map(|(key, glob)| (key, glob.specificity))
+            .collect()
+    }
+
+    /// Most-specific matching compiled glob for one component, if any.
+    #[must_use]
+    pub fn matching_glob(&self, key: &EntityKey, file: &str) -> Option<&OwnerGlob> {
+        let file = ownership_path(file);
+        Self::best_in(self.components.get(key)?, file.as_ref())
+    }
+
+    /// Most-specific matching pattern for one component, if any.
+    #[must_use]
+    pub fn matching_pattern(&self, key: &EntityKey, file: &str) -> Option<&str> {
+        self.matching_glob(key, file).map(OwnerGlob::pattern)
+    }
+
+    /// Find the pre-compiled ownership glob for `(key, pattern)`, if present.
+    #[must_use]
+    pub fn find_glob(&self, key: &EntityKey, pattern: &str) -> Option<&OwnerGlob> {
+        self.components
+            .get(key)?
+            .iter()
+            .find(|glob| glob.pattern() == pattern)
+    }
+
+    /// Every compiled component glob in deterministic entity and sorted pattern order.
+    pub fn globs(&self) -> impl Iterator<Item = (&EntityKey, &OwnerGlob)> {
+        self.components
+            .iter()
+            .flat_map(|(key, globs)| globs.iter().map(move |glob| (key, glob)))
     }
 }

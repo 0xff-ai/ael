@@ -111,7 +111,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         ws,
         compile_errors: ws.compile_error_messages(),
         forbidden_origins: ws.graph.forbidden_component_origins(),
-        globs: OwnerGlobSet::compile(&ws.graph),
+        globs: ws.graph.owner_globs(),
         corpus_status: map.corpus_status,
         pins: read_pins(root),
     };
@@ -241,7 +241,7 @@ struct SnapshotProjection<'a> {
     ws: &'a Workspace,
     compile_errors: Vec<String>,
     forbidden_origins: ForbiddenOrigins,
-    globs: OwnerGlobSet<'a>,
+    globs: &'a OwnerGlobSet,
     corpus_status: CorpusStatus,
     /// `None` when `.ael/ael.pins` is absent, unreadable, or of an unsupported scheme.
     pins: Option<Pinfile>,
@@ -266,7 +266,6 @@ impl SnapshotProjection<'_> {
     fn check_report(&self) -> CheckReport {
         let ws = self.ws;
         let mut raw: Vec<Diagnostic> = ws.graph.diagnostics.clone();
-        raw.extend_from_slice(&self.globs.diagnostics);
         let change_report = ws.apply_waivers(&mut raw);
         let diagnostics = ws.graph.enrich_diagnostics(&raw);
         let total_verifiers = ws

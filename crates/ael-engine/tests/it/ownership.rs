@@ -9,6 +9,7 @@ use ael_model::{
     CodeRef, ContractNoteCode, Entity, FileRef, GlobRef, ImplBinding, OwnerClaim, OwnershipOutcome,
     Rule, SymbolRef,
 };
+use ael_testkit::TestRepo;
 use serde_json::json;
 
 use crate::index_config::contracts;
@@ -601,4 +602,70 @@ ael.Component("cli") { title = "Cli", statement = "Cli.", binds = [impl.Bind {co
     );
     repo.write("src/special.ts", "export const special = 1;");
     assert!(!message().contains("component.core"));
+}
+
+#[test]
+fn malformed_ownership_glob_emits_invalid_bind_with_spec_source_loc() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("ownership/malformed_glob", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+ael.Component("core") {
+    title = "Core", statement = "Core."
+    binds = [impl.Bind {
+        code = [impl.Glob("src/[")]
+    }]
+}
+"#,
+        )
+        .write("src/lib.rs", "export const core = 1;\n");
+    let mut engine = open_engine(&repo);
+    let report = engine.check(&accepted_opts()).unwrap();
+    let diag = report
+        .diagnostics()
+        .iter()
+        .find(|diag| diag.rule == Rule::SpecInvalidBind)
+        .unwrap_or_else(|| panic!("missing spec/invalid-bind: {report:?}"));
+    assert!(diag.message.contains("src/["), "{}", diag.message);
+    let loc = diag.loc.as_ref().expect("malformed glob source location");
+    assert_eq!(loc.file.to_string_lossy(), ".ael/system.k");
+    assert_eq!(loc.line, 6);
+}
+
+#[test]
+fn bracketed_literal_glob_agrees_between_contract_and_check() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("ownership/bracketed_glob", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+ael.Component("web") {
+    title = "Web", statement = "Web pages."
+    binds = [impl.Bind {code = [impl.Glob("app/users/[id]/page.ts")]}]
+}
+"#,
+        )
+        .write("app/users/[id]/page.ts", "export const page = 1;\n");
+    let mut engine = open_engine(&repo);
+    let report = engine.check(&accepted_opts()).unwrap();
+    assert!(
+        report
+            .diagnostics()
+            .iter()
+            .all(|d| d.rule != Rule::BindBrokenAnchor),
+        "unexpected bind/broken-anchor: {:?}",
+        report.diagnostics()
+    );
+    let contract = engine
+        .edit_contracts(&["app/users/[id]/page.ts".to_owned()])
+        .unwrap();
+    let item = match contract.items.as_slice() {
+        [ael_engine::EditContractItem::Ok { contract, .. }] => contract,
+        other => panic!("expected contract, got {other:?}"),
+    };
+    assert_eq!(item.owners.len(), 1);
+    assert_eq!(item.owners[0].entity, "component.web");
 }

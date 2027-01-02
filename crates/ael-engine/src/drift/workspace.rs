@@ -16,7 +16,6 @@ use ael_model::{
 use anyhow::Result;
 
 use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
-use crate::drift::anchors::governing_decision;
 use crate::drift::git_drift::RevisionPins;
 use crate::drift::pin::SignatureGroups;
 use crate::drift::pipeline::ChangeEvidence;
@@ -322,7 +321,7 @@ impl ForbiddenBoundary {
             .chain(per.iter().filter(|key| key.kind == EntityKind::Decision))
             .collect();
         keys.into_iter()
-            .filter_map(|key| governing_decision(graph, key))
+            .filter_map(|key| GoverningDecision::from_entity(graph.entities.get(key)?))
             .collect()
     }
 }

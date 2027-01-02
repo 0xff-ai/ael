@@ -9,11 +9,12 @@ use std::sync::{Arc, OnceLock};
 
 use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
 use ael_ast::{
-    ByteSpan, CompiledGlobSet, IgnoreFilter, ImportFlags, RepoFiles, RepoPath,
-    ResolvedImportTarget, SymbolIndex, SymbolSpan, glob_specificity, normalize_repo_path,
+    ByteSpan, IgnoreFilter, ImportFlags, RepoFiles, RepoPath, ResolvedImportTarget, SymbolIndex,
+    SymbolSpan, normalize_repo_path,
 };
 #[cfg(any(test, feature = "test-support"))]
 use ael_model::EdgeRel;
+use ael_model::paths::OwnerGlobSet;
 use ael_model::views::contract::{FileBindings, SymbolBindings};
 use ael_model::{
     CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, PinnedEntity, SymbolRef, VerifierRef,
@@ -119,17 +120,11 @@ impl ImportPrecedence {
 /// Static empty file scope used when a component declares no ownership files.
 pub(crate) static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 
-fn insert_scope(map: &mut BTreeMap<EntityKey, usize>, key: EntityKey, spec: usize) {
-    map.entry(key)
-        .and_modify(|existing| *existing = (*existing).max(spec))
-        .or_insert(spec);
-}
-
 /// Ownership tables depend on the graph and production paths. Source edits that preserve
 /// those paths only need to resolve the concrete symbol anchors again.
 #[derive(Debug, Clone)]
 pub(crate) struct ComponentOwnership {
-    globs: Vec<(EntityKey, usize, CompiledGlobSet)>,
+    owner_globs: OwnerGlobSet,
     scopes: BTreeMap<String, BTreeMap<EntityKey, usize>>,
     /// Normalized paths explicitly claimed through a component's `impl.File(...)`.
     file_claims: BTreeMap<String, BTreeSet<EntityKey>>,
@@ -147,18 +142,11 @@ impl ComponentOwnership {
             .keys()
             .filter(|key| key.kind == EntityKind::Component)
             .collect();
-        let globs: Vec<_> = components
-            .iter()
-            .flat_map(|&key| {
-                graph.owned_globs(key).into_iter().map(move |pattern| {
-                    (
-                        key.clone(),
-                        glob_specificity(pattern),
-                        CompiledGlobSet::compile(&[pattern.to_owned()]),
-                    )
-                })
-            })
-            .collect();
+        let owner_globs = graph.owner_globs().clone();
+        let parsed_files: Vec<&str> = index.parsed_files().collect();
+        let all_globs_match = owner_globs
+            .globs()
+            .all(|(_, glob)| parsed_files.iter().any(|file| glob.is_match(file)));
         let declares_ownership: BTreeSet<EntityKey> = components
             .iter()
             .filter(|&&key| {
@@ -184,41 +172,35 @@ impl ComponentOwnership {
             }
         }
 
-        let mut matched = vec![false; globs.len()];
         let mut scopes = BTreeMap::new();
-        for file in index.parsed_files() {
+        for file in &parsed_files {
             let mut owners = BTreeMap::new();
-            for (position, (key, specificity, glob)) in globs.iter().enumerate() {
-                if glob.is_match(file) {
-                    matched[position] = true;
-                    direct_files
-                        .entry(key.clone())
-                        .or_default()
-                        .insert(file.to_owned());
-                    insert_scope(&mut owners, key.clone(), *specificity);
-                }
+            for (key, specificity) in owner_globs.matching_specificity(file) {
+                direct_files
+                    .entry(key.clone())
+                    .or_default()
+                    .insert((*file).to_owned());
+                owners.insert(key.clone(), specificity);
             }
-            scopes.insert(file.to_owned(), owners);
+            scopes.insert((*file).to_owned(), owners);
         }
 
         Self {
-            globs,
+            owner_globs,
             scopes,
             file_claims,
             direct_files,
             declares_ownership,
-            all_globs_match: matched.into_iter().all(|matched| matched),
+            all_globs_match,
         }
     }
 
     fn glob_scopes(&self, path: &str) -> BTreeMap<EntityKey, usize> {
-        let mut scopes = BTreeMap::new();
-        for (key, specificity, glob) in &self.globs {
-            if glob.is_match(path) {
-                insert_scope(&mut scopes, key.clone(), *specificity);
-            }
-        }
-        scopes
+        self.owner_globs
+            .matching_specificity(path)
+            .into_iter()
+            .map(|(key, specificity)| (key.clone(), specificity))
+            .collect()
     }
 
     fn direct_files(&self, key: &EntityKey) -> &BTreeSet<String> {
@@ -703,15 +685,9 @@ impl<'a> BoundWorkspace<'a> {
     fn owned_globs_match_repo(&self) -> bool {
         let files = self.repo_files();
         self.graph
-            .entities
-            .keys()
-            .filter(|key| key.kind == EntityKind::Component)
-            .all(|key| {
-                self.graph
-                    .owned_globs(key)
-                    .iter()
-                    .all(|pattern| files.any_match(pattern))
-            })
+            .owner_globs()
+            .globs()
+            .all(|(_, glob)| files.paths().any(|path| glob.is_match(path)))
     }
 
     /// Construct a [`GitRepo`] handle when this workspace has a backing repository root.
@@ -868,7 +844,18 @@ impl<'a> BoundWorkspace<'a> {
                         exists_in_repo: !crate::drift::is_missing_repo_file(self, &file.path),
                     },
                     CodeRef::Glob(glob) => ResolvedCodeAnchor::Glob {
-                        matches_repo: self.repo_files().any_match(&glob.pattern),
+                        matches_repo: self
+                            .graph
+                            .owner_globs()
+                            .find_glob(entity_key, &glob.pattern)
+                            .map_or_else(
+                                || self.repo_files().any_match(&glob.pattern),
+                                |compiled| {
+                                    self.repo_files()
+                                        .paths()
+                                        .any(|path| compiled.is_match(path))
+                                },
+                            ),
                     },
                     CodeRef::Package(_) => ResolvedCodeAnchor::Package,
                 };
