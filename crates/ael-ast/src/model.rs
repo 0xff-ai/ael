@@ -1102,7 +1102,7 @@ fn matches_name_suffix(name: &str, qualified: &str, dot_alias: bool, candidate: 
 // A literal dot inside a canonical component is not a separator.
 fn eq_with_dot_alias(canonical: &str, candidate: &str) -> bool {
     let mut parts = canonical.split("::");
-    let Some(rest) = candidate.strip_prefix(parts.next().unwrap()) else {
+    let Some(rest) = parts.next().and_then(|first| candidate.strip_prefix(first)) else {
         return false;
     };
     parts.try_fold(rest, |rest, part| {

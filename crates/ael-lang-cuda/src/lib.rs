@@ -71,7 +71,7 @@ static QUERY: LazyLock<Query> =
 
 /// Experimental CUDA function and label adapter for `.cu` and `.cuh` files.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CudaLang;
+struct CudaLang;
 
 fn function_name(mut decl: Node<'_>) -> Option<Node<'_>> {
     while matches!(decl.kind(), "pointer_declarator" | "reference_declarator") {
@@ -179,8 +179,8 @@ fn extract(
                 let signature = if node.kind() == "function_definition" {
                     header.brace_or_semi_signature(source, node.body())
                 } else {
-                    let first = node.child_by_field_name("declarator").unwrap();
-                    Some(declarator_signature(source, header, first, d))
+                    node.child_by_field_name("declarator")
+                        .map(|first| declarator_signature(source, header, first, d))
                 };
                 let test_named = name.starts_with("test_") || name.starts_with("bench_");
                 out.push_decl(

@@ -16,7 +16,7 @@ use smol_str::SmolStr;
 use tree_sitter::{Node, Tree};
 
 mod mix;
-pub use mix::{MIX_MODEL_ID, MixData, MixManifest, MixModel};
+use mix::{MIX_MODEL_ID, MixModel};
 
 pub const ID: core::LanguageId = core::LanguageId::new("elixir");
 
@@ -60,7 +60,7 @@ pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
 
 /// Experimental Elixir language adapter for `.ex` and `.exs` files.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct ElixirLang;
+struct ElixirLang;
 
 fn is_elixir_test_path(path: &str) -> bool {
     let norm = ael_ast::normalize_repo_path(path);
@@ -188,7 +188,11 @@ impl core::Language for ElixirLang {
         .with_resolved_package(external_pkg.map(SmolStr::from));
         if !files.is_empty() {
             let prefix = dir_of(&span.file);
-            files.sort_by_key(|f| (usize::from(dir_of(f) != prefix), f.clone()));
+            files.sort_by(|a, b| {
+                (dir_of(a) != prefix)
+                    .cmp(&(dir_of(b) != prefix))
+                    .then_with(|| a.cmp(b))
+            });
         }
         ImportResolution::files_or_external(files, external).into()
     }
@@ -578,6 +582,7 @@ impl<'a> Extractor<'a> {
         };
         let clause_span = LineSpan::from_node(node);
         let sig = header_signature(node, self.source);
+        let new_idx = self.out.spans_mut().len();
         self.out.push_decl(
             DeclSpec::new(node, DeclKind::Function, name)
                 .module_path(mod_path)
@@ -585,9 +590,9 @@ impl<'a> Extractor<'a> {
                 .role(self.role)
                 .signature(sig),
         );
-        let new_idx = self.out.spans_mut().len() - 1;
-        if let Some(&first_idx) = self.functions.get(&key) {
-            let new_span = self.out.spans_mut().pop().unwrap();
+        if let Some(&first_idx) = self.functions.get(&key)
+            && let Some(new_span) = self.out.spans_mut().pop()
+        {
             let contiguous = !self.out.spans_mut()[first_idx + 1..]
                 .iter()
                 .any(|s| s.as_decl().is_some());

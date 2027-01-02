@@ -487,7 +487,9 @@ impl std::fmt::Debug for LoweringCache {
 
 impl Default for LoweringCache {
     fn default() -> Self {
-        Self::with_capacity(const { NonZeroUsize::new(8192).unwrap() })
+        Self::with_capacity(
+            const { NonZeroUsize::new(8192).expect("non-zero default cache capacity") },
+        )
     }
 }
 
@@ -499,7 +501,8 @@ impl LoweringCache {
         } else {
             1
         };
-        let per_shard = NonZeroUsize::new(capacity.get().div_ceil(shard_count)).unwrap();
+        let per_shard =
+            NonZeroUsize::new(capacity.get().div_ceil(shard_count)).unwrap_or(NonZeroUsize::MIN);
         let shards = (0..shard_count)
             .map(|_| parking_lot::Mutex::new(clru::CLruCache::new(per_shard)))
             .collect();
@@ -528,13 +531,13 @@ impl LoweringCache {
         guard.put(key, value);
     }
 
-    pub(crate) fn lower<B: AsRef<[u8]>>(
+    pub(crate) fn lower<B: AsRef<[u8]>, E>(
         &self,
         registry: &'static Registry,
         path: &RepoPath,
         id: Option<ContentId>,
-        read: impl FnOnce() -> Result<B>,
-    ) -> Result<Option<ParsedFile>> {
+        read: impl FnOnce() -> std::result::Result<B, E>,
+    ) -> std::result::Result<Option<ParsedFile>, E> {
         let Some(meta) = registry.language_for_path(path.as_ref()) else {
             return Ok(None);
         };

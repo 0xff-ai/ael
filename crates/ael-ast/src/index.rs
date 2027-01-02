@@ -3,11 +3,12 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use crate::{PARALLEL_THRESHOLD, maybe_par_map};
 use anyhow::{Context, Result};
 use itertools::Itertools;
+use parking_lot::Mutex;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -195,8 +196,17 @@ struct PendingProbes(Mutex<BTreeSet<String>>);
 
 impl Clone for PendingProbes {
     fn clone(&self) -> Self {
-        Self(Mutex::new(self.0.lock().unwrap().clone()))
+        Self(Mutex::new(self.0.lock().clone()))
     }
+}
+
+#[derive(Clone, Copy, Default)]
+enum BatchInvalidation {
+    #[default]
+    Immediate,
+    Deferred {
+        production_dirty: bool,
+    },
 }
 
 /// Production symbols plus test/verifier symbols across both roles.
@@ -217,8 +227,7 @@ pub struct SymbolIndex {
     exclude: IgnoreFilter,
     probes: BTreeMap<String, ProbeStatus>,
     pending_probes: Option<PendingProbes>,
-    batching: bool,
-    production_dirty: bool,
+    invalidation: BatchInvalidation,
     source_issues: Vec<LowerIssue>,
     input_digests: BTreeMap<String, blake3::Hash>,
     verification: FileItems<SymbolSpan>,
@@ -244,7 +253,7 @@ impl SymbolIndex {
             return ProbeStatus::Enumerated;
         }
         if let Some(pending) = &self.pending_probes {
-            pending.0.lock().unwrap().insert(path.to_owned());
+            pending.0.lock().insert(path.to_owned());
         }
         let fallback = if self.pending_probes.is_some() {
             ProbeStatus::Unavailable
@@ -260,7 +269,12 @@ impl SymbolIndex {
 
     pub fn new(registry: &'static Registry) -> Self {
         let ids = registry.languages().map(|meta| meta.id).collect();
-        Self::empty(registry, registry.select_languages(ids).unwrap())
+        Self::empty(
+            registry,
+            registry
+                .select_languages(ids)
+                .expect("registered languages must form a valid catalog"),
+        )
     }
 
     fn empty(registry: &'static Registry, enabled_languages: EnabledLanguages) -> Self {
@@ -279,8 +293,7 @@ impl SymbolIndex {
             exclude: Default::default(),
             probes: Default::default(),
             pending_probes: None,
-            batching: false,
-            production_dirty: false,
+            invalidation: BatchInvalidation::Immediate,
             source_issues: Vec::new(),
             input_digests: Default::default(),
             spans: Default::default(),
@@ -455,7 +468,7 @@ impl SymbolIndex {
         let source = DirSource::with_schema(repo_root, registry.schema().clone());
         let mut index = Self::checkout(source.workspace_root(), config, registry);
         // Keep readable search roots even if another root cannot be inspected.
-        index.missing_source_roots = Self::missing_directories(&index.source_roots, |root| {
+        let Ok(missing) = Self::missing_directories(&index.source_roots, |root| {
             Ok::<_, std::convert::Infallible>(source.dir_exists(root).unwrap_or_else(|error| {
                 index.source_issues.push(LowerIssue {
                     file: root.clone(),
@@ -463,8 +476,8 @@ impl SymbolIndex {
                 });
                 false
             }))
-        })
-        .unwrap();
+        });
+        index.missing_source_roots = missing;
         if let Err(error) = index.load_inputs(&source, None) {
             index.record_source_error(repo_root, &error);
         }
@@ -533,7 +546,7 @@ impl SymbolIndex {
         let checked_pending = self
             .pending_probes
             .as_ref()
-            .map(|pending| pending.0.lock().unwrap().clone())
+            .map(|pending| pending.0.lock().clone())
             .unwrap_or_default();
         let mut paths = checked_pending.clone();
         let file_candidates = |spans: &Arc<[SymbolSpan]>| {
@@ -597,11 +610,7 @@ impl SymbolIndex {
             if let Some(pending) = &this.pending_probes
                 && !checked.is_empty()
             {
-                pending
-                    .0
-                    .lock()
-                    .unwrap()
-                    .retain(|path| !checked.contains(path));
+                pending.0.lock().retain(|path| !checked.contains(path));
             }
             return false;
         }
@@ -627,14 +636,13 @@ impl SymbolIndex {
             .filter(|u| !self.exclude.is_ignored(&u.path))
             .map(|u| (RepoPath::manifest_key(&u.path), &u.bytes))
             .collect();
-        let bases = discover_model_closure(
+        let Ok(bases) = discover_model_closure(
             self.enabled_models(),
             inputs.keys(),
             |id, path| self.models.matches(id, path),
             |id, path, bytes| self.models.references(id, path, bytes),
             |p| Ok::<_, std::convert::Infallible>(inputs[p].clone()),
-        )
-        .unwrap();
+        );
         let prepare = |update: &FileUpdate| {
             if self.exclude.is_ignored(&update.path) {
                 return None;
@@ -990,9 +998,12 @@ impl SymbolIndex {
         }
         let path = RepoPath::new(&path);
         let lowered = match cache {
-            Some(cache) => cache
-                .lower(self.registry, &path, None, || Ok(bytes))
-                .expect("in-memory update"),
+            Some(cache) => {
+                let Ok(lowered) = cache.lower(self.registry, &path, None, || {
+                    Ok::<_, std::convert::Infallible>(bytes)
+                });
+                lowered
+            }
             None => self.registry.lower(&path, bytes),
         };
         match lowered {
@@ -1028,9 +1039,12 @@ impl SymbolIndex {
     }
 
     fn production_files_changed(&mut self) {
-        if self.batching {
-            self.production_dirty = true;
-            return;
+        match &mut self.invalidation {
+            BatchInvalidation::Deferred { production_dirty } => {
+                *production_dirty = true;
+                return;
+            }
+            BatchInvalidation::Immediate => {}
         }
         for (&lang_id, slot) in &mut self.slots {
             if self
@@ -1091,7 +1105,9 @@ impl SymbolIndex {
 
     fn publish(&mut self, inputs: impl IntoIterator<Item = PreparedInput>) {
         let mut refresh = false;
-        self.batching = true;
+        self.invalidation = BatchInvalidation::Deferred {
+            production_dirty: false,
+        };
         for input in inputs {
             match input {
                 PreparedInput::Unclassified(path, digest) => {
@@ -1131,9 +1147,14 @@ impl SymbolIndex {
         if refresh {
             self.refresh_roles();
         }
-        self.batching = false;
-        if std::mem::take(&mut self.production_dirty) {
-            self.production_files_changed();
+        match std::mem::replace(&mut self.invalidation, BatchInvalidation::Immediate) {
+            BatchInvalidation::Deferred {
+                production_dirty: true,
+            } => self.production_files_changed(),
+            BatchInvalidation::Immediate
+            | BatchInvalidation::Deferred {
+                production_dirty: false,
+            } => {}
         }
     }
 
@@ -1173,8 +1194,9 @@ impl SymbolIndex {
             })
             .collect();
         for (file, role) in changes {
-            let source = self.sources.remove(&file).unwrap();
-            self.install(source, role);
+            if let Some(source) = self.sources.remove(&file) {
+                self.install(source, role);
+            }
         }
     }
 
@@ -1466,7 +1488,9 @@ impl SymbolIndex {
     pub fn file_named_imports<'a>(&'a self, file: &str) -> Vec<NamedImport<'a>> {
         let mut imports = Vec::new();
         for span in self.file_imports(file) {
-            let import = span.import_ref().unwrap();
+            let Some(import) = span.import_ref() else {
+                continue;
+            };
             let module = import
                 .named_module
                 .as_ref()
@@ -1579,7 +1603,7 @@ impl<'a> FilesView<'a> {
     /// to files with the requested basename, including verification-only providers.
     pub fn files_with_suffix(&self, suffix: &str) -> Vec<String> {
         fn basename(path: &str) -> &str {
-            path.rsplit('/').next().unwrap()
+            manifest_parts(path).1
         }
         let files = self.0.by_basename.get_or_init(|| {
             self.0

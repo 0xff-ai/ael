@@ -74,7 +74,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for Java compilation units.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct JavaLang;
+struct JavaLang;
 
 fn extract(
     path: &Path,
@@ -297,7 +297,9 @@ impl core::Language for JavaLang {
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        let request = import.data::<JavaImport>().unwrap();
+        let Some(request) = import.data::<JavaImport>() else {
+            return ResolutionOutcome::default();
+        };
         let path = import.specifier.as_str();
         let targets = match (request.is_static, path.rsplit_once('.')) {
             (true, Some((owner, _))) => vec![Target::Type(canonical(owner))],
@@ -335,12 +337,12 @@ impl core::Language for JavaLang {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Target {
+enum Target {
     Type(String),
     Package(String),
 }
 
-pub(crate) fn targets(spans: &[SymbolSpan]) -> Vec<Target> {
+fn targets(spans: &[SymbolSpan]) -> Vec<Target> {
     let mut keys = Vec::new();
     for span in spans.iter().filter(|s| s.kind().is_type()) {
         if keys.is_empty() {
@@ -363,10 +365,15 @@ impl JavaCxExt for core::ResolveCx<'_, JavaLang> {
         let path = canonical(path);
         for target in &resolution.files {
             // A package can have different lengths across providers of the same dotted path.
-            let Target::Package(package) = &self.file_data(&target.file).unwrap()[0] else {
-                unreachable!()
+            let Some(Target::Package(package)) =
+                self.file_data(&target.file).and_then(|data| data.first())
+            else {
+                continue;
             };
-            let qualified = path.strip_prefix(package).unwrap().trim_start_matches("::");
+            let Some(rest) = path.strip_prefix(package) else {
+                continue;
+            };
+            let qualified = rest.trim_start_matches("::");
             resolution
                 .names
                 .insert(target.file.clone(), [qualified.to_owned()].into());

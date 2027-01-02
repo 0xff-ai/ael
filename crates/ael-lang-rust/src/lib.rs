@@ -12,7 +12,7 @@ use ael_ast::model::{
     DeclKind, ImportBinding, ImportDestination, ImportRef, ImportResolution, SymbolSpan,
 };
 use ael_ast::query::{
-    ChildCursor, DeclSpec, NodeExt, SpanBuilder, hash_token, normalize_whitespace,
+    ChildCursor, DeclSpec, NodeExt, SpanBuilder, Visibility, hash_token, normalize_whitespace,
     path_module_parts, qualify,
 };
 
@@ -25,8 +25,7 @@ use ael_ast::{
     paths::enclosing_dirs,
     resolve::{ResolutionIssue, ResolutionOutcome, Role},
 };
-pub use cargo::{CARGO_MODEL_ID, CargoModel};
-pub(crate) use cargo::{CargoDepKind, CargoDepTarget, CargoPackageDecl};
+use cargo::{CARGO_MODEL_ID, CargoDepKind, CargoDepTarget, CargoModel, CargoPackageDecl};
 
 pub const ID: core::LanguageId = core::LanguageId::new("rust");
 pub static META: LanguageMeta = LanguageMeta {
@@ -141,7 +140,7 @@ static RUST_KINDS: LazyLock<RustKindIds> =
 
 /// Tree-sitter language adapter for Rust (`*.rs`).
 #[derive(Debug, Default, Clone, Copy)]
-pub struct RustLang;
+struct RustLang;
 
 fn core_import(path: &str, inline: bool) -> ImportRef {
     let mut import = ImportRef::simple(ID, path);
@@ -154,7 +153,7 @@ fn core_import(path: &str, inline: bool) -> ImportRef {
             .with_named_module(module)
             .with_named_symbols([symbol]);
     }
-    let leaf = match path.rsplit("::").next().unwrap() {
+    let leaf = match path.rsplit("::").next().unwrap_or(path) {
         "*" => None,
         last => Some(smol_str::SmolStr::new(last)),
     };
@@ -229,22 +228,15 @@ fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum RustVisibility {
-    Private,
-    Restricted,
-    Public,
-}
-
-fn rust_visibility(node: Node<'_>, source: &str, vis_kind: u16) -> RustVisibility {
+fn rust_visibility(node: Node<'_>, source: &str, vis_kind: u16) -> Visibility {
     match node
         .child_iter()
         .find(|child| child.kind_id() == vis_kind)
         .map(|vis| vis.text(source).trim())
     {
-        Some("pub") => RustVisibility::Public,
-        Some(text) if text.starts_with("pub") => RustVisibility::Restricted,
-        _ => RustVisibility::Private,
+        Some("pub") => Visibility::Public,
+        Some(text) if text.starts_with("pub") => Visibility::Restricted,
+        _ => Visibility::Private,
     }
 }
 
@@ -264,8 +256,8 @@ fn extract(
         module_path: Rc<str>,
         enclosing_type: Option<Rc<str>>,
         in_cfg_test: bool,
-        module_visibility: RustVisibility,
-        trait_visibility: Option<RustVisibility>,
+        module_visibility: Visibility,
+        trait_visibility: Option<Visibility>,
         attrs: PendingAttrs,
     }
 
@@ -281,7 +273,7 @@ fn extract(
                 module_path,
                 enclosing_type,
                 in_cfg_test,
-                module_visibility: RustVisibility::Public,
+                module_visibility: Visibility::Public,
                 trait_visibility: None,
                 attrs: PendingAttrs::default(),
             }
@@ -327,8 +319,8 @@ fn extract(
 
         if kind_id == ids.use_declaration {
             if let Some(arg) = node.child_by_field_name("argument") {
-                let is_reexport = rust_visibility(node, source, ids.visibility_modifier)
-                    != RustVisibility::Private;
+                let is_reexport =
+                    rust_visibility(node, source, ids.visibility_modifier) != Visibility::Private;
                 for imp in rust_imports_detailed(arg, source) {
                     out.push_import_in(
                         imp.node,
@@ -359,7 +351,7 @@ fn extract(
                         nested.clone(),
                         name,
                         nested.clone(),
-                        !item_cfg_test && vis == RustVisibility::Public,
+                        !item_cfg_test && vis == Visibility::Public,
                         item_role,
                     );
                     let next_enclosing = frame.enclosing_type.clone();
@@ -406,8 +398,8 @@ fn extract(
                     DeclSpec::new(node, DeclKind::Trait, name)
                         .qualified(name.to_owned())
                         .module_path(frame.module_path.to_string())
-                        .public(!item_cfg_test && vis == RustVisibility::Public)
-                        .restricted(vis == RustVisibility::Restricted)
+                        .public(!item_cfg_test && vis == Visibility::Public)
+                        .restricted(vis == Visibility::Restricted)
                         .role(item_role)
                         .signature(rust_signature(node, source)),
                 );
@@ -453,8 +445,8 @@ fn extract(
             DeclSpec::new(node, kind, name)
                 .qualified(qualified)
                 .module_path(frame.module_path.to_string())
-                .public(!item_cfg_test && vis == RustVisibility::Public)
-                .restricted(vis == RustVisibility::Restricted)
+                .public(!item_cfg_test && vis == Visibility::Public)
+                .restricted(vis == Visibility::Restricted)
                 .role(role)
                 .test_entry(is_test)
                 .signature(rust_signature(node, source)),
@@ -1030,7 +1022,7 @@ fn by_value_mut_bindings(params: Node<'_>) -> Vec<(usize, usize)> {
 
 fn is_non_code_rust_macro(node: Node<'_>, src: &str) -> bool {
     node.field_str("macro", src)
-        .is_some_and(|path| is_non_code_macro_name(path.rsplit("::").next().unwrap().trim()))
+        .is_some_and(|path| is_non_code_macro_name(path.rsplit("::").next().unwrap_or(path).trim()))
 }
 
 fn is_non_code_macro_name(name: &str) -> bool {
@@ -1427,7 +1419,7 @@ struct RustBindingEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RustFileRouting {
+struct RustFileRouting {
     file_module: String,
     file_idents: BTreeSet<String>,
     root_mod_decls: BTreeSet<String>,
@@ -1529,15 +1521,18 @@ impl RustCrates {
             let Some(pkg) = &manifest.package else {
                 continue;
             };
-            let default = ael_ast::normalize_rel_path(dir, "src/lib.rs").unwrap();
+            let Some(default) = ael_ast::normalize_rel_path(dir, "src/lib.rs") else {
+                continue;
+            };
             let file = pkg.lib_path.as_ref().unwrap_or(&default);
             if !index.has_slot_file(file) {
                 continue;
             }
             let module = rust_module(Path::new(file));
             let root = logical_rust_module_key(&module);
-            if file != &default {
-                let parent = Path::new(file).parent().unwrap();
+            if file != &default
+                && let Some(parent) = Path::new(file).parent()
+            {
                 let prefix = if parent.as_os_str().is_empty() {
                     String::new()
                 } else {
@@ -1549,7 +1544,10 @@ impl RustCrates {
         }
         // Preserve directory-based discovery for sources without a usable package declaration.
         for (fallback, root) in &index.routing().crate_roots {
-            let dir = root.strip_suffix("::src").unwrap().replace("::", "/");
+            let Some(prefix) = root.strip_suffix("::src") else {
+                continue;
+            };
+            let dir = prefix.replace("::", "/");
             if index
                 .models
                 .get::<CargoModel>()
@@ -1653,7 +1651,7 @@ impl RustFileRouting {
     }
 }
 #[derive(Clone, Default)]
-pub struct RustState {
+struct RustState {
     routing: OnceLock<std::sync::Arc<RustRouting>>,
     rust_crates: OnceLock<RustCrates>,
 }
@@ -1702,7 +1700,9 @@ impl RustCxExt for ResolveCx<'_, RustLang> {
             && let Some(entry) = &pkg.lib_path
             && let Some(root) = self.rust_crates().by_dir.get(dir)
             && self.rust_crates().custom.contains_key(root)
-            && Path::new(file).starts_with(Path::new(entry).parent().unwrap())
+            && Path::new(entry)
+                .parent()
+                .is_some_and(|parent| Path::new(file).starts_with(parent))
             && RustTargetScope::for_file(file) != RustTargetScope::Bin
         {
             return root;

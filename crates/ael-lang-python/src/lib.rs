@@ -19,7 +19,7 @@ use ael_ast::resolve::{ResolutionOutcome, Role};
 
 mod pyproject;
 mod stdlib;
-pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
+use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
 
 pub const ID: core::LanguageId = core::LanguageId::new("python");
 
@@ -72,7 +72,7 @@ pub static META: LanguageMeta = LanguageMeta {
 };
 
 #[derive(Clone, Default)]
-pub struct PythonState {
+struct PythonState {
     python_candidates: OnceLock<BTreeMap<String, Vec<String>>>,
     python_providers: OnceLock<BTreeMap<String, BTreeSet<(String, String)>>>,
 }
@@ -115,7 +115,9 @@ impl core::Language for PythonLang {
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        let target = import.data::<PythonImport>().unwrap();
+        let Some(target) = import.data::<PythonImport>() else {
+            return ResolutionOutcome::default();
+        };
         cx.resolve_import(&span.file, target, span).into()
     }
 
@@ -223,7 +225,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for Python (`*.py`).
 #[derive(Debug, Default, Clone, Copy)]
-pub struct PythonLang;
+struct PythonLang;
 
 fn extract(
     path: &Path,
@@ -603,7 +605,7 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PythonModule {
+struct PythonModule {
     bindings: Vec<PythonBinding>,
     all: Option<BTreeSet<String>>,
     /// Attribute paths read from imported local names: `cli.AppGroup()` records `["AppGroup"]`
@@ -776,7 +778,7 @@ fn guard_binding(
                     let source = import_name(item).text(src);
                     let local = item
                         .field_str("alias", src)
-                        .unwrap_or_else(|| source.split('.').next().unwrap());
+                        .unwrap_or_else(|| source.split('.').next().unwrap_or(source));
                     if local == name {
                         // A conditional import cannot establish a binding outside its block.
                         let dominates = node.parent().is_some_and(|block| {
@@ -879,7 +881,9 @@ impl PythonModule {
             }
             let alias = child.field_str("alias", src);
             let mut parts = path.split('/');
-            let root = parts.next().unwrap();
+            let Some(root) = parts.next() else {
+                continue;
+            };
             let local = alias.unwrap_or(root);
             let through = if alias.is_some() {
                 vec![]
@@ -1400,12 +1404,14 @@ impl PythonResolver<'_> {
         if let Some(cached) = self.cache.get(&key) {
             return cached.clone();
         }
+        let Some(module) = self.index.file_data(file) else {
+            return PythonTargets::default();
+        };
         let cuts = self.cycle_cuts;
         if !self.active.insert(key.clone()) {
             self.cycle_cuts += 1;
             return PythonTargets::default();
         }
-        let module = self.index.file_data(file).unwrap();
         let mut hits = PythonTargets::default();
         match &key.selection {
             Selection::Named(name, lookup) => {
@@ -1491,8 +1497,8 @@ impl PythonResolver<'_> {
             if binding.name == "*"
                 && let Some(import) = &binding.source
                 && let Some((source, _)) = self.index.find_module(file, import, None)
+                && let Some(source_module) = self.index.file_data(&source)
             {
-                let source_module = self.index.file_data(&source).unwrap();
                 if !source_module.exports(name) {
                     continue;
                 }
@@ -1545,12 +1551,16 @@ impl PythonResolver<'_> {
             if !visited.insert(file.clone()) {
                 continue;
             }
-            for binding in &self.index.file_data(&file).unwrap().bindings {
+            let Some(module) = self.index.file_data(&file) else {
+                continue;
+            };
+            for binding in &module.bindings {
                 if binding.name == "*" {
                     if let Some(import) = &binding.source
                         && let Some((source, _)) = self.index.find_module(&file, import, None)
+                        && let Some(source_module) = self.index.file_data(&source)
                     {
-                        if let Some(all) = &self.index.file_data(&source).unwrap().all {
+                        if let Some(all) = &source_module.all {
                             names.extend(
                                 all.iter()
                                     .filter(|name| !public_only || !name.starts_with('_'))
@@ -1722,7 +1732,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
                     .strip_suffix("/__init__.py")
                     .or_else(|| file.strip_suffix(".py"))
                     .unwrap_or(file);
-                let name = module.rsplit('/').next().unwrap();
+                let name = module.rsplit('/').next().unwrap_or(module);
                 candidates
                     .entry(name.to_owned())
                     .or_default()

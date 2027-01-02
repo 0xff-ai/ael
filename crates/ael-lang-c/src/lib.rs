@@ -103,7 +103,9 @@ impl core::Language for CLang {
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        let target = import.data::<Include>().unwrap();
+        let Some(target) = import.data::<Include>() else {
+            return ResolutionOutcome::default();
+        };
         cx.walk_header(&span.file, target).into()
     }
 
@@ -125,7 +127,7 @@ impl core::Language for CLang {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Include {
+struct Include {
     path: String,
     local: bool,
     line: usize,
@@ -147,7 +149,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for C sources and headers (`*.c`, `*.h`).
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CLang;
+struct CLang;
 
 struct CExtractor<'a> {
     source: &'a str,
@@ -198,13 +200,14 @@ impl<'a> CExtractor<'a> {
         }) {
             existing.span = existing.span.union(span);
             let replace = info.kind == DeclKind::TypeAlias || existing.signature().is_none();
-            let decl = existing.as_decl_mut().unwrap();
-            if decl.kind == DeclKind::TypeAlias {
-                decl.kind = info.kind;
-            }
-            decl.is_definition |= info.is_definition;
-            if replace && info.signature.is_some() {
-                decl.replace_header(info.signature);
+            if let Some(decl) = existing.as_decl_mut() {
+                if decl.kind == DeclKind::TypeAlias {
+                    decl.kind = info.kind;
+                }
+                decl.is_definition |= info.is_definition;
+                if replace && info.signature.is_some() {
+                    decl.replace_header(info.signature);
+                }
             }
         } else {
             self.out.push_decl(info);
@@ -365,7 +368,7 @@ impl CCxExt for ResolveCx<'_, CLang> {
         let mut pending = VecDeque::from([(first, None::<ael_ast::ReexportHop>)]);
         while let Some((file, hop)) = pending.pop_front() {
             let mut forwards = false;
-            for include in self.file_data(&file).unwrap() {
+            for include in self.file_data(&file).into_iter().flatten() {
                 let first_hop = || {
                     hop.clone()
                         .unwrap_or_else(|| ael_ast::ReexportHop::new(file.clone(), include.line))

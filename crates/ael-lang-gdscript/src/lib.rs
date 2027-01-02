@@ -70,7 +70,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for GDScript.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct GdScriptLang;
+struct GdScriptLang;
 
 trait GdScriptCxExt {
     fn resource_files(&self, from: &str, resource: &str) -> Vec<String>;
@@ -119,7 +119,9 @@ fn extract(
     root.for_each_match(&QUERY, source, |tag, captures| {
         let node = captures[0].node;
         if matches!(tag, "extends" | "load") {
-            let target = captures.last().unwrap();
+            let Some(target) = captures.last() else {
+                return;
+            };
             let raw = target.node.text(source);
             let raw = if raw.starts_with("r\"") || raw.starts_with("r'") {
                 &raw[1..]

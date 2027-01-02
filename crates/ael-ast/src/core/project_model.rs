@@ -23,7 +23,7 @@ pub enum ManifestPattern {
 
 impl ManifestPattern {
     pub fn matches(&self, repo_path: &str) -> bool {
-        let name = repo_path.rsplit('/').next().unwrap();
+        let (_, name) = manifest_parts(repo_path);
         in_repo_scope(repo_path)
             && match *self {
                 Self::Exact(n) => name == n,

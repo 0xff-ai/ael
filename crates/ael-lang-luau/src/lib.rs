@@ -72,7 +72,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for Luau and Lua source files.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct LuauLang;
+struct LuauLang;
 
 fn extract(
     path: &Path,
@@ -189,7 +189,7 @@ impl LuauCxExt for core::ResolveCx<'_, LuauLang> {
 }
 
 fn local_signature(node: Node<'_>, ident: Node<'_>, source: &str) -> Option<String> {
-    let list = ident.parent().unwrap();
+    let list = ident.parent()?;
     // Attributes and type annotations belong to the name up to the next comma.
     let mut position = 0;
     let mut end = list.end_byte();
