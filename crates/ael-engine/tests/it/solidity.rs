@@ -156,7 +156,14 @@ contract Vault is IVault {
     r.write(CORE, &format!("{bad}\n{vault}"))
         .write(APP, &format!("{oz}\n{router}"));
     let report = e.check(&Default::default())?;
-    edges(&report, &[(CORE, "app"), (CORE, "forge"), (APP, "oz")]);
+    edges(
+        &report,
+        &[
+            (CORE, "component.app"),
+            (CORE, "extern.forge"),
+            (APP, "extern.oz"),
+        ],
+    );
     let toml = |dir: &str| format!("{PROFILE}\nremappings=['@dep/=src/{dir}/']");
     let caller = format!("// caller\nimport '@dep/Router.sol';\n{vault}");
     r.write(CORE, &caller);
@@ -190,31 +197,35 @@ fn edges(report: &ael_engine::CheckReport, expected: &[(&str, &str)]) {
     let mut hits: Vec<_> = ds.iter().filter(|d| d.rule == ArchForbiddenDep).collect();
     hits.sort_by_key(|d| d.loc.as_ref().unwrap().line);
     assert_eq!(hits.len(), expected.len(), "{ds:?}");
-    for (i, (d, (file, id))) in hits.iter().zip(expected).enumerate() {
+    for (i, (d, (file, target))) in hits.iter().zip(expected).enumerate() {
         let loc = d.loc.as_ref().unwrap();
         assert_eq!(loc.file, Path::new(file));
         assert_eq!(loc.line, i as u64 + 2);
-        assert!(d.message.contains(&format!("component.{id}")), "{d:?}");
-        assert!(*id != "hardhat" || !d.message.contains("component.npm"));
+        assert!(d.message.contains(target), "{d:?}");
+        assert!(*target != "extern.hardhat" || !d.message.contains("extern.npm"));
     }
 }
 
 #[rstest]
-#[case::hardhat("", "@acme/core/contracts/V.sol hardhat/console.sol", "core hardhat")]
+#[case::hardhat(
+    "",
+    "@acme/core/contracts/V.sol hardhat/console.sol",
+    "component.core extern.hardhat"
+)]
 #[case::normalized(
     "@oz-sub/=lib/openzeppelin-contracts/contracts/ @oz-alias/=lib/other/contracts/ @oz-npm/=node_modules/@openzeppelin/contracts/",
     "@openzeppelin/contracts/../../hardhat/console.sol @openzeppelin/./contracts/T.sol @openzeppelin//contracts/T.sol @acme//core/contracts/V.sol @oz-sub/T.sol @oz-alias/T.sol @oz-npm/T.sol",
-    "hardhat npm npm core sub alias npm"
+    "extern.hardhat extern.npm extern.npm component.core extern.sub extern.alias extern.npm"
 )]
 #[case::installed(
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/ @solmate/=dependencies/solmate-6.0/src/",
     "forge-std/console2.sol @openzeppelin/contracts/T.sol ../../lib/forge-std/src/console2.sol @solmate/ERC20.sol",
-    "forge sub forge solmate"
+    "extern.forge extern.sub extern.forge extern.solmate"
 )]
 #[case::hoisted(
     "forge-std/=../../lib/forge-std/src/ @uni/=modules/v3-core/contracts/ @oz/=lib/openzeppelin-contracts/contracts/",
     "forge-std/Test.sol @uni/Pool.sol @oz/../../forge-std/src/Test.sol",
-    "forge uni forge"
+    "extern.forge extern.uni extern.forge"
 )]
 fn boundaries(
     #[case] maps: &str,

@@ -364,7 +364,7 @@ ael.Operation("read") {
     }
     assert_eq!(
         forbid_pairs(&native),
-        vec![("component.external", "component.modules")]
+        vec![("extern.external", "component.modules")]
     );
     assert_eq!(
         forbid_pairs(&wasi),
@@ -393,8 +393,8 @@ ael.Operation("read") {
     assert_eq!(
         forbid_pairs(dir_contract.as_ref()),
         vec![
-            ("component.external", "component.modules"),
             ("component.vault", "component.modules"),
+            ("extern.external", "component.modules"),
         ]
     );
 }

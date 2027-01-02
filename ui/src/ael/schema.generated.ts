@@ -68,6 +68,7 @@ export const EntityKind = z.enum([
   'requirement',
   'invariant',
   'component',
+  'extern',
   'interface',
   'state',
   'operation',
@@ -789,16 +790,25 @@ export type InvariantRef = z.infer<typeof InvariantRef>;
 export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decision') });
 export type DecisionRef = z.infer<typeof DecisionRef>;
 
-export const ComponentForbid = z.strictObject({
-  id: EntityId,
-  kind: z.literal('component'),
-  per: z.union([RequirementRef, InvariantRef, DecisionRef]).optional(),
-  reason: z.string().optional(),
-});
+export const ComponentForbid = z.union([
+  z.strictObject({
+    id: EntityId,
+    kind: z.literal('component'),
+    per: z.union([RequirementRef, InvariantRef, DecisionRef]).optional(),
+    reason: z.string().optional(),
+  }),
+  z.strictObject({
+    id: EntityId,
+    kind: z.literal('extern'),
+    per: z.union([RequirementRef, InvariantRef, DecisionRef]).optional(),
+    reason: z.string().optional(),
+  }),
+]);
 export type ComponentForbid = z.infer<typeof ComponentForbid>;
 
 export const ComponentUse = z.union([
   z.strictObject({ id: EntityId, kind: z.literal('component'), purpose: z.string().optional() }),
+  z.strictObject({ id: EntityId, kind: z.literal('extern'), purpose: z.string().optional() }),
   z.strictObject({ id: EntityId, kind: z.literal('interface'), purpose: z.string().optional() }),
 ]);
 export type ComponentUse = z.infer<typeof ComponentUse>;
@@ -822,7 +832,6 @@ export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('inte
 export type InterfaceRef = z.infer<typeof InterfaceRef>;
 
 export const ComponentSpec = z.strictObject({
-  external: z.boolean(),
   forbids: z.array(ComponentForbid).optional(),
   implements: z.array(InterfaceRef).optional(),
   parent: z.strictObject({ id: EntityId, kind: z.literal('component') }).optional(),
@@ -861,6 +870,9 @@ export const InvariantSpec = z.strictObject({
   scope: z.array(EntityKey).optional(),
 });
 export type InvariantSpec = z.infer<typeof InvariantSpec>;
+
+export const ExternSpec = z.strictObject({ implements: z.array(InterfaceRef).optional() });
+export type ExternSpec = z.infer<typeof ExternSpec>;
 
 export const Mechanism = z.enum(['api', 'wire', 'format', 'plugin', 'stream']);
 export type Mechanism = z.infer<typeof Mechanism>;
@@ -930,17 +942,20 @@ export type OperationSpec = z.infer<typeof OperationSpec>;
 export const FlowRef = z.strictObject({ id: EntityId, kind: z.literal('flow') });
 export type FlowRef = z.infer<typeof FlowRef>;
 
+export const ExternRef = z.strictObject({ id: EntityId, kind: z.literal('extern') });
+export type ExternRef = z.infer<typeof ExternRef>;
+
 export const Step = z.strictObject({
   action: z.string().optional(),
   on_error: z.union([OperationRef, FlowRef]).optional(),
-  run: z.union([OperationRef, FlowRef, ComponentRef]).optional(),
+  run: z.union([OperationRef, FlowRef, ComponentRef, ExternRef]).optional(),
 });
 export type Step = z.infer<typeof Step>;
 
 export const FlowTrigger = z.union([
   z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('operation') }),
   z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('state') }),
-  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('component') }),
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('extern') }),
 ]);
 export type FlowTrigger = z.infer<typeof FlowTrigger>;
 
@@ -985,6 +1000,7 @@ export const EntityBody = z.xor([
   z.strictObject({ Requirement: RequirementSpec }),
   z.strictObject({ Invariant: InvariantSpec }),
   z.strictObject({ Component: ComponentSpec }),
+  z.strictObject({ Extern: ExternSpec }),
   z.strictObject({ Interface: InterfaceSpec }),
   z.strictObject({ State: StateSpec }),
   z.strictObject({ Operation: OperationSpec }),

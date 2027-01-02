@@ -75,8 +75,8 @@ describe('highlightOf', () => {
     const projection = system('self');
     expect(projection.standsFor.get('component.delivery')).toBe('component.cli_and_dist');
     const h = highlightOf(fixtureGraph('self'), projection, 'component.delivery');
-    expect([...h.edges]).toEqual(['component.cli_and_dist uses component.node_fs']);
-    expect([...h.keys]).toEqual(['component.cli_and_dist', 'component.node_fs']);
+    expect([...h.edges]).toEqual(['component.cli_and_dist uses extern.node_fs']);
+    expect([...h.keys]).toEqual(['component.cli_and_dist', 'extern.node_fs']);
   });
 
   it('lights an operation as its component, and nothing for an unknown key', () => {
@@ -164,8 +164,8 @@ describe('rollMarks', () => {
 describe('trust', () => {
   it('reads glyphs from security bindings, and nothing where there are none', () => {
     const graph = fixtureGraph('kubernetes');
-    expect(trustOf(graph, 'component.etcd')).toEqual(['privileged']);
-    expect(trustOf(graph, 'component.container_runtime')).toEqual(['untrusted']);
+    expect(trustOf(graph, 'extern.etcd')).toEqual(['privileged']);
+    expect(trustOf(graph, 'extern.container_runtime')).toEqual(['untrusted']);
     expect(hasTrust(graph)).toBe(true);
     expect(hasTrust(fixtureGraph('redis'))).toBe(false);
   });
@@ -183,6 +183,6 @@ describe('trust', () => {
         id,
       ).toBe(true);
     }
-    expect([...crossing]).toContain('component.kubelet uses component.container_runtime');
+    expect([...crossing]).toContain('component.kubelet uses extern.container_runtime');
   });
 });

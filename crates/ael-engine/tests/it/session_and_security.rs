@@ -1417,8 +1417,8 @@ ael.Extern("runtime") { title = "Fixture", statement = "External runtime.", bind
 "#;
 
 #[rstest]
-#[case::component_id("use gix::ObjectId;\npub fn local() {}\n", "component.gix")]
-#[case::normalized_package("use ::kcl_lang::run;\npub fn local() {}\n", "component.runtime")]
+#[case::component_id("use gix::ObjectId;\npub fn local() {}\n", "extern.gix")]
+#[case::normalized_package("use ::kcl_lang::run;\npub fn local() {}\n", "extern.runtime")]
 fn rust_external_forbids_match_component_ids_and_normalized_packages(
     #[case] source: &str,
     #[case] target: &str,
@@ -1928,7 +1928,7 @@ fn same_file_inline_rust_module_shadows_external_component() {
         .collect();
     // Only the file without a local `gix` module reaches the external component.
     assert_eq!(forbidden.len(), 1, "{forbidden:#?}");
-    assert!(forbidden[0].message.contains("component.gix"));
+    assert!(forbidden[0].message.contains("extern.gix"));
     assert!(
         forbidden[0]
             .loc

@@ -187,8 +187,7 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       if (isStringOffset(match.index ?? 0)) {
         continue;
       }
-      // An `ael.Extern` is an entity of kind `component`.
-      const kind = match[1] === 'Extern' ? 'component' : match[1]?.toLowerCase();
+      const kind = match[1]?.toLowerCase();
       const quoted = match[2];
       if (quoted === undefined) {
         continue;

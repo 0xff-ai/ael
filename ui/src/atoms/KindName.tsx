@@ -1,5 +1,4 @@
 import { clsx } from 'clsx';
-import { isExternal } from '../ael/body';
 import type { Entity } from '../ael/schema';
 import { kindText, layerText } from './layer';
 
@@ -14,7 +13,7 @@ export function KindName({
   const { kind } = entity.key;
   return (
     <span data-kind-name={kind} className={clsx('t-label', layerText(kind), className)}>
-      {kindText(kind, isExternal(entity.body))}
+      {kindText(kind)}
     </span>
   );
 }

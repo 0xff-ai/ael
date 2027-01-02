@@ -154,7 +154,7 @@ macro_rules! define_entities {
             }
         ),+ $(,)?
     ) => {
-        /// The 10 canonical entity kinds in AEL.
+        /// The 11 canonical entity kinds in AEL.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityKind {
@@ -165,8 +165,8 @@ macro_rules! define_entities {
         }
 
         impl EntityKind {
-            /// All 10 canonical entity kinds in display order.
-            pub const ALL: [Self; 10] = [$(Self::$variant),+];
+            /// All 11 canonical entity kinds in display order.
+            pub const ALL: [Self; 11] = [$(Self::$variant),+];
 
             /// Obligations whose last verifier is protected by the semantic diff gate.
             pub const OBLIGATIONS: &'static [Self] = &[
@@ -182,8 +182,7 @@ macro_rules! define_entities {
             }
 
             /// Name of the KCL schema that declares this kind, and of the `ael.ref` constructor that
-            /// refers to it (e.g. `"Component"`). `Extern`, the second schema of
-            /// [`EntityKind::Component`], is not returned.
+            /// refers to it (e.g. `"Component"`, `"Extern"`).
             #[must_use]
             pub const fn schema_name(self) -> &'static str {
                 match self {
@@ -191,15 +190,12 @@ macro_rules! define_entities {
                 }
             }
 
-            /// Resolve a core KCL schema name (e.g. `"Component"`) to an [`EntityKind`].
-            ///
-            /// `Extern` is the second schema of [`EntityKind::Component`]; every other kind has one.
+            /// Resolve a core KCL schema name (e.g. `"Component"`, `"Extern"`) to an [`EntityKind`].
             #[must_use]
             pub fn from_schema_name(name: &str) -> Option<Self> {
                 let leaf = name.rsplit('.').next().unwrap_or(name);
                 match leaf {
                     $($schema => Some(Self::$variant),)+
-                    "Extern" => Some(Self::Component),
                     _ => None,
                 }
             }
@@ -239,7 +235,7 @@ macro_rules! define_entities {
             }
         }
 
-        /// Discriminated union of all 10 strongly typed core entity specifications.
+        /// Discriminated union of all 11 strongly typed core entity specifications.
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityBody {
@@ -342,9 +338,19 @@ define_entities! {
         accessor: as_component,
         layer: Architecture,
         fields: [
-            "parent", "external",
+            "parent",
             "uses", "forbids", "implements", "satisfies", "preserves",
         ],
+    },
+    Extern {
+        name: "extern",
+        schema: "Extern",
+        ref_alias: ExternRef,
+        tag: ExternTag,
+        spec: ExternSpec,
+        accessor: as_extern,
+        layer: Architecture,
+        fields: ["implements"],
     },
     Interface {
         name: "interface",
@@ -837,11 +843,12 @@ pub struct Transition {
 }
 
 define_ref_union! {
-    /// What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef`).
-    pub enum StepTarget ("Step.run must be operation, flow or component") {
+    /// What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef | ExternRef`).
+    pub enum StepTarget ("Step.run must be operation, flow, component or extern") {
         Operation(OperationRef),
         Flow(FlowRef),
         Component(ComponentRef),
+        Extern(ExternRef),
     }
 }
 
@@ -875,7 +882,7 @@ define_ref_union! {
     pub enum TriggerSource ("Flow.triggered_by must reference an operation, state or extern") {
         Operation(OperationRef),
         State(StateRef),
-        Component(ComponentRef),
+        Extern(ExternRef),
     }
 }
 
@@ -919,9 +926,9 @@ enum FlowTriggerWire {
         #[schemars(required)]
         condition: Option<String>,
     },
-    Component {
+    Extern {
         #[serde(flatten)]
-        source: ComponentRef,
+        source: ExternRef,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(required)]
         condition: Option<String>,
@@ -1027,18 +1034,19 @@ pub struct InvariantSpec {
 }
 
 define_ref_union! {
-    /// Target of a [`ComponentUse`] (`ComponentRef | InterfaceRef`, matching `schema/ael/arch.k`).
-    pub enum UseTarget ("Component.uses must reference a component or interface") {
+    /// Target of a [`ComponentUse`] (`ComponentRef | ExternRef | InterfaceRef`, matching `schema/ael/arch.k`).
+    pub enum UseTarget ("Component.uses must reference a component, extern or interface") {
         Component(ComponentRef),
+        Extern(ExternRef),
         Interface(InterfaceRef),
     }
 }
 
-/// `Component.uses` entry: a `ComponentRef` or `InterfaceRef` with the argument that describes the
-/// dependency (`schema/ael/base.k`).
+/// `Component.uses` entry: a `ComponentRef`, `ExternRef` or `InterfaceRef` with the argument that
+/// describes the dependency (`schema/ael/base.k`).
 ///
-/// Only a component target permits calls and imports. An interface target records the contract the
-/// component depends on and permits nothing into the component that implements it.
+/// Only a component or extern target permits calls and imports. An interface target records the
+/// contract the component depends on and permits nothing into the component that implements it.
 ///
 /// An unset `purpose` is absent from the wire form, so an entry without one serializes as a plain
 /// reference. Decoding rejects a blank `purpose`.
@@ -1072,6 +1080,13 @@ enum ComponentUseWire {
         #[schemars(required)]
         purpose: Option<String>,
     },
+    Extern {
+        #[serde(flatten)]
+        target: ExternRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        purpose: Option<String>,
+    },
     Interface {
         #[serde(flatten)]
         target: InterfaceRef,
@@ -1082,7 +1097,7 @@ enum ComponentUseWire {
 }
 
 impl ComponentUse {
-    /// Canonical [`EntityKey`] of the target component or interface.
+    /// Canonical [`EntityKey`] of the target component, extern or interface.
     #[must_use]
     pub fn key(&self) -> EntityKey {
         self.target.key()
@@ -1105,30 +1120,66 @@ define_ref_union! {
     }
 }
 
-/// `Component.forbids` entry: a `ComponentRef` with the arguments that describe the prohibition
-/// (`schema/ael/base.k`).
+define_ref_union! {
+    /// Target of a [`ComponentForbid`] (`ComponentRef | ExternRef`, matching `schema/ael/arch.k`).
+    pub enum ForbidTarget ("Component.forbids must reference a component or extern") {
+        Component(ComponentRef),
+        Extern(ExternRef),
+    }
+}
+
+/// `Component.forbids` entry: a `ComponentRef` or `ExternRef` with the arguments that describe the
+/// prohibition (`schema/ael/base.k`).
 ///
 /// Unset arguments are absent from the wire form, so an entry without them serializes as a plain
-/// `ComponentRef`. Decoding rejects a blank `reason`.
+/// reference. Decoding rejects a blank `reason`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(with = "ComponentForbidWire"))]
 pub struct ComponentForbid {
     #[serde(flatten)]
-    pub target: ComponentRef,
+    pub target: ForbidTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
     pub per: Option<ForbidRule>,
     #[serde(
         default,
         deserialize_with = "non_blank_reason",
         skip_serializing_if = "Option::is_none"
     )]
-    #[cfg_attr(feature = "schema", schemars(required))]
     pub reason: Option<String>,
 }
 
+/// JSON Schema of [`ComponentForbid`], with one alternative per target kind, as in
+/// [`ComponentUseWire`].
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "only its JSON Schema is used")]
+enum ComponentForbidWire {
+    Component {
+        #[serde(flatten)]
+        target: ComponentRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        per: Option<ForbidRule>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        reason: Option<String>,
+    },
+    Extern {
+        #[serde(flatten)]
+        target: ExternRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        per: Option<ForbidRule>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        reason: Option<String>,
+    },
+}
+
 impl ComponentForbid {
-    /// Canonical [`EntityKey`] of the forbidden target component.
+    /// Canonical [`EntityKey`] of the forbidden target component or extern.
     #[must_use]
     pub fn key(&self) -> EntityKey {
         self.target.key()
@@ -1172,7 +1223,7 @@ fn non_blank<'de, D: Deserializer<'de>>(
     Ok(value)
 }
 
-/// Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).
+/// Typed body of a `Component` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1180,10 +1231,6 @@ pub struct ComponentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub parent: Option<ComponentRef>,
-    /// Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub external: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub uses: Vec<ComponentUse>,
@@ -1201,12 +1248,14 @@ pub struct ComponentSpec {
     pub preserves: Vec<InvariantRef>,
 }
 
-impl ComponentSpec {
-    /// True if this component is a dependency outside the repository, declared with `ael.Extern`.
-    #[must_use]
-    pub const fn is_external(&self) -> bool {
-        self.external
-    }
+/// Typed body of an `Extern` entity (`schema/ael/arch.k`).
+#[serde_as]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ExternSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub implements: Vec<InterfaceRef>,
 }
 
 /// Typed body of an `Interface` entity (`schema/ael/arch.k`).
@@ -1801,6 +1850,9 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Implements, &c.implements);
                 push_typed(&mut refs, EdgeRel::Satisfies, &c.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &c.preserves);
+            }
+            EntityBody::Extern(e) => {
+                push_typed(&mut refs, EdgeRel::Implements, &e.implements);
             }
             EntityBody::Interface(i) => {
                 push_typed(&mut refs, EdgeRel::Preserves, &i.preserves);

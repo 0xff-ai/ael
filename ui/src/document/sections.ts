@@ -6,7 +6,7 @@ import { createContext, createElement, use } from 'react';
 import type { EntityKind } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { BoundaryChart } from './BoundaryChart';
-import { BOUNDARY_CHART_FIELDS } from './BoundaryChart.layout';
+import { BOUNDARY_CHART_FIELDS, EXTERN_BOUNDARY_FIELDS } from './BoundaryChart.layout';
 import type { FieldOf } from './fields';
 import {
   DecisionSection,
@@ -41,6 +41,10 @@ export const OPERATION_CONTRACT_FIELDS = [
 export const sections: Sections = {
   component: {
     owns: BOUNDARY_CHART_FIELDS,
+    render: (detail) => createElement(BoundaryChart, { detail }),
+  },
+  extern: {
+    owns: EXTERN_BOUNDARY_FIELDS,
     render: (detail) => createElement(BoundaryChart, { detail }),
   },
   operation: {

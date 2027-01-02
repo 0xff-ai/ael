@@ -1617,9 +1617,7 @@ impl<'a> BoundWorkspace<'a> {
             .entities
             .values()
             .filter(move |entity| {
-                entity
-                    .as_component()
-                    .is_some_and(|component| component.external)
+                entity.key.kind == EntityKind::Extern
                     && (import.matches_declared(entity.key.id.as_str())
                         || self
                             .graph

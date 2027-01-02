@@ -11,7 +11,7 @@ fn an_unresolved_reference_is_reported_at_its_own_line() {
                 **_doc
                 uses = [
                     ref.Component("disk") # error: spec/unresolved-ref component.disk in `uses`
-                    ref.Extern("kernel") # error: spec/unresolved-ref component.kernel in `uses`
+                    ref.Extern("kernel") # error: spec/unresolved-ref extern.kernel in `uses`
                 ]
                 forbids = [
                     ref.Component(

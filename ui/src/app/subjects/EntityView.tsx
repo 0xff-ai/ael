@@ -114,7 +114,9 @@ function BesideSheet({ detail }: { detail: ShowEntityDetail }) {
     return level === undefined ? [] : [{ name, level }];
   });
   const arriving =
-    detail.entity.key.kind === 'component' ? [] : referencedBy(detail.incoming ?? []);
+    detail.entity.key.kind === 'component' || detail.entity.key.kind === 'extern'
+      ? []
+      : referencedBy(detail.incoming ?? []);
   if (trust.length === 0 && arriving.length === 0) {
     return null;
   }

@@ -41,7 +41,6 @@ use crate::discovery::{
     ContextKind, DiscoveredChange, DiscoveredContext, RegimeField, SchemaHierarchy,
 };
 use crate::edge_args::{Declaration, EdgeArgumentIndex};
-use crate::extern_refs::{ExternRefIndex, declared_schemas};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
     reject_if_symlink, write_if_changed,
@@ -433,14 +432,10 @@ impl WorkspaceLayout {
             &prepared.layout.ael_dir,
             live_and_ext.modules.iter().chain(&changes.modules),
         );
-        let reference_checks = ReferenceChecks {
-            edge_arguments: EdgeArgumentIndex::from_modules(
-                live_and_ext.modules.iter().chain(&changes.modules),
-            ),
-            extern_refs: ExternRefIndex::new(&references, declared_schemas(&bundle.entities)),
-        };
+        let edge_arguments =
+            EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
         bundle.check_references(
-            &reference_checks,
+            &edge_arguments,
             &discovered_locs,
             &unknown_loc,
             &mut diagnostics,
@@ -483,7 +478,7 @@ impl WorkspaceLayout {
             hierarchy.discover_changes(&changes.modules),
             &entity_by_loc,
             &references,
-            &reference_checks,
+            &edge_arguments,
             &mut diagnostics,
         )?;
 
@@ -616,8 +611,6 @@ const ENTITIES: Collection = Collection {
     schema: "ael.Entity",
     output: "entities",
 };
-/// Ids of every `ael.Extern` in [`ENTITIES`], including instances of repo-local subclasses.
-const EXTERN_IDS: &str = "extern_ids";
 /// Authored `<file>:<line>` provenance stamped onto every entity instantiation in memory.
 const ENTITY_LOCS: &str = "entity_locs";
 /// Constructor-sealed `id` stamped onto every core entity schema (and arg-taking subclass).
@@ -628,10 +621,6 @@ fn live_collector() -> String {
     for Collection { schema, output } in [SYSTEMS, TERMS, ENTITIES] {
         let _ = writeln!(bundle, "    {output} = {schema}.instances(True)");
     }
-    let _ = writeln!(
-        bundle,
-        "    {EXTERN_IDS} = [e.id for e in ael.Extern.instances(True)]"
-    );
     let _ = writeln!(
         bundle,
         "    {ENTITY_LOCS} = [e.__ael_loc for e in ael.Entity.instances(True)]"
@@ -823,13 +812,7 @@ impl PreparedWorkspace {
                     .terms
                     .extend(arr.into_iter().map(|v| (v, dir.clone(), dir_loc.clone())));
             }
-            if let Some(Value::Array(mut arr)) = obj.remove(ENTITIES.output) {
-                let extern_ids: BTreeSet<String> = obj
-                    .remove(EXTERN_IDS)
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .context("decoding `ael.Extern` ids from KCL output")?
-                    .unwrap_or_default();
+            if let Some(Value::Array(arr)) = obj.remove(ENTITIES.output) {
                 let raw_locs: Vec<Option<String>> = obj
                     .remove(ENTITY_LOCS)
                     .map(serde_json::from_value)
@@ -848,14 +831,6 @@ impl PreparedWorkspace {
                     .collect();
                 locs.resize(arr.len(), None);
                 ctor_ids.resize(arr.len(), None);
-                mark_externs(
-                    &mut arr,
-                    &locs,
-                    &extern_ids,
-                    entity_by_loc,
-                    &dir_loc,
-                    diagnostics,
-                );
                 validate_ctor_ids(&arr, &locs, &ctor_ids, &dir_loc, diagnostics);
                 combined.entities.extend(arr);
                 combined.entity_locs.extend(locs);
@@ -871,7 +846,7 @@ impl PreparedWorkspace {
         mut discovered: Vec<DiscoveredChange>,
         entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
         references: &ReferenceIndex,
-        reference_checks: &ReferenceChecks<'_>,
+        edge_arguments: &EdgeArgumentIndex,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Vec<Change>> {
         if self.layout.change_files.is_empty() {
@@ -919,7 +894,7 @@ impl PreparedWorkspace {
                     entity: None,
                     loc,
                 };
-                reference_checks.run(&mut val, &declaration, diagnostics);
+                edge_arguments.check(&mut val, &declaration, diagnostics);
                 let mut chg: Change = serde_json::from_value(val)
                     .with_context(|| format!("deserializing Change from {}", file.display()))?;
                 let waiver_spans = site.as_ref().map_or(&[][..], |site| &site.waiver_spans);
@@ -1003,13 +978,13 @@ impl LiveEvalBundle {
         }
     }
 
-    /// Report arguments of references used outside the field they describe, and references whose
-    /// constructor differs from the declaration of their target. Removes what decoding rejects.
+    /// Report arguments of references used outside the field they describe. Removes what decoding
+    /// rejects.
     ///
     /// Covers entities only: no field of a `Bind` holds a component or interface reference.
     fn check_references(
         &mut self,
-        checks: &ReferenceChecks<'_>,
+        edge_arguments: &EdgeArgumentIndex,
         discovered_locs: &BTreeMap<EntityKey, SourceLoc>,
         unknown_loc: &SourceLoc,
         diagnostics: &mut Vec<Diagnostic>,
@@ -1027,7 +1002,7 @@ impl LiveEvalBundle {
                 entity: Some(&key),
                 loc,
             };
-            checks.run(value, &declaration, diagnostics);
+            edge_arguments.check(value, &declaration, diagnostics);
         }
     }
 
@@ -1138,25 +1113,6 @@ impl LiveEvalBundle {
     }
 }
 
-/// Checks of evaluated references that KCL cannot express.
-struct ReferenceChecks<'a> {
-    edge_arguments: EdgeArgumentIndex,
-    extern_refs: ExternRefIndex<'a>,
-}
-
-impl ReferenceChecks<'_> {
-    /// Report invalid references in one evaluated declaration and remove what decoding rejects.
-    fn run(
-        &self,
-        value: &mut Value,
-        declaration: &Declaration<'_>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        self.edge_arguments.check(value, declaration, diagnostics);
-        self.extern_refs.check(value, declaration, diagnostics);
-    }
-}
-
 /// Authored lines of the references whose target is not in `entities`.
 fn unresolved_reference_locs(
     entities: &[Entity],
@@ -1260,54 +1216,6 @@ fn parse_runtime_loc(raw: &str) -> Option<SourceLoc> {
         file: PathBuf::from(file),
         line,
     })
-}
-
-/// Set `external` on every raw component, `true` iff its id is in `extern_ids`.
-///
-/// No built-in schema has a field named `external`. A repo-local subclass that declares one would
-/// have its value overwritten, so that is reported as [`Rule::SpecSchema`].
-fn mark_externs(
-    entities: &mut [Value],
-    runtime_locs: &[Option<SourceLoc>],
-    extern_ids: &BTreeSet<String>,
-    entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
-    fallback_loc: &SourceLoc,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    for (raw, runtime_loc) in entities
-        .iter_mut()
-        .zip(runtime_locs)
-        .filter_map(|(val, loc)| Some((val.as_object_mut()?, loc)))
-    {
-        if raw.get("kind").and_then(Value::as_str) != Some(EntityKind::Component.as_str()) {
-            continue;
-        }
-        let Some(id) = raw.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let external = extern_ids.contains(id);
-        let id = id.to_owned();
-        if raw.insert("external".to_owned(), external.into()).is_some() {
-            let declared = entity_by_loc
-                .iter()
-                .find(|(_, key)| key.kind == EntityKind::Component && key.id.as_str() == id);
-            let loc = runtime_loc
-                .clone()
-                .or_else(|| declared.map(|(loc, _)| loc.clone()))
-                .unwrap_or_else(|| fallback_loc.clone());
-            let mut diag = Diagnostic::new(
-                Rule::SpecSchema,
-                format!(
-                    "`component.{id}` sets the reserved field `external`. Declare a dependency outside this repository with `ael.Extern`."
-                ),
-            )
-            .with_loc(Some(loc));
-            if let Some((_, key)) = declared {
-                diag = diag.with_entity(key.clone());
-            }
-            diagnostics.push(diag);
-        }
-    }
 }
 
 type ContextLocPool = BTreeMap<(PathBuf, ContextKind), Vec<(Option<String>, SourceLoc)>>;

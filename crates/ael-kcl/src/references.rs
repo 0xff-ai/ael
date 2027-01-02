@@ -100,10 +100,6 @@ impl ReferenceIndex {
         Self { sites }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &ReferenceSite> {
-        self.sites.iter()
-    }
-
     /// Line of the reference to `target` in `field` of the declaration at `declared`, optionally
     /// restricting matches inside `declared` to `from..=until` (such as one `change.Waiver`
     /// within a `change.Change`).

@@ -174,7 +174,7 @@ describe('analyzeAelLines', () => {
     ]);
   });
 
-  it('links an extern to its component page, and a constructor that ael.ref lacks to nothing', () => {
+  it('links an extern to its extern page, and a constructor that ael.ref lacks to nothing', () => {
     const meta = analyzeAelLines([
       '    forbids = [',
       '        ref.Extern("etcd", reason = "Only the API server talks to etcd.")',
@@ -182,9 +182,7 @@ describe('analyzeAelLines', () => {
       `    uses = [ref.${'component'}("btree")]`,
     ]);
     expect(meta[1]?.forbid).toBe(true);
-    expect([...(meta[1]?.links.values() ?? [])]).toEqual([
-      { kind: 'entity', key: 'component.etcd' },
-    ]);
+    expect([...(meta[1]?.links.values() ?? [])]).toEqual([{ kind: 'entity', key: 'extern.etcd' }]);
     expect(meta[3]?.links.size).toBe(0);
   });
 

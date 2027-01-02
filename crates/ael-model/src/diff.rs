@@ -352,6 +352,7 @@ impl ChangeRule {
 }
 
 const CONTRACTS: &[EntityKind] = &[EntityKind::Invariant, EntityKind::Requirement];
+const COMPONENTS_AND_EXTERNS: &[EntityKind] = &[EntityKind::Component, EntityKind::Extern];
 const INTERFACES_AND_STATES: &[EntityKind] = &[EntityKind::Interface, EntityKind::State];
 const PRESERVING_KINDS: &[EntityKind] = &[
     EntityKind::Interface,
@@ -462,11 +463,11 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Component],
+            kinds: COMPONENTS_AND_EXTERNS,
             fields: &["security.privilege"],
             when: FieldCondition::LevelChanged(SecurityAxis::Privilege),
         },
-        statement: "Changing a component's privilege level, in either direction, is breaking.",
+        statement: "Changing a component or extern's privilege level, in either direction, is breaking.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -480,10 +481,19 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Component],
-            fields: &["forbids", "implements"],
+            fields: &["forbids"],
             when: FieldCondition::ItemsRemoved,
         },
-        statement: "Dropping an item from a component's `forbids` or `implements` list weakens its boundary or withdraws an interface it provided.",
+        statement: "Dropping an item from a component's `forbids` list weakens its boundary.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::Field {
+            kinds: COMPONENTS_AND_EXTERNS,
+            fields: &["implements"],
+            when: FieldCondition::ItemsRemoved,
+        },
+        statement: "Dropping an item from a component or extern's `implements` list withdraws an interface it provided.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,

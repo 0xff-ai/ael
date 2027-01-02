@@ -12,7 +12,7 @@ import type { FocusEvent } from 'react';
 import { useState } from 'react';
 import { match } from 'ts-pattern';
 import { keyOf, kindPlural } from '../ael/keys';
-import type { ComponentSpec, ShowEntityDetail } from '../ael/schema';
+import type { ComponentSpec, ExternSpec, ShowEntityDetail } from '../ael/schema';
 import { bodyOf } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
@@ -50,17 +50,26 @@ interface ChartProps {
   open: ReadonlySet<string>;
   onUnfold: (group: string) => void;
   title: string;
+  hubKind: 'component' | 'extern';
 }
 
 export function BoundaryChart({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'component') {
+  if (body.kind !== 'component' && body.kind !== 'extern') {
     return null;
   }
-  return <Boundaries detail={detail} spec={body.spec} />;
+  return <Boundaries detail={detail} hubKind={body.kind} spec={body.spec} />;
 }
 
-function Boundaries({ detail, spec }: { detail: ShowEntityDetail; spec: ComponentSpec }) {
+function Boundaries({
+  detail,
+  hubKind,
+  spec,
+}: {
+  detail: ShowEntityDetail;
+  hubKind: 'component' | 'extern';
+  spec: ComponentSpec | ExternSpec;
+}) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const groups = boundaryGroups(spec, detail.incoming);
   const title = titleOf(detail.entity).text;
@@ -69,12 +78,13 @@ function Boundaries({ detail, spec }: { detail: ShowEntityDetail; spec: Componen
     open,
     onUnfold: (group) => setOpen((o) => new Set([...o, group])),
     title,
+    hubKind,
   };
   // A touch has no hover to light a connector or peek an edge: the list says it all inline.
   const coarse = useCoarse();
   return (
     <section aria-label={`Boundaries of ${title}`} className="@container flex flex-col gap-4 pt-6">
-      <Standing detail={detail} spec={spec} title={title} />
+      <Standing detail={detail} title={title} />
       {groups.length > 0 &&
         (coarse ? (
           <List {...chart} />
@@ -97,16 +107,8 @@ function Boundaries({ detail, spec }: { detail: ShowEntityDetail; spec: Componen
 
 // ---------------------------------------------------------------- standing
 
-/** `external` when it is, then the way into the graph. */
-function Standing({
-  detail,
-  spec,
-  title,
-}: {
-  detail: ShowEntityDetail;
-  spec: ComponentSpec;
-  title: string;
-}) {
+/** The way into the system map. */
+function Standing({ detail, title }: { detail: ShowEntityDetail; title: string }) {
   const { ws, links } = useScope();
   const key = keyOf(detail.entity.key);
   const graphLink = (
@@ -119,11 +121,6 @@ function Standing({
     't-label ml-auto inline-flex h-5 shrink-0 items-center gap-1 text-secondary hover:text-ink';
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      {spec.external && (
-        <span className="t-label inline-flex min-h-5 items-center border border-resting px-1.5 text-secondary">
-          external
-        </span>
-      )}
       {links === 'inert' ? (
         <span className={linkClass}>{graphLink}</span>
       ) : (
@@ -538,7 +535,14 @@ function Rows({ layout, groups, hot, title, onHot, onUnfold, mirrored }: FanProp
 }
 
 /** `both`: what depends on the component on its left. `right`: every branch on its right. */
-function Chart({ groups, open, onUnfold, title, sides }: ChartProps & { sides: 'both' | 'right' }) {
+function Chart({
+  groups,
+  open,
+  onUnfold,
+  title,
+  hubKind,
+  sides,
+}: ChartProps & { sides: 'both' | 'right' }) {
   const [hot, setHot] = useState<Hot>();
   const onLeft = sides === 'both' ? groups.filter(({ side }) => side === 'in') : [];
   const onRight = groups.filter((group) => !onLeft.includes(group));
@@ -553,6 +557,7 @@ function Chart({ groups, open, onUnfold, title, sides }: ChartProps & { sides: '
     open,
     onUnfold,
     title,
+    hubKind,
     layout: boundaryLayout(some, open),
     center,
     hot,
@@ -582,13 +587,14 @@ function Chart({ groups, open, onUnfold, title, sides }: ChartProps & { sides: '
       <div
         className={clsx(
           'flex max-w-[180px] items-center gap-2 border bg-panel px-3',
+          hubKind === 'extern' && 'border-dashed',
           hot !== undefined && hot.group === undefined ? 'border-ink' : 'border-rail',
         )}
         style={{ height: CHART.center, marginTop: center - CHART.center / 2 }}
         onPointerEnter={() => setHot({})}
       >
         <span className="shrink-0">
-          <KindIcon kind="component" size={18} />
+          <KindIcon kind={hubKind} size={18} />
         </span>
         <span title={title} className="t-strong row-map line-clamp-2">
           {title}
@@ -654,11 +660,16 @@ function ListGroup({
 }
 
 /** Under the hub, each type's heading over its relations, each relation over its targets. */
-function List({ groups, open, onUnfold, title }: ChartProps) {
+function List({ groups, open, onUnfold, title, hubKind }: ChartProps) {
   return (
     <div className="flex flex-col">
-      <div className="flex h-9 items-center gap-2 self-start border border-rail bg-panel px-3">
-        <KindIcon kind="component" size={18} />
+      <div
+        className={clsx(
+          'flex h-9 items-center gap-2 self-start border border-rail bg-panel px-3',
+          hubKind === 'extern' && 'border-dashed',
+        )}
+      >
+        <KindIcon kind={hubKind} size={18} />
         <span className="t-strong">{title}</span>
       </div>
       <div className="ml-[21px] flex flex-col gap-5 border-resting border-l pt-3 pl-4">

@@ -112,10 +112,10 @@ impl EdgeRel {
     }
 }
 
-/// True iff a `code` entry variant is legal for the target kind and external status.
-fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef) -> bool {
+/// True iff a `code` entry variant is legal for the target kind.
+fn code_entry_allowed(kind: EntityKind, item: &CodeRef) -> bool {
     match kind {
-        EntityKind::Component if external_component => matches!(item, CodeRef::Package(_)),
+        EntityKind::Extern => matches!(item, CodeRef::Package(_)),
         EntityKind::Component => matches!(
             item,
             CodeRef::Glob(_) | CodeRef::File(_) | CodeRef::Symbol(_)
@@ -186,15 +186,61 @@ fn normalize_impl_binding(
     }
 }
 
-fn describe_bind_target(kind: EntityKind, external_component: bool) -> &'static str {
+fn describe_bind_target(kind: EntityKind) -> &'static str {
     match kind {
-        EntityKind::Component if external_component => "an external component",
-        EntityKind::Component => "an internal component",
+        EntityKind::Component => "a component",
+        EntityKind::Extern => "an extern",
         EntityKind::Operation => "an operation",
         EntityKind::Interface => "an interface",
         EntityKind::State => "a state",
         EntityKind::Flow => "a flow",
         _ => "this target",
+    }
+}
+
+/// Hint appended to a `spec/unresolved-ref` diagnostic when a `ref.Component` misses while an
+/// `ael.Extern` with the same ID exists (or vice versa).
+pub(crate) fn component_extern_ref_hint(
+    entities: &BTreeMap<EntityKey, Entity>,
+    dst_key: &EntityKey,
+    field: &str,
+) -> String {
+    match dst_key.kind {
+        EntityKind::Component => {
+            let alt = EntityKey::from_id(EntityKind::Extern, dst_key.id.clone());
+            if !entities.contains_key(&alt) {
+                return String::new();
+            }
+            if matches!(field, "parent" | "owner") {
+                format!(
+                    "; `{}` is declared with `ael.Extern`, and `{field}` accepts only an `ael.Component`",
+                    dst_key.id
+                )
+            } else {
+                format!(
+                    "; `{}` is declared with `ael.Extern`: write `ref.Extern(\"{}\")`",
+                    dst_key.id, dst_key.id
+                )
+            }
+        }
+        EntityKind::Extern => {
+            let alt = EntityKey::from_id(EntityKind::Component, dst_key.id.clone());
+            if !entities.contains_key(&alt) {
+                return String::new();
+            }
+            if field == "triggered_by" {
+                format!(
+                    "; `{}` is declared with `ael.Component`, and `triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`",
+                    dst_key.id
+                )
+            } else {
+                format!(
+                    "; `{}` is declared with `ael.Component`: write `ref.Component(\"{}\")`",
+                    dst_key.id, dst_key.id
+                )
+            }
+        }
+        _ => String::new(),
     }
 }
 
@@ -502,11 +548,12 @@ impl Graph {
                 };
                 if !entity_map.contains_key(&dst_key) {
                     let loc = reference_locs.get(&edge).or(entity.loc.as_ref()).cloned();
+                    let hint = component_extern_ref_hint(&entity_map, &dst_key, edge.rel.as_str());
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::SpecUnresolvedRef,
                             format!(
-                                "{src_key} references unresolved target {dst_key} in `{}`",
+                                "{src_key} references unresolved target {dst_key} in `{}`{hint}",
                                 edge.rel
                             ),
                         )
@@ -533,7 +580,7 @@ impl Graph {
                 diagnostics.push(repeated_bind("impl.Bind", &bind.target, bind.loc.clone()));
                 continue;
             }
-            let Some(target_entity) = entity_map.get(&bind.target) else {
+            if !entity_map.contains_key(&bind.target) {
                 diagnostics.push(
                     Diagnostic::new(
                         Rule::SpecUnresolvedRef,
@@ -543,13 +590,10 @@ impl Graph {
                     .with_loc(bind.loc.clone()),
                 );
                 continue;
-            };
+            }
 
-            // Per-instance variant constraints (`code` variants by target kind and external
-            // status) are validated here so direct model construction and KCL lowering agree.
-            let is_external_component = target_entity
-                .as_component()
-                .is_some_and(crate::entity::ComponentSpec::is_external);
+            // Per-instance variant constraints (`code` variants by target kind) are validated here
+            // so direct model construction and KCL lowering agree.
             let locs = anchor_locs.get(&bind.target);
             let mut valid_code = Vec::new();
             for item in bind.code {
@@ -558,14 +602,14 @@ impl Graph {
                         .or(bind.loc.as_ref())
                         .cloned()
                 };
-                if !code_entry_allowed(bind.target.kind, is_external_component, &item) {
+                if !code_entry_allowed(bind.target.kind, &item) {
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::SpecInvalidBind,
                             format!(
                                 "`impl.Bind.code` entry `{}` is not valid for {}",
                                 code_entry_kind(&item),
-                                describe_bind_target(bind.target.kind, is_external_component)
+                                describe_bind_target(bind.target.kind)
                             ),
                         )
                         .with_entity(bind.target.clone())
@@ -650,7 +694,7 @@ impl Graph {
             // The compiler reports a field that does not fit the kind of its entity. Direct model
             // construction drops it here.
             match bind.target.kind {
-                EntityKind::Component if bind.privilege.is_some() => {
+                EntityKind::Component | EntityKind::Extern if bind.privilege.is_some() => {
                     security_bindings.insert(
                         bind.target,
                         MergedSecurityBinding {
@@ -1201,31 +1245,12 @@ impl Graph {
         }
     }
 
-    /// Name of the `ael.ref` constructor that refers to `key`, such as `Extern` for a component
-    /// declared with `ael.Extern`.
-    #[must_use]
-    pub(crate) fn ref_constructor(&self, key: &EntityKey) -> &'static str {
-        let external = self
-            .entities
-            .get(key)
-            .and_then(Entity::as_component)
-            .is_some_and(super::entity::ComponentSpec::is_external);
-        if external {
-            "Extern"
-        } else {
-            key.kind.schema_name()
-        }
-    }
-
-    /// Top-level components (no `parent` and not `external`) for System Map zoom.
+    /// Top-level components (no `parent`) for System Map zoom.
     #[must_use]
     pub fn root_components(&self) -> Vec<&Entity> {
         self.entities
             .values()
-            .filter(|e| {
-                e.as_component()
-                    .is_some_and(|cmp| cmp.parent.is_none() && !cmp.is_external())
-            })
+            .filter(|e| e.as_component().is_some_and(|cmp| cmp.parent.is_none()))
             .collect()
     }
 

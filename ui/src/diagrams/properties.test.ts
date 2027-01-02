@@ -284,10 +284,10 @@ describe('Hegel properties: diagram layouts', () => {
         const hasLoc = tc.draw(gs.booleans());
         details.push({
           entity: {
-            key: { kind: 'component', id: `c${i}` },
-            title: `Component ${i}`,
+            key: { kind: external ? 'extern' : 'component', id: `c${i}` },
+            title: `${external ? 'Extern' : 'Component'} ${i}`,
             statement: `Comp ${i}`,
-            body: { Component: { external } },
+            body: external ? { Extern: {} } : { Component: {} },
             ...(hasLoc && {
               loc: {
                 file: `f${i % 3}.ael`,

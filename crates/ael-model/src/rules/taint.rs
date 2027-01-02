@@ -253,8 +253,8 @@ impl<'a> TaintSolver<'a> {
                     self.graph.entities.contains_key(&k)
                         && self.graph.data_integrity(&k) == DataIntegrity::Untrusted
                 }
-                TriggerSource::Component(cmp) => {
-                    let k = cmp.key();
+                TriggerSource::Extern(ext) => {
+                    let k = ext.key();
                     self.graph.entities.contains_key(&k)
                         && self.graph.component_privilege(&k) == Privilege::Untrusted
                 }
@@ -379,6 +379,19 @@ impl<'a> TaintSolver<'a> {
                     Taint::Clean
                 }
             }
+            StepTarget::Extern(ext_ref) => {
+                let ext_key = ext_ref.key();
+                if !self.graph.entities.contains_key(&ext_key) {
+                    return in_taint;
+                }
+                if in_taint.is_tainted()
+                    || self.graph.component_privilege(&ext_key) == Privilege::Untrusted
+                {
+                    Taint::Tainted
+                } else {
+                    Taint::Clean
+                }
+            }
             StepTarget::Flow(_) => in_taint,
         }
     }
@@ -415,6 +428,14 @@ impl<'a> TaintSolver<'a> {
                 }
                 (self.graph.component_privilege(&cmp_key) == Privilege::Privileged)
                     .then_some(FlowViolation::PrivilegedSink(cmp_key))
+            }
+            StepTarget::Extern(ext_ref) => {
+                let ext_key = ext_ref.key();
+                if !self.graph.entities.contains_key(&ext_key) {
+                    return None;
+                }
+                (self.graph.component_privilege(&ext_key) == Privilege::Privileged)
+                    .then_some(FlowViolation::PrivilegedSink(ext_key))
             }
             StepTarget::Flow(_) => None,
         }

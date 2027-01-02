@@ -265,7 +265,10 @@ impl<'a> BoundWorkspace<'a> {
             let uses: BTreeSet<_> = graph
                 .outgoing(source)
                 .iter()
-                .filter(|edge| edge.rel == EdgeRel::Uses && edge.dst.kind == EntityKind::Component)
+                .filter(|edge| {
+                    edge.rel == EdgeRel::Uses
+                        && matches!(edge.dst.kind, EntityKind::Component | EntityKind::Extern)
+                })
                 .map(|edge| &edge.dst)
                 .collect();
             if uses.is_empty() {

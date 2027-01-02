@@ -1,6 +1,7 @@
 import type { Icon } from '@phosphor-icons/react';
 import {
   CubeIcon,
+  CubeTransparentIcon,
   DatabaseIcon,
   FlowArrowIcon,
   LightningIcon,
@@ -19,6 +20,7 @@ const ICONS: Record<EntityKind, Icon> = {
   requirement: TargetIcon,
   invariant: ShieldCheckIcon,
   component: CubeIcon,
+  extern: CubeTransparentIcon,
   interface: PlugsConnectedIcon,
   state: DatabaseIcon,
   operation: LightningIcon,

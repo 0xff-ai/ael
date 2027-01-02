@@ -71,12 +71,13 @@ describe('strictness', () => {
     expect.assert(match && 'Component' in match.entity.body, 'the self graph has a component');
     const component = match.entity.body.Component;
 
-    const withForbid = (kind: 'component' | 'operation') => ({
+    const withForbid = (kind: 'component' | 'extern' | 'operation') => ({
       ...match.entity,
       body: { Component: { ...component, forbids: [{ kind, id: 'target' }] } },
     });
     for (const [kind, accepted] of [
       ['component', true],
+      ['extern', true],
       ['operation', false],
     ] as const) {
       const entity = withForbid(kind);
@@ -118,7 +119,7 @@ describe('strictness', () => {
   it('preserves own extension keys without changing the map prototype', () => {
     const entity = {
       key: { kind: 'component', id: 'test' },
-      body: { Component: { external: false } },
+      body: { Component: {} },
       title: 'Test',
       statement: '',
     };

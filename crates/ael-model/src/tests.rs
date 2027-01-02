@@ -20,6 +20,9 @@ fn r(kind: K, id: &str) -> Value {
 fn rc(id: &str) -> Value {
     r(K::Component, id)
 }
+fn re(id: &str) -> Value {
+    r(K::Extern, id)
+}
 fn ri(id: &str) -> Value {
     r(K::Interface, id)
 }
@@ -182,6 +185,12 @@ impl Scn {
     }
     fn cmp_child(self, id: &str, parent: &str) -> Self {
         self.cmp_with(id, json!({ "parent": rc(parent) }))
+    }
+    fn ext(self, id: &str) -> Self {
+        self.entity(K::Extern, id, json!({}))
+    }
+    fn ext_priv_of(self, ext: &str, p: Priv) -> Self {
+        self.sec_bind(sbind(K::Extern, ext, Some(p), None, None, &[]))
     }
     fn iface(self, id: &str, mechanism: &str) -> Self {
         self.entity(K::Interface, id, json!({ "mechanism": mechanism }))
@@ -376,9 +385,12 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "assumes": [rasm("asm_fsync")]
         })),
         (K::Component, "storage", json!({
-            "parent": null, "external": false,
+            "parent": null,
             "uses": [rc("fs"), ri("disk_io")], "forbids": [rc("net")], "implements": [ri("kv_api")],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
+        })),
+        (K::Extern, "postgres", json!({
+            "statement": "External relational store", "implements": [ri("kv_api")]
         })),
         (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "preserves": [rinv("inv_wal")] })),
         (K::State, "wal_log", json!({
@@ -580,7 +592,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
             ),
         ),
         (
-            "Component.uses must reference a component or interface",
+            "Component.uses must reference a component, extern or interface",
             decode_error::<ComponentUse>(ro("bgsave")),
         ),
         (
@@ -598,7 +610,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
             decode_error::<Step>(json!({ "run": rc("card_vault"), "action": "  " })),
         ),
         (
-            "Step.run must be operation, flow or component",
+            "Step.run must be operation, flow, component or extern",
             decode_error::<Step>(json!({ "run": rs("wal") })),
         ),
     ] {
@@ -847,7 +859,7 @@ fn tradeoffs_and_graph_queries() {
     let g = Scn::new()
         .cmp("engine")
         .cmp_with("worker", json!({ "parent": rc("engine") }))
-        .cmp_with("postgres", json!({ "external": true }))
+        .ext("postgres")
         .req("low_latency", json!({ "statement": "Fast responses" }))
         .inv("strict_durability", "consistency", &["engine"])
         .tradeoff("lat_vs_dur", json!({
@@ -1435,7 +1447,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
     }))
     .unwrap();
     let pkg_binding: ImplBinding = serde_json::from_value(json!({
-        "target": rc("tanstack_query"),
+        "target": re("tanstack_query"),
         "code": [
             { "kind": "package", "name": "@tanstack/react-query", "purpose": "Client data cache" },
         ],
@@ -1445,7 +1457,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
     let g = Scn::new()
         .cmp("payments")
         .op("confirm", "payments")
-        .cmp_with("tanstack_query", json!({ "external": true }))
+        .ext("tanstack_query")
         .impl_bind(binding)
         .impl_bind(op_binding)
         .impl_bind(pkg_binding)
@@ -1476,7 +1488,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
             VerifierKind::File
         ]
     );
-    let pkg_k = key(K::Component, "tanstack_query");
+    let pkg_k = key(K::Extern, "tanstack_query");
     let packages = g.packages(&pkg_k);
     assert_eq!(packages.len(), 1);
     assert_eq!(packages[0].name, "@tanstack/react-query");
@@ -1491,7 +1503,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
 fn code_variants_are_validated_per_target_kind() {
     let g = Scn::new()
         .cmp("core")
-        .cmp_with("ext", json!({ "external": true }))
+        .ext("ext")
         .op("run", "core")
         .impl_bind(ibind(
             K::Component,
@@ -1505,7 +1517,7 @@ fn code_variants_are_validated_per_target_kind() {
             vec![],
         ))
         .impl_bind(ibind(
-            K::Component,
+            K::Extern,
             "ext",
             &[],
             vec![code_package("@ext/lib"), code_file("src/ext.rs")],
@@ -1531,15 +1543,15 @@ fn code_variants_are_validated_per_target_kind() {
         invalid_entities,
         BTreeSet::from([
             "component.core".to_string(),
-            "component.ext".to_string(),
+            "extern.ext".to_string(),
             "operation.run".to_string()
         ])
     );
     assert_msgs_contain(
         &g.msgs_with(Rule::SpecInvalidBind),
         &[
-            "entry `package` is not valid for an internal component",
-            "entry `file` is not valid for an external component",
+            "entry `package` is not valid for a component",
+            "entry `file` is not valid for an extern",
             "entry `glob` is not valid for an operation",
             "entry `package` is not valid for an operation",
         ],
@@ -1552,7 +1564,7 @@ fn code_variants_are_validated_per_target_kind() {
     assert_eq!(g.symbol_refs(&core_k), vec![&SymbolRef::new("Core")]);
     assert!(g.packages(&core_k).is_empty());
 
-    let ext_k = key(K::Component, "ext");
+    let ext_k = key(K::Extern, "ext");
     assert_eq!(g.packages(&ext_k).len(), 1);
     assert_eq!(g.packages(&ext_k)[0].name, "@ext/lib");
     assert_eq!(g.code_refs(&ext_k).len(), 1);
@@ -1631,7 +1643,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     // graph state, while valid sibling entries still merge.
     let g = Scn::new()
         .sec_packs()
-        .cmp_with("ext_lib", json!({ "external": true }))
+        .ext("ext_lib")
         .cmp("core")
         .iface("api", "wire")
         .op("run", "core")
@@ -1644,7 +1656,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
             vec![verifier_sym("test_safe")],
         ))
         .impl_bind(ibind(
-            K::Component,
+            K::Extern,
             "ext_lib",
             &["src/ext/**"],
             vec![code_package("@ext/lib")],
@@ -1677,20 +1689,20 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
 
     assert_eq!(
         g.entities_with(Rule::SpecInvalidBind),
-        vec!["component.ext_lib", "invariant.safe_inv", "operation.run"]
+        vec!["extern.ext_lib", "invariant.safe_inv", "operation.run"]
     );
     assert_msgs_contain(
         &g.msgs_with(Rule::SpecInvalidBind),
         &[
             "`impl.Bind.code` entry `symbol` is not valid for this target",
-            "`impl.Bind.code` entry `glob` is not valid for an external component",
+            "`impl.Bind.code` entry `glob` is not valid for an extern",
             "`impl.Bind.code` entry `glob` is not valid for an operation",
         ],
         "invalid code variants",
     );
     let (inv_k, ext_k, op_k, core_k, iface_k) = (
         key(K::Invariant, "safe_inv"),
-        key(K::Component, "ext_lib"),
+        key(K::Extern, "ext_lib"),
         key(K::Operation, "run"),
         key(K::Component, "core"),
         key(K::Interface, "api"),
@@ -2182,11 +2194,14 @@ fn a_target_listed_twice_in_uses_is_invalid_for_components_and_interfaces() {
 
 #[test]
 fn a_dependency_listed_twice_names_the_constructor_of_its_declaration() {
-    for (external, constructor) in [(true, "ref.Extern(...)"), (false, "ref.Component(...)")] {
-        let twice = json!([rc("store"), rc("store")]);
+    for (kind, target_ref, constructor) in [
+        (K::Extern, re("store"), "ref.Extern(...)"),
+        (K::Component, rc("store"), "ref.Component(...)"),
+    ] {
+        let twice = json!([target_ref, target_ref]);
         let graph = Graph::build(
             vec![
-                make_entity(K::Component, "store", json!({ "external": external })),
+                make_entity(kind, "store", json!({})),
                 make_entity(
                     K::Component,
                     "caller",
@@ -3105,57 +3120,85 @@ fn step_rejects_unknown_fields_and_entity_deduplicates_outgoing_refs() {
 }
 
 #[test]
-fn external_component_cannot_be_parent_or_owner_and_internal_cannot_trigger_flow() {
+fn component_extern_unresolved_ref_hints_and_trigger_decode() {
     let g = Scn::new()
-        .cmp_with("etcd", json!({ "external": true }))
+        .ext("etcd")
         .cmp("core")
         .cmp_child("child_bad", "etcd")
         .cmp_child("child_ok", "core")
         .op("op_bad", "etcd")
         .state("state_bad", "etcd")
         .flow_with(
-            "from_internal",
-            json!({ "triggered_by": [rc("core")], "steps": [step_text("Runs.")] }),
+            "from_wrong_extern",
+            json!({ "triggered_by": [re("core")], "steps": [step_text("Runs.")] }),
         )
         .flow_with(
             "from_extern",
-            json!({ "triggered_by": [rc("etcd")], "steps": [step_text("Runs.")] }),
+            json!({ "triggered_by": [re("etcd")], "steps": [step_text("Runs.")] }),
         )
         .build();
     assert_eq!(
-        g.entities_with(Rule::SpecSchema),
+        g.entities_with(Rule::SpecUnresolvedRef),
         [
             "component.child_bad",
-            "flow.from_internal",
+            "flow.from_wrong_extern",
             "operation.op_bad",
             "state.state_bad",
         ]
     );
-    let flow_diag = g
-        .diagnostics
-        .iter()
-        .find(|d| {
-            d.entity
-                .as_ref()
-                .is_some_and(|k| k == &key(K::Flow, "from_internal"))
-        })
-        .unwrap();
+    let msg_of = |kind, id| {
+        g.diagnostics
+            .iter()
+            .find(|d| d.entity.as_ref().is_some_and(|k| k == &key(kind, id)))
+            .unwrap()
+            .message
+            .as_str()
+    };
     assert!(
-        flow_diag.message.contains(
-            "`triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
+        msg_of(K::Component, "child_bad").contains(
+            "`etcd` is declared with `ael.Extern`, and `parent` accepts only an `ael.Component`"
         ),
         "{}",
-        flow_diag.message
+        msg_of(K::Component, "child_bad")
     );
+    assert!(
+        msg_of(K::Operation, "op_bad").contains(
+            "`etcd` is declared with `ael.Extern`, and `owner` accepts only an `ael.Component`"
+        ),
+        "{}",
+        msg_of(K::Operation, "op_bad")
+    );
+    assert!(
+        msg_of(K::Flow, "from_wrong_extern").contains(
+            "`core` is declared with `ael.Component`, and `triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
+        ),
+        "{}",
+        msg_of(K::Flow, "from_wrong_extern")
+    );
+
+    // `triggered_by` rejects `component` refs at decode time.
+    let mut map = json!({
+        "kind": "flow",
+        "id": "from_internal",
+        "title": "From internal",
+        "triggered_by": [rc("core")],
+        "steps": [step_text("Runs.")],
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    assert!(Entity::from_raw_map(map.clone()).is_err());
+    map.insert("triggered_by".to_string(), json!([re("etcd")]));
+    assert!(Entity::from_raw_map(map).is_ok());
 }
 
 #[test]
-fn flow_triggered_by_untrusted_state_or_component_taints_privileged_sink() {
+fn flow_triggered_by_untrusted_state_or_extern_taints_privileged_sink() {
     let g = Scn::new()
         .sec_packs()
         .cmp("app")
         .cmp("priv")
-        .cmp_with("webhook", json!({ "external": true }))
+        .ext("webhook")
         .state("inbox", "app")
         .op("execute", "priv")
         .flow_with(
@@ -3164,14 +3207,10 @@ fn flow_triggered_by_untrusted_state_or_component_taints_privileged_sink() {
         )
         .flow_with(
             "from_extern",
-            json!({ "triggered_by": [rc("webhook")], "steps": [step(ro("execute"))] }),
-        )
-        .flow_with(
-            "from_internal",
-            json!({ "triggered_by": [rc("app")], "steps": [step(ro("execute"))] }),
+            json!({ "triggered_by": [re("webhook")], "steps": [step(ro("execute"))] }),
         )
         .priv_of("priv", Priv::Privileged)
-        .priv_of("webhook", Priv::Untrusted)
+        .ext_priv_of("webhook", Priv::Untrusted)
         .integrity_of(K::State, "inbox", Int::Untrusted)
         .build();
     assert_eq!(

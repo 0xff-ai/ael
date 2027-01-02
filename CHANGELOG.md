@@ -65,6 +65,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `ael.Extern` now has its own entity kind `extern` with keys `extern.<id>`,
+  instead of sharing `component.<id>` with `ael.Component`. `Component` drops the `external`
+  field, and `Component` and `Extern` keep independent per-kind IDs. JSON reports emit
+  `"kind": "extern"` and body tag `"Extern"`, CLI output qualifies extern references as
+  `extern.<id>`, and `spec/unresolved-ref` hints when `ref.Component` and `ref.Extern` cross.
 - Everything AEL keeps outside repositories is now in one directory:
   `~/.local/state/ael`, or `%LOCALAPPDATA%\ael` on Windows. `XDG_STATE_HOME` changes
   it, and `ael doctor` shows it. AEL deletes compiled specs and daemon directories

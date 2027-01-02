@@ -91,11 +91,11 @@ impl<'a> ContractObligations<'a> {
             && !dependencies.is_empty()
         {
             let observed = observed_imports();
-            // Imports resolve to components, never to interfaces.
+            // Imports resolve to components or externs, never to interfaces.
             for dep in dependencies.iter_mut().filter(|dep| {
-                dep.to
-                    .parse()
-                    .is_ok_and(|key: EntityKey| key.kind == EntityKind::Component)
+                dep.to.parse().is_ok_and(|key: EntityKey| {
+                    matches!(key.kind, EntityKind::Component | EntityKind::Extern)
+                })
             }) {
                 dep.observed_import_lines =
                     Some(observed.get(&dep.to).cloned().unwrap_or_default());

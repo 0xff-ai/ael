@@ -92,8 +92,7 @@ fn assert_forbidden_imports(engine: &mut Engine, file: &str, expected: &[(u64, &
         assert!(loc.file.ends_with(file), "{diag:?}");
         assert_eq!(loc.line, line, "{diag:?}");
         assert!(
-            diag.message
-                .contains(&format!("(component.{target}{route})")),
+            diag.message.contains(&format!("({target}{route})")),
             "{diag:?}"
         );
     }
@@ -116,8 +115,9 @@ fn forbidden_imports(engine: &mut Engine) -> Vec<(String, u64, String)> {
         .map(|diag| {
             assert_eq!(diag.rule, Rule::ArchForbiddenDep, "{report:?}");
             let loc = diag.loc.as_ref().unwrap();
-            // "`file` (component.caller) imports `x` (component.target), which ..."
-            let target = diag.message.split("(component.").nth(2).unwrap();
+            // "`file` (component.caller) imports `x` (<kind>.<target>), which ..."
+            let target = diag.message.split(" imports `").nth(1).unwrap();
+            let target = target.split(" (").nth(1).unwrap();
             let target = target.split([')', ',']).next().unwrap();
             let file = loc.file.to_string_lossy().replace('\\', "/");
             (file, loc.line, target.to_owned())
@@ -184,15 +184,15 @@ from private.secret import Task
     assert_eq!(
         forbidden_imports(&mut engine),
         [
-            ("app/inline.ts", 1, "private"),
-            ("app/inline.ts", 2, "private"),
-            ("app/inline.ts", 3, "fs"),
-            ("app/inline.ts", 4, "fs"),
-            ("app/value.py", 5, "subprocess"),
-            ("app/value.py", 6, "private"),
-            ("app/value.ts", 1, "private"),
-            ("app/value.ts", 2, "fs"),
-            ("app/value.ts", 3, "fs"),
+            ("app/inline.ts", 1, "component.private"),
+            ("app/inline.ts", 2, "component.private"),
+            ("app/inline.ts", 3, "extern.fs"),
+            ("app/inline.ts", 4, "extern.fs"),
+            ("app/value.py", 5, "extern.subprocess"),
+            ("app/value.py", 6, "component.private"),
+            ("app/value.ts", 1, "component.private"),
+            ("app/value.ts", 2, "extern.fs"),
+            ("app/value.ts", 3, "extern.fs"),
         ]
         .map(|(file, line, target)| (file.to_owned(), line, target.to_owned()))
     );
@@ -250,20 +250,20 @@ import 'former_fs';
         &mut engine,
         "app/main.ts",
         &[
-            (1, "node_fs", ""),
-            (2, "node_fs", ""),
-            (3, "node_fs", ""),
-            (4, "node_fs", ""),
-            (5, "processes", ""),
-            (6, "node_fs", ""),
-            (7, "crypto", ""),
-            (8, "scoped", ""),
-            (9, "node_fs", ""),
-            (10, "@aws-sdk/client-s3", ""),
-            (11, "@aws-sdk/client-s3", ""),
-            (12, "express", ""),
-            (19, "node_fs", ""),
-            (26, "secret", ""),
+            (1, "extern.node_fs", ""),
+            (2, "extern.node_fs", ""),
+            (3, "extern.node_fs", ""),
+            (4, "extern.node_fs", ""),
+            (5, "extern.processes", ""),
+            (6, "extern.node_fs", ""),
+            (7, "extern.crypto", ""),
+            (8, "extern.scoped", ""),
+            (9, "extern.node_fs", ""),
+            (10, "extern.@aws-sdk/client-s3", ""),
+            (11, "extern.@aws-sdk/client-s3", ""),
+            (12, "extern.express", ""),
+            (19, "extern.node_fs", ""),
+            (26, "component.secret", ""),
         ],
     );
 }
@@ -297,15 +297,19 @@ import "fmt"
     );
     let mut engine = open_engine(&repo);
     let check = |engine: &mut Engine, target| {
-        let expected = [(2, target, ""), (3, "os/exec", ""), (4, "upstream", "")];
+        let expected = [
+            (2, target, ""),
+            (3, "extern.os/exec", ""),
+            (4, "extern.upstream", ""),
+        ];
         assert_forbidden_imports(engine, "cmd/main.go", &expected);
     };
-    check(&mut engine, "secret");
+    check(&mut engine, "component.secret");
     repo.write("go.mod", "module example.com/new\n");
-    check(&mut engine, "upstream");
+    check(&mut engine, "extern.upstream");
     repo.remove("go.mod");
     repo.write("go.mod", "module example.com/app\n");
-    check(&mut engine, "secret");
+    check(&mut engine, "component.secret");
 }
 fn barrel_repo(barrel: &str, caller: &[&str], targets: &[(&str, Binding)]) -> TestRepo {
     let repo = forbidden_repo(None, caller, targets);
@@ -346,13 +350,13 @@ fn python_forbids_follow_owned_barrels_and_match_external_modules() {
         &[
             (
                 1,
-                "secret",
+                "component.secret",
                 ", re-exported at `gateway/__init__.py:1` from `internal/secret.py`",
             ),
-            (2, "subprocess", ""),
-            (3, "os", ""),
-            (4, "urllib", ""),
-            (5, "network", ""),
+            (2, "extern.subprocess", ""),
+            (3, "extern.os", ""),
+            (4, "extern.urllib", ""),
+            (5, "extern.network", ""),
         ],
     );
 }
@@ -381,11 +385,11 @@ fn c_forbids_follow_owned_umbrella_headers_and_match_system_headers() {
         &[
             (
                 1,
-                "secret",
+                "component.secret",
                 ", re-exported at `public.h:1` from `internal/secret.h`",
             ),
-            (2, "threads", ""),
-            (3, "sys/socket.h", ""),
+            (2, "extern.threads", ""),
+            (3, "extern.sys/socket.h", ""),
         ],
     );
 }
@@ -397,7 +401,7 @@ fn assert_forwarded_forbids(engine: &mut Engine, file: &str, expected: &[(u64, &
     let [contract] = crate::index_config::contracts(engine, [file]);
     assert!(contract.boundaries_enforced);
     let targets = contract.forbids.iter().map(|r| r.target.as_str());
-    assert!(targets.eq(["component.external"]));
+    assert!(targets.eq(["extern.external"]));
     assert_forbidden_imports(engine, file, expected);
 }
 
@@ -414,9 +418,9 @@ fn python_forbids_match_from_import_submodules() {
         &mut engine,
         "app/main.py",
         &[
-            (1, "external", ""),
-            (2, "external", ""),
-            (3, "external", ""),
+            (1, "extern.external", ""),
+            (2, "extern.external", ""),
+            (3, "extern.external", ""),
         ],
     );
     repo.write_fixture(
@@ -461,7 +465,7 @@ fn barrel_shadowing(
     let repo = forwarding_repo("gateway/**", package);
     let mut engine = open_engine(&repo);
     let route = format!(", re-exported at `{gateway}:1` from `{origin}`");
-    let expected = [(1, "external", route.as_str())];
+    let expected = [(1, "extern.external", route.as_str())];
     for &(barrel, app, forwarded) in edits {
         repo.write(gateway, barrel).write(caller, app);
         assert_forwarded_forbids(&mut engine, caller, if forwarded { &expected } else { &[] });
@@ -488,7 +492,7 @@ fn c_forbids_follow_external_umbrella_includes_through_cycles() {
             "gateway/public.h" => public,
             "gateway/cycle.h" => cycle,
         );
-        assert_forwarded_forbids(&mut engine, caller, &[(1, "external", route)]);
+        assert_forwarded_forbids(&mut engine, caller, &[(1, "extern.external", route)]);
     }
 }
 
@@ -522,9 +526,9 @@ ael.Extern("external") {{ title="Fixture", statement="Remote dependency.", binds
 fn go_forbids_use_the_selected_replacement_owner_and_external_fallback() {
     let repo = go_replacement_repo("provider");
     let mut engine = open_engine(&repo);
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "provider", "")]);
+    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "component.provider", "")]);
     fixture!(repo, "go.mod" => &GO_REPLACEMENT.replace("./deps/provider", "../provider"));
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "external", "")]);
+    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "extern.external", "")]);
 }
 #[test]
 fn absolute_go_replacements_bind_to_the_selected_checkout_revision() {
@@ -538,7 +542,7 @@ fn absolute_go_replacements_bind_to_the_selected_checkout_revision() {
 
     let provider = repo.root().canonicalize().unwrap().join("deps/provider");
     fixture!(repo, "go.mod" => &GO_REPLACEMENT.replace("./deps/provider", &format!("\"{}\"", provider.display())));
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "provider", "")]);
+    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "component.provider", "")]);
     let head = GitRev::parse(repo.commit("Forbidden checkout replacement")).unwrap();
 
     let outside = tempfile::tempdir().unwrap();
@@ -550,7 +554,7 @@ fn absolute_go_replacements_bind_to_the_selected_checkout_revision() {
     )
     .unwrap();
     fixture!(repo, "go.mod" => &GO_REPLACEMENT.replace("./deps/provider", &format!("\"{}\"", outside.path().display())));
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "external", "")]);
+    assert_forbidden_imports(&mut engine, "cmd/main.go", &[(2, "extern.external", "")]);
 
     repo.remove("deps/provider/private/provider.go");
     let report = engine.diff(&base, &DiffTarget::Revision(head)).unwrap();
@@ -621,7 +625,7 @@ fn typescript_reexports_keep_external_origins_for_runtime_requests() {
         "app/main.ts" => "import { readFile } from '../gateway';\nimport { local, type Stats } from '../gateway';\nimport { local as other } from '../gateway';\n",
     );
     let route = ", re-exported at `gateway/index.ts:2` from `node:fs`";
-    assert_forwarded_forbids(&mut engine, "app/main.ts", &[(1, "external", route)]);
+    assert_forwarded_forbids(&mut engine, "app/main.ts", &[(1, "extern.external", route)]);
 
     // Both requests are runtime imports, even though Stats is forwarded as a type.
     fixture!(repo,
@@ -632,7 +636,7 @@ fn typescript_reexports_keep_external_origins_for_runtime_requests() {
     assert_forwarded_forbids(
         &mut engine,
         "app/main.ts",
-        &[(1, "external", route), (2, "external", route)],
+        &[(1, "extern.external", route), (2, "extern.external", route)],
     );
 }
 #[test]
@@ -754,7 +758,7 @@ fn python_module_imports_forbid_only_the_attributes_the_importer_reads() {
         "app/main.py",
         &[(
             1,
-            "external",
+            "extern.external",
             ", re-exported at `tools/cli.py:1` from `subprocess`",
         )],
     );
@@ -777,7 +781,7 @@ fn python_type_checking_imports_are_not_runtime_forbidden_deps() {
          else:\n    import subprocess as runtime\n",
     );
     let mut engine = open_engine(&repo);
-    assert_forbidden_imports(&mut engine, "app/main.py", &[(10, "external", "")]);
+    assert_forbidden_imports(&mut engine, "app/main.py", &[(10, "extern.external", "")]);
     let refs = engine
         .scan_refs_report(&ael_engine::RefsScanOptions {
             target: "internal/secret.py".into(),
@@ -830,7 +834,7 @@ fn live_manifest(
     let mut engine = open_engine(&repo);
     assert_forbidden_imports(&mut engine, file, &[]);
     repo.write(manifest, body);
-    assert_forbidden_imports(&mut engine, file, &[(line, "secret", "")]);
+    assert_forbidden_imports(&mut engine, file, &[(line, "component.secret", "")]);
     repo.remove(manifest);
     assert_forbidden_imports(&mut engine, file, &[]);
 }
@@ -847,12 +851,12 @@ fn go_project() -> TestRepo {
     repo
 }
 #[rstest]
-#[case::manifest(python_project(), PROJECT, VAULT, "secret")]
+#[case::manifest(python_project(), PROJECT, VAULT, "component.secret")]
 #[case::attribute(
     tools_repo(),
     "app/main.py",
     "from tools import cli\ncli.run()\ncli.subprocess.run()\n",
-    "external"
+    "extern.external"
 )]
 fn python_diff(
     #[case] mut repo: TestRepo,
@@ -871,12 +875,7 @@ fn python_diff(
         if path == PROJECT {
             assert!(report.has_breaking_changes());
         }
-        assert_drift(
-            &report.drift_findings,
-            "app/main.py",
-            1,
-            &format!("component.{target}"),
-        );
+        assert_drift(&report.drift_findings, "app/main.py", 1, target);
     }
     if path == PROJECT {
         let reverse = engine.diff(&head, &Revision(base)).unwrap();
@@ -967,7 +966,7 @@ ael.Extern("serialization") { title="Serialization", statement="Encoding.", bind
         assert_forbidden_imports(
             &mut engine,
             caller,
-            &[(1, "http", ""), (2, "serialization", "")],
+            &[(1, "extern.http", ""), (2, "extern.serialization", "")],
         );
     }
 }
@@ -990,7 +989,7 @@ else: import subprocess");
     assert_forbidden_imports(
         &mut engine,
         "app/main.py",
-        &[(5, "external", ""), (7, "external", "")],
+        &[(5, "extern.external", ""), (7, "extern.external", "")],
     );
 }
 #[test]
@@ -1007,7 +1006,7 @@ fn forwarded_type_export_cannot_hide_a_runtime_request() {
         "app/main.ts",
         &[(
             2,
-            "external",
+            "extern.external",
             ", re-exported at `gateway/index.ts:1` from `node:fs`",
         )],
     );
@@ -1047,11 +1046,11 @@ fn workspace_forbids_follow_conditional_exports_and_mixed_cycles() {
         &mut engine,
         "app/main.ts",
         &[
-            (1, "types", ""),
-            (2, "runtime", ""),
+            (1, "component.types", ""),
+            (2, "component.runtime", ""),
             (
                 3,
-                "runtime",
+                "component.runtime",
                 ", re-exported at `gateway/index.ts:1` from `packages/pkg/runtime.ts`",
             ),
         ],
@@ -1085,7 +1084,7 @@ ael.Extern("external") { title="External", statement="External dependency.", bin
     assert_forbidden_imports(
         &mut engine,
         "src/modules/feed/index.ts",
-        &[(1, "vault", "")],
+        &[(1, "component.vault", "")],
     );
 
     fixture!(repo,
@@ -1095,7 +1094,7 @@ ael.Extern("external") { title="External", statement="External dependency.", bin
     assert_forwarded_forbids(
         &mut engine,
         "src/modules/vault/config.ts",
-        &[(1, "external", "")],
+        &[(1, "extern.external", "")],
     );
 }
 

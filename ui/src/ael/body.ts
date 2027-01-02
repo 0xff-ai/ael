@@ -7,6 +7,7 @@ import type {
   DecisionSpec,
   EntityBody,
   EntityRef,
+  ExternSpec,
   FlowSpec,
   InterfaceSpec,
   InvariantSpec,
@@ -23,6 +24,7 @@ export type KindBody =
   | { kind: 'requirement'; spec: RequirementSpec }
   | { kind: 'invariant'; spec: InvariantSpec }
   | { kind: 'component'; spec: ComponentSpec }
+  | { kind: 'extern'; spec: ExternSpec }
   | { kind: 'interface'; spec: InterfaceSpec }
   | { kind: 'state'; spec: StateSpec }
   | { kind: 'operation'; spec: OperationSpec }
@@ -37,6 +39,7 @@ const KIND_OF_TAG: Record<TagOf<EntityBody>, KindBody['kind']> = {
   Requirement: 'requirement',
   Invariant: 'invariant',
   Component: 'component',
+  Extern: 'extern',
   Interface: 'interface',
   State: 'state',
   Operation: 'operation',
@@ -58,10 +61,9 @@ export function regimesOf(body: EntityBody): readonly Regime[] {
   return kind === 'invariant' ? (spec.holds_in ?? []) : [];
 }
 
-/** A component outside the system: a dependency it uses and does not own. */
+/** An entity outside the system: an external dependency it uses and does not own. */
 export function isExternal(body: EntityBody): boolean {
-  const { kind, spec } = bodyOf(body);
-  return kind === 'component' && spec.external;
+  return bodyOf(body).kind === 'extern';
 }
 
 /** The component that owns a state or an operation; undefined for every other kind. */

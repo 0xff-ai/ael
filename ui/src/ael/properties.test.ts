@@ -184,7 +184,9 @@ function stubBody(kind: EntityKind): EntityBody {
     case 'invariant':
       return { Invariant: { category: 'safety' } };
     case 'component':
-      return { Component: { external: false } };
+      return { Component: {} };
+    case 'extern':
+      return { Extern: {} };
     case 'interface':
       return { Interface: { mechanism: 'api' } };
     case 'state':
@@ -468,8 +470,8 @@ describe('Hegel properties: orderDocument', () => {
     hegel.test((tc) => {
       const graph = tc.draw(syntheticGraphGen(false), 'graph');
       const sections = orderDocument(graph, 'component');
-      const components = graph.byKind('component');
-      /** The component an entity belongs to by the graph's edges: its own, or the first implementer. */
+      const components = [...graph.byKind('component'), ...graph.byKind('extern')];
+      /** The component or extern an entity belongs to by the graph's edges: its own, or the first implementer. */
       const home = (key: EntityKey): EntityKey | undefined => {
         switch (key.kind) {
           case 'state':
@@ -486,7 +488,7 @@ describe('Hegel properties: orderDocument', () => {
         }
       };
       for (const { entity } of graph.all) {
-        if (entity.key.kind === 'component') {
+        if (entity.key.kind === 'component' || entity.key.kind === 'extern') {
           continue;
         }
         const owner = home(entity.key);

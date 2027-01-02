@@ -59,7 +59,7 @@ schema Extern[_id: str](Entity):
     """Dependency outside this repository that the spec needs to name, not every third-party package.
 
     Declare one when another entity refers to it, for example in `uses`, `forbids`, or `scope`: a database, an OS kernel, or a library behind a boundary.
-    An `Extern` is an entity of kind `component`: refer to it with `ref.Extern("<id>")`, and do not reuse the ID of a `Component`.
+    Refer to it with `ref.Extern("<id>")`.
     Bind its packages via `impl.Package` entries in `impl.Bind.code`; it cannot claim repo files.
 
     Examples
@@ -72,7 +72,7 @@ schema Extern[_id: str](Entity):
     ```
     """
     id = _id
-    kind: "component" = "component"
+    kind: "extern" = "extern"
     implements?: [InterfaceRef] # `Interface`s this dependency provides or serves.
 
 schema Interface[_id: str](Entity):
