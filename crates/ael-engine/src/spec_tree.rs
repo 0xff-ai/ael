@@ -174,7 +174,15 @@ impl SpecTree {
                 _ => bail!("`.ael/{path}` must be a regular file with a portable name"),
             }
         }
-        ael_kcl::load_workspace_from_ael_dir(&ael_dir)
+        match ael_kcl::load_workspace_from_ael_dir(&ael_dir) {
+            Ok(mut workspace) => {
+                // Also strip the uncanonicalized `TempDir` path (e.g. macOS `/var/folders` vs `/private/var/folders`).
+                ael_kcl::relativize_workspace_locs_against(&mut workspace, temp.path());
+                Ok(workspace)
+            }
+            Err(err) if crate::error::is_empty_workspace(&err) => Err(err),
+            Err(err) => Err(crate::error::relativize_error(err, temp.path())),
+        }
     }
 
     /// Parse the captured `.ael/ael.pins`, with the diagnostics of [`crate::SpecDir::read_pins`].

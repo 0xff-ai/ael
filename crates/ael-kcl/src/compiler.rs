@@ -1575,14 +1575,22 @@ fn relativize_text(text: &str, root: &Path) -> String {
     out
 }
 
-/// Normalize every `SourceLoc.file` and embedded root path inside
-/// diagnostic messages in `ws` to a repo-relative path (stripping the canonical repository root
-/// parent of `ael_dir`) so CLI, cache, WASI, and JSON outputs never leak host-absolute or
-/// temporary staging paths.
-fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
-    let Some(repo_root) = ael_dir.parent() else {
-        return;
-    };
+/// Replace occurrences of `root` (both raw and canonicalized forms) in `text` with
+/// workspace-relative paths.
+#[must_use]
+pub fn relativize_message(text: &str, root: &Path) -> String {
+    let mut out = relativize_text(text, root);
+    if let Ok(canon) = root.canonicalize()
+        && canon != root
+    {
+        out = relativize_text(&out, &canon);
+    }
+    out
+}
+
+/// Normalize every `SourceLoc.file` and embedded root path inside diagnostic messages in `ws`
+/// against `repo_root`, stripping host-absolute or temporary staging prefixes.
+pub fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &Path) {
     if let Some(sys) = ws.context.system.as_mut()
         && let Some(loc) = sys.loc.as_mut()
     {
@@ -1619,6 +1627,17 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
             strip_repo_root_prefix(&mut loc.file, repo_root);
         }
     }
+}
+
+/// Normalize every `SourceLoc.file` and embedded root path inside
+/// diagnostic messages in `ws` to a repo-relative path (stripping the canonical repository root
+/// parent of `ael_dir`) so CLI, cache, WASI, and JSON outputs never leak host-absolute or
+/// temporary staging paths.
+fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
+    let Some(repo_root) = ael_dir.parent() else {
+        return;
+    };
+    relativize_workspace_locs_against(ws, repo_root);
 }
 
 /// True when `err` was caused by a permission-denied or read-only-filesystem write.

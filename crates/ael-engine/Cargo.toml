@@ -36,9 +36,6 @@ tempfile.workspace = true
 thiserror.workspace = true
 walkdir.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
-
 [features]
 test-support = []
 

@@ -81,6 +81,41 @@ export type EntityKind = z.infer<typeof EntityKind>;
 export const EntityKey = z.strictObject({ id: EntityId, kind: EntityKind });
 export type EntityKey = z.infer<typeof EntityKey>;
 
+export const ReexportHop = z.strictObject({
+  file: z.string(),
+  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  origin: z.string(),
+});
+export type ReexportHop = z.infer<typeof ReexportHop>;
+
+export const InvariantTrigger = z.strictObject({
+  file: z.string(),
+  symbols: z.array(z.string()).optional(),
+});
+export type InvariantTrigger = z.infer<typeof InvariantTrigger>;
+
+export const VerifierKind = z.enum(['symbol', 'file']);
+export type VerifierKind = z.infer<typeof VerifierKind>;
+
+export const VerifierAnchor = z.strictObject({ kind: VerifierKind, target: z.string() });
+export type VerifierAnchor = z.infer<typeof VerifierAnchor>;
+
+export const DiagnosticDetail = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('forbidden_component'), target: EntityKey }),
+  z.strictObject({
+    kind: z.literal('forbidden_import'),
+    precedent: z.string().nullable().optional(),
+    reexport: z.union([ReexportHop, z.null()]).optional(),
+    target: EntityKey,
+  }),
+  z.strictObject({
+    kind: z.literal('invariant_triggers'),
+    triggers: z.array(InvariantTrigger).optional(),
+    verifiers: z.array(VerifierAnchor).optional(),
+  }),
+]);
+export type DiagnosticDetail = z.infer<typeof DiagnosticDetail>;
+
 export const GoverningDecision = z.strictObject({
   key: EntityKey,
   rationale: z.string(),
@@ -134,6 +169,7 @@ export const Severity = z.enum(['error', 'warning']);
 export type Severity = z.infer<typeof Severity>;
 
 export const AgentDiagnostic = z.strictObject({
+  detail: z.union([DiagnosticDetail, z.null()]).optional(),
   doc: z.string().optional(),
   entity: z.union([EntityKey, z.null()]),
   escalate_hint: z.string(),
@@ -452,9 +488,6 @@ export const BoundVerifierDto = z.strictObject({
 });
 export type BoundVerifierDto = z.infer<typeof BoundVerifierDto>;
 
-export const VerifierKind = z.enum(['symbol', 'file']);
-export type VerifierKind = z.infer<typeof VerifierKind>;
-
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
@@ -590,6 +623,7 @@ export const UnusedWaiver = z.strictObject({
 export type UnusedWaiver = z.infer<typeof UnusedWaiver>;
 
 export const Diagnostic = z.strictObject({
+  detail: z.union([DiagnosticDetail, z.null()]).optional(),
   entity: z.union([EntityKey, z.null()]),
   loc: z.union([SourceLoc, z.null()]),
   message: z.string(),

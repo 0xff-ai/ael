@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use ael_engine::{
-    AnchorPinKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
-    DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, HistoryReport,
-    ProvenanceEvent, RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions,
+    AnchorPinKind, BoundWorkspace, BuiltContext, ContextOptions, ContextScope,
+    DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, ProvenanceEvent,
+    RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions, build_history_report,
 };
 use ael_model::{
     Confidentiality, DataIntegrity, EntityKey, EntityKind, Graph, InvariantRef, Privilege,
@@ -20,12 +20,12 @@ fn key(kind: EntityKind, id: &str) -> EntityKey {
 }
 
 /// Entity keys present in a built envelope, for set-membership assertions.
-fn present(env: &ContextEnvelope) -> BTreeSet<EntityKey> {
+fn present(env: &BuiltContext) -> BTreeSet<EntityKey> {
     env.entities.iter().map(|e| e.key.clone()).collect()
 }
 
 /// Build a context envelope from a live [`Engine`], as `ael inspect` does.
-fn inspect(engine: &mut Engine, queries: &[&str], options: ContextOptions) -> ContextEnvelope {
+fn inspect(engine: &mut Engine, queries: &[&str], options: ContextOptions) -> BuiltContext {
     let queries: Vec<String> = queries.iter().map(|q| (*q).to_owned()).collect();
     engine.context(&queries, &options).expect("context")
 }
@@ -287,7 +287,7 @@ fn context_renders_security_bindings_and_state_phases() {
     );
     let opts = ContextOptions {
         snippets: None,
-        scope: ContextScope::Full,
+        scope: Some(ContextScope::Full),
     };
     let env = inspect(&mut engine, &["component.vault"], opts);
     let binding = |kind, id| &env.security_bindings[&key(kind, id)];
@@ -463,7 +463,7 @@ fn inspect_scopes_snippets_and_includes_related_anchors() {
 
     let opts = ContextOptions {
         snippets: Some(SnippetOptions::default()),
-        scope: ContextScope::Full,
+        scope: Some(ContextScope::Full),
     };
     let env = inspect(&mut engine, &["operation.hot_path"], opts);
     assert_eq!(env.snippets.len(), 1);
@@ -482,7 +482,7 @@ fn inspect_scopes_snippets_and_includes_related_anchors() {
 
     let opts = ContextOptions {
         snippets: None,
-        scope: ContextScope::Essential,
+        scope: Some(ContextScope::Essential),
     };
     let tight = inspect(&mut engine, &["flow.hot_loop"], opts);
     assert!(present(&tight).contains(&key(EntityKind::Flow, "hot_loop")));
@@ -660,7 +660,7 @@ ael.Decision("use_wal") {
 
     // A non-Git directory degrades to `HistoryGitProvenance::Unavailable`.
     let non_git = TestRepo::non_git();
-    let ng_report = HistoryReport::build(
+    let ng_report = build_history_report(
         non_git.root(),
         &Workspace {
             graph: engine.cached_workspace().unwrap().graph.clone(),
@@ -879,7 +879,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     // A bare scan stays compact: no raw test dump and no reversed "candidate forbids" table.
-    let bare = engine.scan().unwrap();
+    let bare = engine.scan(&ScanOptions::default()).unwrap();
     assert!(bare.tests.is_none(), "default scan must omit test dump");
     assert_md(&render::scan(&bare), &[], &["Candidate forbids"]);
     assert_eq!(bare.cycles.len(), 1);
@@ -897,7 +897,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
 
     // `--path` scopes every section, `--symbols --internal --tests` widen the inventory.
     let scoped = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             path: Some("crates/journal".to_owned()),
             symbols: true,
             internal: true,
@@ -993,7 +993,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
         .count();
     assert_eq!(imports, 1, "{jsonl}");
     let disabled = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             git_window: 0,
             ..Default::default()
         })
@@ -1008,7 +1008,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     ] {
         let rules: String = (0..count).map(|n| format!("/dir{n}/ @team\n")).collect();
         repo.write("CODEOWNERS", &rules);
-        let md = render::scan(&engine.scan().unwrap());
+        let md = render::scan(&engine.scan(&ScanOptions::default()).unwrap());
         let line = md
             .split_inclusive('\n')
             .find(|line| line.starts_with("**CODEOWNERS**"))
@@ -1019,7 +1019,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     // A broken `.ael/` must NOT fail `scan` — owners fall back cleanly to empty.
     repo.spec("system.k", "not valid kcl {{{");
     let broken = engine
-        .scan()
+        .scan(&ScanOptions::default())
         .expect("scan must succeed even with broken .ael/");
     assert!(broken.groups.items.iter().all(|g| g.owners.is_empty()));
 }
@@ -1037,12 +1037,12 @@ fn scan_shows_declarations_only_with_symbols() {
     }
     let mut engine =
         ael_engine::Engine::new(ael_engine::EngineConfig::new(anchor_repo.root())).unwrap();
-    let default_scan = engine.scan().unwrap();
+    let default_scan = engine.scan(&ScanOptions::default()).unwrap();
     assert!(default_scan.symbols.is_none());
     assert!(!render::scan(&default_scan).contains("## Public declarations"));
 
     let sym_scan = engine
-        .scan_report(&ael_engine::ScanOptions {
+        .scan(&ael_engine::ScanOptions {
             symbols: true,
             ..Default::default()
         })
@@ -1340,18 +1340,14 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
         &[],
     );
 
-    let map_md = render::map(&engine.map().unwrap());
+    let map_md = render::map(&engine.map(None).unwrap());
     assert_md(
         &map_md,
         &["## Components\n\n! marks forbidden imports"],
         &[],
     );
 
-    let scan_md = render::scan(
-        &engine
-            .scan_report(&ael_engine::ScanOptions::default())
-            .unwrap(),
-    );
+    let scan_md = render::scan(&engine.scan(&ael_engine::ScanOptions::default()).unwrap());
     assert_md(
         &scan_md,
         &[
@@ -1515,7 +1511,7 @@ fn scan_and_vet_render_path_missing_and_past_end_notices_cleanly() {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     let missing_scan = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             path: Some("does/not/exist".to_owned()),
             ..Default::default()
         })
@@ -1528,7 +1524,7 @@ fn scan_and_vet_render_path_missing_and_past_end_notices_cleanly() {
     );
 
     let docs_scan = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             path: Some("docs".to_owned()),
             ..Default::default()
         })

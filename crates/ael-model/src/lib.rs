@@ -23,7 +23,10 @@ mod tests;
 
 pub use change::{ChangeReport, UnusedWaiver, WaivedDiagnostic};
 pub use context::{SystemContext, Term, WorkspaceContext, normalize_context_key};
-pub use diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
+pub use diagnostics::{
+    AgentDiagnostic, Diagnostic, DiagnosticDetail, GoverningDecision, InvariantTrigger,
+    ReexportHop, Severity, SourceLoc,
+};
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{
     AnchorLocs, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,
@@ -46,16 +49,18 @@ pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;
 pub use views::{
     AlsoInScopeDto, AnchorBindingKind, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto,
-    ChangeRelation, CheckPhases, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope,
-    ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT,
-    DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectiveForbid, FileKind,
-    ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState,
-    HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange, HistoryGitProvenance,
-    HistoryReport, ImportAvailability, ItemError, ItemErrorCode, MIN_SHALLOW_COMMITS, MapComponent,
-    MapMatchedEntity, MapPinStatus, MapReport, MapRule, ObservedImportersSummaryDto,
-    OperationContractDto, OperationFootprint, OwnerClaim, OwnerRef, OwnershipOutcome, PhaseState,
-    PinState, ProvenanceCommit, ProvenanceEvent, RenderedContext, ResolvedAnchor, ScopeLevel,
-    ScopedRuleDto, ShowEntityDetail, SymbolContractFocusDto, SymbolOwnerDto, TestFileProtectionDto,
-    TestFileProtectionKind, UnresolvedAnchor,
+    ChangeRelation, CheckOutcome, CheckPhases, CheckReport, CheckReview, CodeSnippet,
+    ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
+    CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto, EditContract, EditContractBatch,
+    EditContractItem, EffectiveForbid, EvaluatedCheck, FileKind, ForbidRuleDto, GitCommitSummary,
+    GitHistoryStatus, GitRefSummary, GitRevisions, GitState, HistoryAssumption, HistoryBatch,
+    HistoryBatchItem, HistoryChange, HistoryGitProvenance, HistoryReport, ImportAvailability,
+    ItemError, ItemErrorCode, KnownFindings, MIN_SHALLOW_COMMITS, MapComponent, MapMatchedEntity,
+    MapPinStatus, MapReport, MapRule, ObservedImportersSummaryDto, OperationContractDto,
+    OperationFootprint, OwnerClaim, OwnerRef, OwnershipOutcome, PhaseState, PinState,
+    ProvenanceCommit, ProvenanceEvent, RenderedContext, ResolvedAnchor, ReviewedGap,
+    ReviewedOperation, ScopeLevel, ScopedRuleDto, ShowEntityDetail, ShowReport,
+    SymbolContractFocusDto, SymbolOwnerDto, TestFileProtectionDto, TestFileProtectionKind,
+    UnresolvedAnchor, VerifierFanout,
 };
 pub use workspace::{Change, ChangeLocs, IndexSettings, Waiver, WaiverLocs, WaiverRule, Workspace};

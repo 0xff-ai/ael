@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use ael_engine::{
-    BoundWorkspace, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, RepoScan,
+    BoundWorkspace, BuiltContext, ContextBuilder, ContextOptions, ContextScope, RepoScan,
     SnippetOptions, UnresolvedAnchor, init_workspace_with_auto_ignores,
 };
 use ael_model::{
@@ -20,7 +20,7 @@ fn key(kind: EntityKind, id: &str) -> EntityKey {
 }
 
 /// Entity keys present in a built envelope, for set-membership assertions.
-fn present(env: &ContextEnvelope) -> BTreeSet<EntityKey> {
+fn present(env: &BuiltContext) -> BTreeSet<EntityKey> {
     env.entities.iter().map(|e| e.key.clone()).collect()
 }
 
@@ -28,17 +28,17 @@ fn build_context(
     bound: &BoundWorkspace<'_>,
     queries: &[String],
     options: &ContextOptions,
-) -> ContextEnvelope {
+) -> BuiltContext {
     ContextBuilder::new(bound, *options).build(queries)
 }
 
 /// Build the envelope for one query with default options.
-fn ctx(bound: &BoundWorkspace<'_>, query: &str) -> ContextEnvelope {
+fn ctx(bound: &BoundWorkspace<'_>, query: &str) -> BuiltContext {
     ctx_with(bound, query, ContextOptions::default())
 }
 
 /// Build the envelope for one query with explicit snippet and scope options.
-fn ctx_with(bound: &BoundWorkspace<'_>, query: &str, options: ContextOptions) -> ContextEnvelope {
+fn ctx_with(bound: &BoundWorkspace<'_>, query: &str, options: ContextOptions) -> BuiltContext {
     build_context(bound, &[query.to_owned()], &options)
 }
 
@@ -113,7 +113,7 @@ fn context_builds_transitive_footprints_snippets() {
             max_lines: 6,
             max_total_bytes: 1024,
         }),
-        scope: ContextScope::Full,
+        scope: Some(ContextScope::Full),
     };
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let env = build_context(&bound, &["operation.entry".into()], &opts);
@@ -134,7 +134,7 @@ fn context_builds_transitive_footprints_snippets() {
         &bound,
         "operation.entry",
         ContextOptions {
-            scope: ContextScope::Essential,
+            scope: Some(ContextScope::Essential),
             snippets: None,
         },
     );
@@ -279,7 +279,7 @@ fn context_projection_preserves_roots_and_invariants() {
             &bound,
             &roots,
             &ContextOptions {
-                scope,
+                scope: Some(scope),
                 snippets: None,
             },
         );
@@ -366,7 +366,7 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         &["component.dispatch".to_string()],
         &ContextOptions {
             snippets: None,
-            scope: ContextScope::Full,
+            scope: Some(ContextScope::Full),
         },
     );
     assert!(
@@ -393,7 +393,7 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         &bound,
         "component.dispatch",
         ContextOptions {
-            scope: ContextScope::Essential,
+            scope: Some(ContextScope::Essential),
             snippets: None,
         },
     );
@@ -487,7 +487,7 @@ fn context_projection_drops_bindings_of_excluded_entities() {
         "component.root",
         ContextOptions {
             snippets: None,
-            scope: ContextScope::Essential,
+            scope: Some(ContextScope::Essential),
         },
     );
     let kept = present(&env);
@@ -537,7 +537,7 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
                     max_lines: 40,
                     max_total_bytes,
                 }),
-                scope: ContextScope::Full,
+                scope: Some(ContextScope::Full),
             },
         );
         assert_eq!(env.snippets.len(), 1, "{max_total_bytes}");
@@ -649,9 +649,7 @@ fn scan_makes_each_nested_go_module_and_python_project_a_build_unit() {
         .write("libs/tools/run.py", "def run():\n    return 2\n");
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let scan = engine
-        .scan_report(&ael_engine::ScanOptions::default())
-        .unwrap();
+    let scan = engine.scan(&ael_engine::ScanOptions::default()).unwrap();
     let units: Vec<(&str, &str, &str)> = scan
         .build_units
         .items
@@ -733,7 +731,7 @@ fn scan_counts_go_and_python_importers_per_package_level_name() {
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let scan = engine
-        .scan_report(&ael_engine::ScanOptions {
+        .scan(&ael_engine::ScanOptions {
             symbols: true,
             ..Default::default()
         })
@@ -782,7 +780,7 @@ fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let scan = engine
-        .scan_report(&ael_engine::ScanOptions {
+        .scan(&ael_engine::ScanOptions {
             symbols: true,
             ..Default::default()
         })
@@ -823,7 +821,7 @@ fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
 
 #[test]
 fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
-    use ael_engine::{EditContract, EditContractBatch, EditContractItem};
+    use ael_engine::{ContractWorkspace, EditContractItem};
 
     let repo = TestRepo::non_git();
     let mut paths = Vec::new();
@@ -870,7 +868,7 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
         let graph = make_graph(reason);
         let bound = BoundWorkspace::new(repo.root(), &graph, &index);
         let batch =
-            EditContractBatch::for_paths(&bound, None, &paths, ael_model::CorpusStatus::Complete);
+            ContractWorkspace::for_paths(&bound, None, &paths, ael_model::CorpusStatus::Complete);
         assert_eq!(
             batch.items.len(),
             paths.len() - 1,
@@ -880,7 +878,7 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
             let EditContractItem::Ok { file, contract } = item else {
                 panic!("{item:?}")
             };
-            let single = EditContract::for_path(&bound, None, file).unwrap();
+            let single = ContractWorkspace::for_path(&bound, None, file).unwrap();
             assert_eq!(
                 serde_json::to_value(contract).unwrap(),
                 serde_json::to_value(single).unwrap()

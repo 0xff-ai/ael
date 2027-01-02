@@ -74,7 +74,7 @@ fn contract_distinguishes_production_test_and_irrelevant_files() {
     assert_eq!(unowned_files, [UNOWNED]);
 
     let scan = e
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             tests: true,
             ..Default::default()
         })

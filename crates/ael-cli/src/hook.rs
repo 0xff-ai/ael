@@ -145,7 +145,7 @@ fn session_file(path: &Path, lock: bool) -> std::io::Result<File> {
 }
 
 #[cfg(windows)]
-use ael_engine::spec_fs::windows::open_file as session_file;
+use crate::windows::open_file as session_file;
 
 /// Starting a session deletes the files of sessions idle for longer than this.
 const SESSION_LIMIT: Duration = Duration::from_hours(30 * 24);
@@ -654,7 +654,10 @@ fn run_agent_hook_inner(
 #[cfg(test)]
 mod tests {
     use ael_engine::{CheckOutcome, EvaluatedCheck};
-    use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, Rule, Severity, SourceLoc};
+    use ael_model::{
+        AgentDiagnostic, Diagnostic, DiagnosticDetail, EntityKey, EntityKind, Rule, Severity,
+        SourceLoc,
+    };
     use std::fs;
     use tempfile::TempDir;
 
@@ -831,6 +834,11 @@ mod tests {
                 line,
             );
             named.fix_in_code = format!("{base_fix}\n{precedent}");
+            named.diagnostic.detail = Some(DiagnosticDetail::ForbiddenImport {
+                target: EntityKey::new(EntityKind::Component, "fixture"),
+                reexport: None,
+                precedent: Some(precedent.to_string()),
+            });
             errors.push(named);
         }
 
@@ -851,7 +859,17 @@ mod tests {
             let message = format!(
                 "Forbidden import, re-exported at `src/index.ts:{line}` from `src/adapter.ts`."
             );
-            diagnostic(Rule::ArchForbiddenDep, Severity::Error, &message, 3)
+            let mut diag = diagnostic(Rule::ArchForbiddenDep, Severity::Error, &message, 3);
+            diag.diagnostic.detail = Some(ael_model::DiagnosticDetail::ForbiddenImport {
+                target: EntityKey::new(EntityKind::Component, "adapter"),
+                reexport: Some(ael_model::ReexportHop {
+                    file: "src/index.ts".into(),
+                    line,
+                    origin: "src/adapter.ts".into(),
+                }),
+                precedent: None,
+            });
+            diag
         };
         let mut state = HookSessionState::default();
         assert!(handle_post_tool_use(&evaluated(vec![reexport(4)]), &mut state).is_some());

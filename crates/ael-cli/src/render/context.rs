@@ -1,4 +1,4 @@
-//! Self-contained Askama Markdown renderer on [`ContextEnvelope`].
+//! Self-contained Askama Markdown renderer on [`BuiltContext`].
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,10 +13,10 @@ use crate::render::{
     format_component_use_inline, format_direct_and_transitive, holds_in_detail, kind_label,
     owner_tag, tradeoff_details,
 };
-use ael_engine::{AnchorBindingKind, AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
+use ael_engine::{AnchorBindingKind, AnchorPinKind, BuiltContext, UnresolvedAnchor};
 use ael_model::views::{CodeSnippet, OperationFootprint, ResolvedAnchor};
 
-fn shared_claims(env: &ContextEnvelope) -> BTreeSet<&EntityKey> {
+fn shared_claims(env: &BuiltContext) -> BTreeSet<&EntityKey> {
     let mut links = BTreeMap::<_, BTreeSet<_>>::new();
     if env.roots.len() > 1 {
         for edge in &env.root_edges {
@@ -40,7 +40,7 @@ fn shared_claims(env: &ContextEnvelope) -> BTreeSet<&EntityKey> {
 }
 
 /// Expand only the requested rows. Relations include references omitted from semantic traversal.
-pub fn compact_context(env: &ContextEnvelope) -> String {
+pub fn compact_context(env: &BuiltContext) -> String {
     let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
     let roots = &env.roots;
     for edge in &env.root_edges {
@@ -104,11 +104,11 @@ struct Neighborhood<'a> {
 }
 
 /// Render all selected context as Markdown.
-pub fn context(env: &ContextEnvelope) -> String {
+pub fn context(env: &BuiltContext) -> String {
     render_context(env, None)
 }
 
-fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>) -> String {
+fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) -> String {
     let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
     let is_single_root = env.roots.len() == 1;
 
@@ -742,7 +742,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     markdown
 }
 
-fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> Vec<VerifierView> {
+fn collect_verifiers(env: &BuiltContext, root_set: &BTreeSet<&EntityKey>) -> Vec<VerifierView> {
     // Key by (verifier target string, resolved file) so resolved anchors keep their file locations.
     struct Acc {
         loc: Option<String>,

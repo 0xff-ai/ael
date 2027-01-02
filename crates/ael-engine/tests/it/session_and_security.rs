@@ -62,6 +62,7 @@ fn context_of(engine: &mut Engine, id: &str) -> ael_engine::ContextEnvelope {
     engine
         .context(&[id.to_owned()], &ContextOptions::default())
         .unwrap()
+        .envelope
 }
 
 /// `ael history <id>` on `engine`.
@@ -394,7 +395,7 @@ fn spec_fs_containment_and_spec_mutations() {
     // 1. Structured EngineError variants & codes (`MissingSpec` on empty dir).
     let empty = TestRepo::non_git();
     let mut empty_engine = Engine::new(EngineConfig::new(empty.root())).unwrap();
-    let missing_err = empty_engine.map().unwrap_err();
+    let missing_err = empty_engine.map(None).unwrap_err();
     assert!(matches!(missing_err, EngineError::MissingSpec));
     assert_eq!(missing_err.code(), "missing_spec");
 
@@ -586,7 +587,7 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
 
     // Graph-only queries must not build the symbol index eagerly.
     let mut graph = engine(&repo);
-    graph.map().unwrap();
+    graph.map(None).unwrap();
     graph
         .show(&ShowQuery::ByKind(EntityKind::Component))
         .unwrap();

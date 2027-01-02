@@ -2358,6 +2358,152 @@ fn check_collapses_umbrella_routes_in_text_only() {
 }
 
 #[test]
+fn daemon_check_and_diff_preserve_diagnostic_detail_parity() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("parity", &[]).write_fixture(
+        r#"
+            //- src/caller/aof.c
+            #include "server.h"
+
+            //- src/caller/rdb.c
+            #include "server.h"
+
+            //- src/caller/direct.c
+            #include "../legacy/ae.h"
+
+            //- src/caller/server.h
+            #include "../legacy/ae.h"
+
+            //- src/caller/ok.c
+            #include "../allowed/api.h"
+
+            //- src/allowed/api.h
+            void allowed_api(void);
+
+            //- src/legacy/ae.h
+            void ae(void);
+
+            //- src/ledger/mod.rs
+            pub struct Ledger;
+
+            impl Ledger {
+                pub fn transfer_count(&self, n: u64) -> u64 {
+                    n + 1
+                }
+            }
+
+            //- tests/ledger_tests.rs
+            #[test]
+            fn test_wal_before_balance() {
+                assert_eq!(1, 1);
+            }
+
+            //- .ael/system.k
+            ael.Component("caller") {
+                title = "Fixture", statement = "Independent caller."
+                uses = [ref.Component("allowed")]
+                forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+                satisfies = [ref.Requirement("standalone")]
+                binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
+            }
+            ael.Component("allowed") {
+                title = "Fixture", statement = "Allowed facade."
+                binds = [impl.Bind {code = [impl.Glob("src/allowed/**")]}]
+            }
+            ael.Component("legacy") {
+                title = "Fixture", statement = "Legacy services."
+                binds = [impl.Bind {code = [impl.Glob("src/legacy/**")]}]
+            }
+            ael.Requirement("standalone") {
+                title = "Fixture", statement = "Use standalone services."
+            }
+            ael.Component("ledger") {
+                title = "Fixture", statement = "Ledger component."
+                binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}]
+            }
+            ael.Invariant("wal_before_balance") {
+                category = "safety", title = "Fixture", statement = "WAL must flush before balance update."
+                scope = [ref.Component("ledger")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_wal_before_balance")]}]
+            }
+            ael.Operation("transfer") {
+                owner = ref.Component("ledger")
+                title = "Fixture", statement = "Transfer funds."
+                preserves = [ref.Invariant("wal_before_balance")]
+                binds = [impl.Bind {code = [impl.Symbol("Ledger::transfer_count")]}]
+            }
+        "#,
+    );
+    let root = repo.root().to_path_buf();
+    let _guard = DaemonStopGuard { root: root.clone() };
+    ael_stdout(&root, &["pin"]);
+    repo.commit("baseline");
+    repo.write(
+        "src/ledger/mod.rs",
+        "pub struct Ledger;\n\nimpl Ledger {\n    pub fn transfer_count(&self, n: u64) -> u64 {\n        n + 2\n    }\n}\n",
+    );
+
+    let local_check = run_ael(&root, &["check"]);
+    let daemon_check = run_ael_with_daemon(&root, &["check"]);
+    assert_eq!(
+        daemon_check.status.code(),
+        local_check.status.code(),
+        "check exit codes differ: local={local_check:?} daemon={daemon_check:?}"
+    );
+    assert_eq!(
+        daemon_check.stdout, local_check.stdout,
+        "check stdout must match byte-for-byte between local and daemon"
+    );
+    assert_eq!(
+        daemon_check.stderr, local_check.stderr,
+        "check stderr must match byte-for-byte between local and daemon"
+    );
+    let check_text = String::from_utf8(local_check.stdout).unwrap();
+    assert!(
+        check_text
+            .contains("component.caller -> component.legacy (2 files via src/caller/server.h)"),
+        "{check_text}"
+    );
+    assert!(
+        check_text
+            .contains("witness: src/caller/aof.c -> src/caller/server.h:1 -> src/legacy/ae.h"),
+        "{check_text}"
+    );
+    assert!(
+        check_text.contains("hint: Narrow the imports or re-exports in `src/caller/server.h`"),
+        "{check_text}"
+    );
+
+    let local_diff = run_ael(&root, &["diff"]);
+    let daemon_diff = run_ael_with_daemon(&root, &["diff"]);
+    assert_eq!(
+        daemon_diff.status.code(),
+        local_diff.status.code(),
+        "diff exit codes differ: local={local_diff:?} daemon={daemon_diff:?}"
+    );
+    assert_eq!(
+        daemon_diff.stdout, local_diff.stdout,
+        "diff stdout must match byte-for-byte between local and daemon"
+    );
+    assert_eq!(
+        daemon_diff.stderr, local_diff.stderr,
+        "diff stderr must match byte-for-byte between local and daemon"
+    );
+    let diff_text = String::from_utf8(local_diff.stdout).unwrap();
+    assert!(
+        diff_text.contains("**`src/ledger/mod.rs`**")
+            && diff_text.contains("transfer_count")
+            && diff_text.contains("### Verifiers to run")
+            && diff_text.contains("`symbol:test_wal_before_balance`"),
+        "{diff_text}"
+    );
+
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true, "expected live daemon: {status}");
+}
+
+#[test]
 fn vet_reports_coverage_without_creating_a_spec() {
     let repo = TestRepo::non_git();
     repo.write("src/lib.rs", "pub fn example() {}");

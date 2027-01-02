@@ -317,7 +317,7 @@ fn inspect_corpus(root: &Path) -> std::result::Result<(Engine, usize), Check> {
     // The local compiler may regenerate .ael/.gen, which read-only checks ignore.
     let mut engine = open_engine(root).map_err(|err| compile_failure(format!("{err:#}")))?;
     let map = engine
-        .map()
+        .map(None)
         .map_err(|err| compile_failure(format!("compile failed ({err})")))?;
     let workspace = engine.cached_workspace().expect("map loads the workspace");
     if let Some(error) = workspace.compile_error_messages().first() {

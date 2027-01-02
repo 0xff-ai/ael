@@ -90,7 +90,7 @@ impl PartialEq<&str> for ScanGroupBy {
     }
 }
 
-/// Options controlling `Engine::scan_report`.
+/// Options controlling `Engine::scan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanOptions {
     #[serde(default)]
@@ -713,7 +713,7 @@ impl RepoScan {
             let mut dst_groups = BTreeSet::new();
             let mut file_fidelity = ImportFidelityAccumulator::default();
             for span in index.file_imports(file) {
-                let outcome = index.resolve_import_for_scan_outcome(span);
+                let outcome = index.resolve_import_outcome(span);
                 if let Some((repo_files, ignore)) = fidelity_ctx {
                     file_fidelity.record(file, span, &outcome, ignore, repo_files);
                 }
@@ -1217,7 +1217,7 @@ pub fn render_scan_jsonl(
         let mut seen_imports: BTreeSet<(String, usize, bool)> = BTreeSet::new();
         let mut seen_externals: BTreeSet<(String, usize)> = BTreeSet::new();
         for span in index.file_runtime_imports(file) {
-            let res = index.resolve_import_for_scan(span);
+            let res = index.resolve_import(span);
             let line = span.start_line();
             for target in res.direct_files(span) {
                 let via_reexport = target.via_reexport.is_some();

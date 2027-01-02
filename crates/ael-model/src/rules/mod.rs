@@ -86,13 +86,14 @@ impl<'a> RuleRunner<'a> {
         self.check_lint();
     }
 
-    /// Emit a diagnostic anchored to `entity`.
-    pub(crate) fn emit(&mut self, rule: Rule, message: String, entity: &Entity) {
+    /// Emit a diagnostic anchored to `entity` and return a mutable handle for optional metadata.
+    pub(crate) fn emit(&mut self, rule: Rule, message: String, entity: &Entity) -> &mut Diagnostic {
         self.diagnostics.push(
             Diagnostic::new(rule, message)
                 .with_entity(entity.key.clone())
                 .with_loc(entity.loc.clone()),
         );
+        self.diagnostics.last_mut().expect("just pushed diagnostic")
     }
 
     /// True iff `enforcer` lies within the declared `scope` of `inv_key`.

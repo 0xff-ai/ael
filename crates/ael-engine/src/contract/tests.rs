@@ -97,7 +97,7 @@ fn contract_test_file_lists_only_verifiers_in_that_file() {
     );
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let contract = EditContract::for_path(&bound, None, file).unwrap();
+    let contract = ContractWorkspace::for_path(&bound, None, file).unwrap();
     let [verifier] = contract.verifiers.as_slice() else {
         panic!("expected one bound verifier, got {:?}", contract.verifiers);
     };
@@ -114,7 +114,7 @@ fn contract_directory_uses_glob_ownership() {
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let paths = ["src/middleware/bearer-auth/", "src/middleware/bearer-auth"].map(str::to_owned);
-    let batch = EditContractBatch::for_paths(&bound, None, &paths, CorpusStatus::Complete);
+    let batch = ContractWorkspace::for_paths(&bound, None, &paths, CorpusStatus::Complete);
     let [EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
         panic!("expected one directory contract, got {:?}", batch.items);
     };
@@ -170,14 +170,14 @@ fn contract_directory_matches_extension_globs_even_before_children_are_indexed()
     );
     let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let contract = EditContract::for_path(&bound, None, "src").unwrap();
+    let contract = ContractWorkspace::for_path(&bound, None, "src").unwrap();
 
     assert_eq!(serde_json::to_value(contract.kind).unwrap(), "directory");
     assert!(contract.boundaries_enforced);
     assert_eq!(contract.owners[0].glob, "src/*.ts");
     assert_eq!(contract.forbids[0].target, "component.callee");
     assert!(
-        !EditContract::for_path(&bound, None, "src/nested")
+        !ContractWorkspace::for_path(&bound, None, "src/nested")
             .unwrap()
             .boundaries_enforced
     );
@@ -190,7 +190,7 @@ fn contract_predicts_indexed_kind_for_a_bench_prefixed_source_file() {
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     let before = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &before);
-    let prospective = EditContract::for_path(&bound, None, file).unwrap();
+    let prospective = ContractWorkspace::for_path(&bound, None, file).unwrap();
     assert!(!prospective.exists);
     assert_eq!(prospective.kind, FileKind::Source);
     assert!(prospective.boundaries_enforced);
@@ -198,7 +198,7 @@ fn contract_predicts_indexed_kind_for_a_bench_prefixed_source_file() {
     repo.write(file, "export function parse() {}");
     let after = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &after);
-    let existing = EditContract::for_path(&bound, None, file).unwrap();
+    let existing = ContractWorkspace::for_path(&bound, None, file).unwrap();
     assert!(after.contains_file(file));
     assert!(existing.exists);
     assert_eq!(existing.kind, prospective.kind);
@@ -232,7 +232,7 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
     }
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let contract = EditContract::for_path(&bound, None, AUTH).unwrap();
+    let contract = ContractWorkspace::for_path(&bound, None, AUTH).unwrap();
     assert_eq!(contract.uses, ["component.crypto"]);
     let inherited = contract
         .invariants
@@ -270,7 +270,7 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
     assert_eq!(contract.decisions.len(), 1);
     assert_eq!(contract.decisions[0].entity, "decision.auth_tokens");
 
-    let test = EditContract::for_path(&bound, None, AUTH_TEST).unwrap();
+    let test = ContractWorkspace::for_path(&bound, None, AUTH_TEST).unwrap();
     assert!(matches!(test.kind, FileKind::Test));
     assert!(!test.boundaries_enforced);
     assert_eq!(test.verifiers.len(), 1);
@@ -286,9 +286,9 @@ fn contract_projects_live_signature_and_pin_state() {
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), graph, &index);
     let pin = bound.compute_pins();
-    let contract = EditContract::for_path(&bound, Some(&pin), AUTH).unwrap();
+    let contract = ContractWorkspace::for_path(&bound, Some(&pin), AUTH).unwrap();
     assert_eq!(contract.anchors[0].pin_state, PinState::Match);
-    let unpinned = EditContract::for_path(&bound, Some(&Pinfile::new()), AUTH).unwrap();
+    let unpinned = ContractWorkspace::for_path(&bound, Some(&Pinfile::new()), AUTH).unwrap();
     assert_eq!(unpinned.anchors[0].pin_state, PinState::Unpinned);
 
     for (source, expected) in [
@@ -304,7 +304,7 @@ fn contract_projects_live_signature_and_pin_state() {
         repo.write(AUTH, source);
         let index = ael_langs::builtins().build_index(repo.root(), &[]);
         let bound = BoundWorkspace::new(repo.root(), graph, &index);
-        let edited = EditContract::for_path(&bound, Some(&pin), AUTH).unwrap();
+        let edited = ContractWorkspace::for_path(&bound, Some(&pin), AUTH).unwrap();
         assert_eq!(edited.anchors[0].pin_state, expected);
     }
 }
@@ -318,7 +318,7 @@ fn contract_batch_keeps_prospective_files_and_isolates_escapes() {
     let outside = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(outside.path(), repo.path("escape")).unwrap();
     let paths = [HMAC, "/tmp/escape.ts", HMAC, "escape/future.ts", AUTH].map(str::to_owned);
-    let batch = EditContractBatch::for_paths(&bound, None, &paths, CorpusStatus::Complete);
+    let batch = ContractWorkspace::for_paths(&bound, None, &paths, CorpusStatus::Complete);
     let [
         EditContractItem::Ok { file, contract },
         EditContractItem::Error { error, .. },
@@ -357,7 +357,7 @@ fn scope_contract(repo: &TestRepo, path: &str) -> EditContract {
     assert_eq!(workspace.compile_error_messages(), Vec::<String>::new());
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    EditContract::for_path(&bound, None, path).unwrap()
+    ContractWorkspace::for_path(&bound, None, path).unwrap()
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn contract_follows_code_bound_to_files_without_fabricating_symbols() {
         .collect();
     assert!(entities.contains("operation.submit"));
     assert!(entities.contains("operation.confirm"));
-    let contract = EditContract::for_path(&bound, None, "src/queue.rs").unwrap();
+    let contract = ContractWorkspace::for_path(&bound, None, "src/queue.rs").unwrap();
     assert!(contract.anchors.is_empty());
     assert_eq!(contract.operations.len(), 2);
     assert!(contract.also_in_scope.operations.is_empty());
@@ -950,7 +950,7 @@ fn contract_symbol_targets_focus_fallback_and_errors() {
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
 
     // Focused symbol target projects requirements, verifiers, and importer availability.
-    let focused = EditContractBatch::for_targets(
+    let focused = ContractWorkspace::for_targets(
         &bound,
         None,
         &["src/lib.rs#run".to_owned()],
@@ -971,7 +971,7 @@ fn contract_symbol_targets_focus_fallback_and_errors() {
     assert_eq!(contract.verifiers[0].target, "pinned_one");
 
     // Existing file with unindexed (macro) symbol falls back to file contract with note.
-    let fallback = EditContractBatch::for_targets(
+    let fallback = ContractWorkspace::for_targets(
         &bound,
         None,
         &["src/lib.rs#MacroGenerated".to_owned()],
@@ -1008,7 +1008,7 @@ fn contract_symbol_targets_focus_fallback_and_errors() {
             ItemErrorCode::OutsideRepo,
         ),
     ] {
-        let batch = EditContractBatch::for_targets(
+        let batch = ContractWorkspace::for_targets(
             &bound,
             None,
             &targets,
@@ -1021,7 +1021,7 @@ fn contract_symbol_targets_focus_fallback_and_errors() {
             batch.items
         );
     }
-    let mixed = EditContractBatch::for_targets(
+    let mixed = ContractWorkspace::for_targets(
         &bound,
         None,
         &["src/lib.rs".to_owned()],

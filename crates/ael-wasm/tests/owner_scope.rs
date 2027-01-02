@@ -29,7 +29,7 @@ fn file_contracts(spec: &str, file: &str) -> [EditContract; 2] {
     else {
         panic!("{wasi:?}")
     };
-    [local.inner.clone(), declared.as_ref().clone()]
+    [local.as_ref().clone(), declared.as_ref().clone()]
 }
 
 fn primary(contract: &EditContract) -> BTreeSet<&str> {
@@ -391,7 +391,7 @@ ael.Operation("read") {
         panic!("{dir_batch:?}")
     };
     assert_eq!(
-        forbid_pairs(&dir_contract.inner),
+        forbid_pairs(dir_contract.as_ref()),
         vec![
             ("component.external", "component.modules"),
             ("component.vault", "component.modules"),

@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::drift::PinnedChangeKind;
-use crate::drift::anchors::governing_decision;
 use crate::drift::signature::SignatureDiff;
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
 use crate::spec_fs::PINS_REL_PATH;
@@ -1054,7 +1053,7 @@ impl BoundWorkspace<'_> {
             .map(|edge| &edge.src)
             .collect();
         keys.into_iter()
-            .filter_map(|key| governing_decision(graph, key))
+            .filter_map(|key| GoverningDecision::from_entity(graph.entities.get(key)?))
             .collect()
     }
 }

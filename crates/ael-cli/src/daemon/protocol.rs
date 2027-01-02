@@ -4,9 +4,9 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextScope, DiffImpactReport, DiffReport, DiffTarget,
-    EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport, PinReport, RepoScan,
-    ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    CheckOptions, CheckReport, ContextOptions, ContextScope, DiffImpactReport, DiffReport,
+    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport,
+    PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -58,7 +58,6 @@ pub(crate) enum ApiErrorCode {
     NotFound,
     UnknownWorkspace,
     EngineError,
-    SerializationError,
 }
 
 impl From<ael_engine::ErrorCode> for ApiErrorCode {
@@ -151,7 +150,7 @@ impl CliRpc for CliMapRequest {
     type Response = MapReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapReport> {
-        engine.map_filtered(self.query.as_deref())
+        engine.map(self.query.as_deref())
     }
 }
 
@@ -271,18 +270,21 @@ impl CliRpc for CliContextRequest {
 
     /// Render here, where the engine ran: the envelope's rendering inputs do not serialize.
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<RenderedContext> {
-        let envelope = engine.context_for_display(
+        let context = engine.context(
             &self.targets,
-            self.snippets.then(SnippetOptions::default),
-            (!self.compact).then_some(self.scope),
-        )?;
-        Ok(RenderedContext {
-            markdown: if self.compact {
-                crate::render::compact_context(&envelope)
-            } else {
-                crate::render::context(&envelope)
+            &ContextOptions {
+                snippets: self.snippets.then(SnippetOptions::default),
+                scope: (!self.compact).then_some(self.scope),
             },
-            envelope,
+        )?;
+        let markdown = if self.compact {
+            crate::render::compact_context(&context)
+        } else {
+            crate::render::context(&context)
+        };
+        Ok(RenderedContext {
+            markdown,
+            envelope: context.envelope,
         })
     }
 }
@@ -308,7 +310,7 @@ impl CliRpc for CliScanRequest {
     type Response = RepoScan;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<RepoScan> {
-        engine.scan_report(&self.options)
+        engine.scan(&self.options)
     }
 }
 

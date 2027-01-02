@@ -130,12 +130,12 @@ fn config_discovery() {
         symbols: true,
         ..Default::default()
     };
-    let rows = e.scan_report(&opts).unwrap().symbols.unwrap().items;
+    let rows = e.scan(&opts).unwrap().symbols.unwrap().items;
     let mut symbols = rows.iter();
     let run = symbols.find(|s| s.file == "lib/pkg/rules.py" && s.symbol == "run");
     assert_eq!(run.unwrap().importer_count, 1);
     roots(&r, "python=['../lib']");
-    assert!(matches!(e.scan_report(&opts), Err(InvalidInput(_))));
+    assert!(matches!(e.scan(&opts), Err(InvalidInput(_))));
     assert!(matches!(e.vet(&Default::default()), Err(InvalidInput(_))));
     configure(&r, "experimental=['lang:rust']");
     r.write_fixture(

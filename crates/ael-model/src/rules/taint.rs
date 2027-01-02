@@ -778,7 +778,7 @@ impl RuleRunner<'_> {
                         ),
                         entity,
                     ),
-                }
+                };
             }
         }
     }

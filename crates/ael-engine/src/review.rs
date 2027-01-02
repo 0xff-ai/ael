@@ -9,8 +9,8 @@ use std::path::Path;
 
 use ael_ast::Role;
 use ael_model::views::one_line;
+pub use ael_model::views::{CheckReview, ReviewedGap, ReviewedOperation, VerifierFanout};
 use ael_model::{AgentDiagnostic, EdgeRel, EntityKey, EntityKind, Rule, Severity};
-use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
 use crate::git::{DiffTarget, GitRepo, GitRev};
@@ -26,58 +26,24 @@ const GAP_REVIEW_BUDGET: usize = 600;
 const CLEAN_FOOTER: &str = "Verifier references resolved; bound tests were not executed by AEL.";
 const NO_TESTS_FOOTER: &str = "Bound tests were not executed by AEL.";
 
-/// Compact review attached to a [`CheckReport`] when `--review` is requested.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct CheckReview {
-    pub changed_files: usize,
-    pub changed_paths: Vec<String>,
-    pub affected_operations: Vec<ReviewedOperation>,
-    pub relevant_gaps: Vec<ReviewedGap>,
-    pub verifier_fanout: Vec<VerifierFanout>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub impact_note: Option<String>,
-}
-
-impl CheckReview {
-    fn empty(impact_note: Option<String>, verifier_fanout: Vec<VerifierFanout>) -> Self {
-        Self {
-            changed_files: 0,
-            changed_paths: Vec::new(),
-            affected_operations: Vec::new(),
-            relevant_gaps: Vec::new(),
-            verifier_fanout,
-            impact_note,
-        }
+fn empty_check_review(
+    impact_note: Option<String>,
+    verifier_fanout: Vec<VerifierFanout>,
+) -> CheckReview {
+    CheckReview {
+        changed_files: 0,
+        changed_paths: Vec::new(),
+        affected_operations: Vec::new(),
+        relevant_gaps: Vec::new(),
+        verifier_fanout,
+        impact_note,
     }
-}
-
-/// One operation directly affected by the changed worktree files.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ReviewedOperation {
-    pub entity: String,
-    pub title: String,
-}
-
-/// One declared `impl.Gap` relevant to the touched operations or obligations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ReviewedGap {
-    pub entity: String,
-    pub reason: String,
-}
-
-/// Protected verifier fan-out for one modified verifier file.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct VerifierFanout {
-    pub file: String,
-    pub whole_file: bool,
-    pub claim_count: usize,
-    pub claims: Vec<String>,
 }
 
 /// Minimal review for a read-only `.ael/` violation without running impact analysis.
 #[must_use]
 pub(crate) fn readonly_check_review() -> CheckReview {
-    CheckReview::empty(
+    empty_check_review(
         Some(
             "spec/readonly: protected .ael/ specification changed; impact computation skipped"
                 .to_owned(),
@@ -104,13 +70,16 @@ pub(crate) fn build_check_review(
         (Some(_), Some(paths)) => (paths, None),
         (Some(base), None) => match git.changed_files(base, &DiffTarget::Worktree) {
             Ok(paths) => (paths, None),
-            Err(err) => (
-                Vec::new(),
-                Some(format!(
-                    "worktree diff unavailable: {}",
-                    truncate(&one_line(&err.to_string()), 160)
-                )),
-            ),
+            Err(err) => {
+                let sanitized = crate::error::relativize_message(&err.to_string(), repo_root);
+                (
+                    Vec::new(),
+                    Some(format!(
+                        "worktree diff unavailable: {}",
+                        truncate(&one_line(&sanitized), 160)
+                    )),
+                )
+            }
         },
         (None, _) => (
             Vec::new(),
@@ -121,7 +90,7 @@ pub(crate) fn build_check_review(
     changed_paths.dedup();
     let verifier_fanout = compute_verifier_fanout(report, bound);
     if changed_paths.is_empty() {
-        return CheckReview::empty(impact_note, verifier_fanout);
+        return empty_check_review(impact_note, verifier_fanout);
     }
     let changed_files = changed_paths.len();
     let (affected_operations, relevant_gaps) = collect_impact_summary(&changed_paths, bound);

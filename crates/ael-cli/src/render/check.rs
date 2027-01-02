@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ael_engine::{CheckReport, EvaluatedCheck, binding_guidance, split_reexport_location};
-use ael_model::{AgentDiagnostic, EntityKey, GoverningDecision, PhaseState, Rule, Severity};
+use ael_engine::{CheckReport, EvaluatedCheck, binding_guidance};
+use ael_model::{
+    AgentDiagnostic, DiagnosticDetail, EntityKey, GoverningDecision, PhaseState, Rule, Severity,
+};
 use askama::Template;
 
 use super::{filters, plural, plural_noun};
@@ -93,12 +95,18 @@ impl<'a> DiagnosticTextView<'a> {
         };
         let mut fix = d.fix_in_code.as_str();
         let mut precedent = None;
-        if d.rule == Rule::ArchForbiddenDep
-            && let Some((advice, example)) = fix.rsplit_once('\n')
-            && example.starts_with("precedent: ")
+        if let Some(DiagnosticDetail::ForbiddenImport {
+            precedent: Some(note),
+            ..
+        }) = d.detail.as_ref()
         {
-            fix = advice;
-            precedent = Some(example);
+            if let Some(advice) = fix
+                .strip_suffix(note.as_str())
+                .and_then(|text| text.strip_suffix('\n'))
+            {
+                fix = advice;
+            }
+            precedent = Some(note.as_str());
         }
         Self {
             severity: d.severity,
@@ -120,9 +128,9 @@ impl<'a> DiagnosticTextView<'a> {
 
 struct RoutedForbid<'a> {
     source: &'a EntityKey,
-    target: &'a str,
+    target: &'a EntityKey,
     route: &'a str,
-    line: &'a str,
+    line: u64,
     origin: &'a str,
     file: &'a str,
 }
@@ -132,25 +140,27 @@ impl<'a> RoutedForbid<'a> {
         if diag.rule != Rule::ArchForbiddenDep {
             return None;
         }
+        let DiagnosticDetail::ForbiddenImport {
+            target,
+            reexport: Some(route),
+            ..
+        } = diag.detail.as_ref()?
+        else {
+            return None;
+        };
         let source = diag.entity.as_ref()?;
         let file = diag.loc.as_ref()?.file.to_str()?;
-        // The resolver emits this suffix only for a proven re-export hop. Its coordinates
-        // survive daemon transport and waiver / baseline filtering with the diagnostic.
-        let (import, _) = diag.message.split_once("), which is forbidden by `")?;
-        let (before, route, line, after) = split_reexport_location(import)?;
-        let (_, target) = before.rsplit_once("` (")?;
-        let origin = after.strip_suffix('`')?;
         Some(Self {
             source,
             target,
-            route,
-            line,
-            origin,
+            route: &route.file,
+            line: route.line,
+            origin: &route.origin,
             file,
         })
     }
 
-    fn key(&self) -> (&'a EntityKey, &'a str, &'a str) {
+    fn key(&self) -> (&'a EntityKey, &'a EntityKey, &'a str) {
         (self.source, self.target, self.route)
     }
 }

@@ -263,6 +263,16 @@ impl InvariantProvenance {
             })
             .join(", ")
     }
+
+    pub(super) fn trigger_entries(&self) -> Vec<ael_model::InvariantTrigger> {
+        self.files
+            .iter()
+            .map(|(file, symbols)| ael_model::InvariantTrigger {
+                file: file.clone(),
+                symbols: symbols.iter().cloned().collect(),
+            })
+            .collect()
+    }
 }
 
 fn resolve_base_to_head_entities(

@@ -2,7 +2,9 @@
 //! and diagnostic enrichment.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
@@ -14,6 +16,7 @@ use crate::entity::{
     MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege, SecurityBinding,
     SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
+use crate::paths::{OwnerGlob, OwnerGlobSet};
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
 
@@ -368,6 +371,17 @@ pub enum ResolveEntityError {
     },
 }
 
+/// Lazy cache for compiled component ownership globs. `Debug` ignores cache population so
+/// deserialized and freshly built graphs format identically.
+#[derive(Clone, Default)]
+struct CachedOwnerGlobs(OnceLock<OwnerGlobSet>);
+
+impl fmt::Debug for CachedOwnerGlobs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CachedOwnerGlobs")
+    }
+}
+
 /// Compiled in-memory semantic graph rebuilt deterministically per run.
 #[serde_as]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -391,6 +405,8 @@ pub struct Graph {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub enabled_packs: BTreeSet<PackId>,
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(skip)]
+    owner_globs: CachedOwnerGlobs,
 }
 
 /// Authored lines that are finer than the one of a declaration, for diagnostics.
@@ -508,6 +524,9 @@ impl Graph {
 
         // Validate and normalize every `impl.Bind`.
         let mut impl_bindings: BTreeMap<EntityKey, MergedImplBinding> = BTreeMap::new();
+        // Compile each accepted component ownership glob once with its anchor source location.
+        let mut compiled_globs: BTreeMap<EntityKey, BTreeMap<String, Option<OwnerGlob>>> =
+            BTreeMap::new();
         let mut bound = BTreeSet::new();
         for bind in impl_binds {
             if !bound.insert(bind.target.clone()) {
@@ -534,9 +553,12 @@ impl Graph {
             let locs = anchor_locs.get(&bind.target);
             let mut valid_code = Vec::new();
             for item in bind.code {
-                if code_entry_allowed(bind.target.kind, is_external_component, &item) {
-                    valid_code.push(item);
-                } else {
+                let item_loc = || {
+                    locs.and_then(|locs| locs.code(&item))
+                        .or(bind.loc.as_ref())
+                        .cloned()
+                };
+                if !code_entry_allowed(bind.target.kind, is_external_component, &item) {
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::SpecInvalidBind,
@@ -547,19 +569,57 @@ impl Graph {
                             ),
                         )
                         .with_entity(bind.target.clone())
-                        .with_loc(
-                            locs.and_then(|locs| locs.code(&item))
-                                .or(bind.loc.as_ref())
-                                .cloned(),
-                        ),
+                        .with_loc(item_loc()),
                     );
+                    continue;
                 }
+                if let CodeRef::Glob(glob) = &item
+                    && bind.target.kind == EntityKind::Component
+                {
+                    let slot = compiled_globs.entry(bind.target.clone()).or_default();
+                    if let Some(existing) = slot.get(&glob.pattern) {
+                        if existing.is_some() {
+                            valid_code.push(item);
+                        }
+                        continue;
+                    }
+                    match OwnerGlob::compile(&glob.pattern) {
+                        Ok(compiled) => {
+                            slot.insert(glob.pattern.clone(), Some(compiled));
+                            valid_code.push(item);
+                        }
+                        Err(error) => {
+                            slot.insert(glob.pattern.clone(), None);
+                            diagnostics.push(
+                                Diagnostic::new(
+                                    Rule::SpecInvalidBind,
+                                    format!(
+                                        "Invalid ownership glob `{}` for {}: {error}",
+                                        glob.pattern, bind.target
+                                    ),
+                                )
+                                .with_entity(bind.target.clone())
+                                .with_loc(item_loc()),
+                            );
+                        }
+                    }
+                    continue;
+                }
+                valid_code.push(item);
             }
 
             if !valid_code.is_empty() || !bind.verifiers.is_empty() || !bind.gaps.is_empty() {
                 let binding =
                     normalize_impl_binding(valid_code, bind.verifiers, bind.gaps, bind.loc);
                 impl_bindings.insert(bind.target, binding);
+            }
+        }
+
+        // `compiled_globs` is already sorted by `(EntityKey, pattern)`, matching `owned_globs`.
+        let mut owner_globs = OwnerGlobSet::default();
+        for (key, patterns) in compiled_globs {
+            for compiled in patterns.into_values().flatten() {
+                owner_globs.insert(key.clone(), compiled);
             }
         }
 
@@ -693,11 +753,30 @@ impl Graph {
             security_bindings,
             enabled_packs,
             diagnostics: Vec::new(),
+            owner_globs: CachedOwnerGlobs(OnceLock::from(owner_globs)),
         };
 
         RuleRunner::new(&graph, &mut diagnostics).run_all();
         graph.diagnostics = diagnostics;
         graph
+    }
+
+    /// Compiled ownership globs for every component `impl.Bind.code` glob entry.
+    #[must_use]
+    pub fn owner_globs(&self) -> &OwnerGlobSet {
+        self.owner_globs.0.get_or_init(|| {
+            let mut set = OwnerGlobSet::default();
+            for (key, merged) in &self.impl_bindings {
+                if key.kind == EntityKind::Component {
+                    for glob in merged.glob_refs() {
+                        if let Ok(compiled) = OwnerGlob::compile(&glob.pattern) {
+                            set.insert(key.clone(), compiled);
+                        }
+                    }
+                }
+            }
+            set
+        })
     }
 
     /// Location of a `code` entry of `key`: its own line, else its `impl.Bind`, else the entity.

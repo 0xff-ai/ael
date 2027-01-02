@@ -17,19 +17,17 @@ use ael_ast::{
     DirSource, IgnoreFilter, IndexConfig, RepoFiles, RepoPath, SourceEntry, SourceSet, SymbolIndex,
 };
 use ael_model::{
-    AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, PhaseState, Pinfile, Rule, Severity,
-    Workspace,
+    AgentDiagnostic, CheckPhases, Diagnostic, DiagnosticDetail, EntityKey, PhaseState, Pinfile,
+    Rule, Severity, Workspace,
 };
 use anyhow::anyhow;
 
 use crate::bound::BoundWorkspace;
 use crate::change;
-use crate::context::{
-    ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
-};
+use crate::context::{BuiltContext, ContextBuilder, ContextOptions};
 use crate::diff::DiffReport;
 use crate::drift::{CodeDriftComparer, DriftBase, PrecedentCache};
-use crate::error::{EngineError, EngineResult};
+use crate::error::{EngineError, EngineResult, relativize_message};
 use crate::features::{build_base_index_config, build_head_index_config};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
 use crate::history::HistoryReport;
@@ -45,7 +43,7 @@ use crate::vet::{VetOptions, VetReport};
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, EngineConfig, EvaluatedCheck, FindingId,
     KnownFindings, PinDelta, PinReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
-    SourceSlice, binding_guidance, split_reexport_location,
+    SourceSlice, binding_guidance, retain_new_diagnostics,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -404,7 +402,7 @@ impl Engine {
                 pinned_base,
                 &report,
             )?;
-            report.retain_new_diagnostics(&baseline);
+            retain_new_diagnostics(&mut report, &baseline);
         }
         if opts.review {
             let review = if report.is_readonly_spec_violation() {
@@ -610,14 +608,17 @@ impl Engine {
                     change_bases.entry(rev.clone()).or_insert_with(
                         || match resolve_rev_at_baseline(&git, pinned.as_str(), rev) {
                             Ok(oid) => BaseResolution::Resolved(oid),
-                            Err(err) => BaseResolution::Failed(format!("{err:#}")),
+                            Err(err) => BaseResolution::Failed(relativize_message(
+                                &format!("{err:#}"),
+                                repo_root,
+                            )),
                         },
                     );
                 match res {
                     BaseResolution::Resolved(oid) => {
                         git_cache
                             .ensure_workspace(repo_root, oid)
-                            .map_err(|err| format!("{err:#}"))?;
+                            .map_err(|err| relativize_message(&format!("{err:#}"), repo_root))?;
                         Ok(git_cache.workspace(oid).expect("workspace just populated"))
                     }
                     BaseResolution::Failed(err) => Err(err.clone()),
@@ -625,7 +626,7 @@ impl Engine {
             } else {
                 git_cache
                     .get_or_load_workspace(repo_root, rev)
-                    .map_err(|err| format!("{err:#}"))
+                    .map_err(|err| relativize_message(&format!("{err:#}"), repo_root))
             };
             workspace.and_then(|rev_ws| match compile_error_detail(rev_ws) {
                 Some(detail) => Err(detail),
@@ -739,6 +740,12 @@ impl Engine {
                 {
                     agent.fix_in_code.push('\n');
                     agent.fix_in_code.push_str(&precedent);
+                    if let Some(DiagnosticDetail::ForbiddenImport {
+                        precedent: note, ..
+                    }) = agent.diagnostic.detail.as_mut()
+                    {
+                        *note = Some(precedent);
+                    }
                 }
                 agent
             })
@@ -819,20 +826,12 @@ impl Engine {
         }
     }
 
-    /// Build the [`crate::map::MapReport`] from the compiled spec without scanning source files.
+    /// Build the [`crate::map::MapReport`] optionally filtered by a case-insensitive keyword
+    /// query, from the compiled spec without scanning source files.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.
-    pub fn map(&mut self) -> EngineResult<crate::map::MapReport> {
-        self.map_filtered(None)
-    }
-
-    /// Build a [`crate::map::MapReport`] optionally filtered by a case-insensitive keyword query,
-    /// from the compiled spec without scanning source files.
-    ///
-    /// # Errors
-    /// Returns an error if `.ael/` is missing or fails to compile.
-    pub fn map_filtered(&mut self, query: Option<&str>) -> EngineResult<crate::map::MapReport> {
+    pub fn map(&mut self, query: Option<&str>) -> EngineResult<crate::map::MapReport> {
         let ws = self
             .live
             .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
@@ -856,7 +855,7 @@ impl Engine {
         paths: &[String],
     ) -> EngineResult<crate::contract::EditContractBatch> {
         self.contract_batch(|bound, pin, corpus_status| {
-            crate::contract::EditContractBatch::for_paths(bound, pin, paths, corpus_status)
+            crate::contract::ContractWorkspace::for_paths(bound, pin, paths, corpus_status)
         })
     }
 
@@ -871,7 +870,7 @@ impl Engine {
         symbols: &[String],
     ) -> EngineResult<crate::contract::EditContractBatch> {
         self.contract_batch(|bound, pin, corpus_status| {
-            crate::contract::EditContractBatch::for_targets(
+            crate::contract::ContractWorkspace::for_targets(
                 bound,
                 pin,
                 targets,
@@ -939,7 +938,8 @@ impl Engine {
         Ok(crate::history::HistoryBatch { items })
     }
 
-    /// Build a deterministic [`ContextEnvelope`] for `queries`.
+    /// Build a deterministic [`BuiltContext`] (containing a [`ael_model::views::ContextEnvelope`]
+    /// and non-serialized CLI rendering metadata) for `queries`.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.
@@ -947,36 +947,17 @@ impl Engine {
         &mut self,
         queries: &[String],
         opts: &ContextOptions,
-    ) -> EngineResult<ContextEnvelope> {
-        self.context_for_display(queries, opts.snippets, Some(opts.scope))
-    }
-
-    /// Compact displays (no explicit scope) need the full neighborhood for shared claims.
-    ///
-    /// # Errors
-    /// Returns an error if the workspace or its pins cannot be loaded.
-    pub fn context_for_display(
-        &mut self,
-        queries: &[String],
-        snippets: Option<SnippetOptions>,
-        scope: Option<ContextScope>,
-    ) -> EngineResult<ContextEnvelope> {
+    ) -> EngineResult<BuiltContext> {
         self.load_strict()?;
         let ws = self.live.workspace().unwrap();
         let bound = self.bound_live();
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
-        Ok(ContextBuilder::new(
-            &bound,
-            ContextOptions {
-                snippets,
-                scope: scope.unwrap_or_default(),
-            },
-        )
-        .with_pinfile(pin.as_ref())
-        .with_compile_errors(ws.compile_error_messages())
-        .build_with_scope(queries, scope))
+        Ok(ContextBuilder::new(&bound, *opts)
+            .with_pinfile(pin.as_ref())
+            .with_compile_errors(ws.compile_error_messages())
+            .build(queries))
     }
 
     /// Compute a rename-aware semantic diff and code-drift report between `base` and `head`.
@@ -1277,7 +1258,7 @@ impl Engine {
                 let workspace = match self.git_cache.ensure_workspace(&repo_root, oid) {
                     Ok(()) => self.git_cache.workspace(oid).cloned().unwrap_or_default(),
                     Err(err) => {
-                        let message = format!("{err:#}");
+                        let message = relativize_message(&format!("{err:#}"), &repo_root);
                         degraded_notes.push(format!("{label} workspace load failed: {message}"));
                         load_errors.push(message);
                         Workspace::default()
@@ -1293,7 +1274,7 @@ impl Engine {
                     workspace
                 };
                 let config = if use_head_config {
-                    head_index_config_or_fallback(&workspace, has_spec, degraded_notes)
+                    head_index_config_or_fallback(&workspace, has_spec, &repo_root, degraded_notes)
                 } else {
                     build_base_index_config(
                         &workspace,
@@ -1313,7 +1294,7 @@ impl Engine {
                                 .clone(),
                         ),
                         Err(err) => {
-                            let message = format!("{err:#}");
+                            let message = relativize_message(&format!("{err:#}"), &repo_root);
                             degraded_notes.push(format!("{label} source index failed: {message}"));
                             load_errors.push(message);
                             let fallback = ael_langs::builtins().default_config();
@@ -1338,7 +1319,10 @@ impl Engine {
                 {
                     Ok(pin) => pin.flatten(),
                     Err(err) => {
-                        degraded_notes.push(format!("{label} pinfile unreadable: {err:#}"));
+                        degraded_notes.push(format!(
+                            "{label} pinfile unreadable: {}",
+                            relativize_message(&format!("{err:#}"), &repo_root)
+                        ));
                         None
                     }
                 };
@@ -1367,7 +1351,10 @@ impl Engine {
                 let pin = match SpecDir::new(&repo_root).read_pins() {
                     Ok(pin) => pin,
                     Err(err) => {
-                        degraded_notes.push(format!("head pinfile unreadable: {err:#}"));
+                        degraded_notes.push(format!(
+                            "head pinfile unreadable: {}",
+                            relativize_message(&format!("{err:#}"), &repo_root)
+                        ));
                         None
                     }
                 };
@@ -1396,18 +1383,7 @@ impl Engine {
         let ws = self
             .live
             .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
-        HistoryReport::build(&self.config.repo_root, ws, target, commit_limit)
-    }
-
-    /// Produce a read-only structural repository scan (works even before `.ael/` exists).
-    ///
-    /// Enriches cluster ownership from `.ael/` on a best-effort basis when a compiling workspace is
-    /// present, without ever failing `scan` if `.ael/` is absent or broken.
-    ///
-    /// # Errors
-    /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed.
-    pub fn scan(&mut self) -> EngineResult<RepoScan> {
-        self.scan_report(&ScanOptions::default())
+        crate::history::build_history_report(&self.config.repo_root, ws, target, commit_limit)
     }
 
     /// Cached Git behavioral analysis (per-file commits + co-change pairs) keyed by `HEAD` OID,
@@ -1496,12 +1472,13 @@ impl Engine {
         )
     }
 
-    /// Build a repository scan with grouping, Git churn/co-change,
-    /// manifest discovery, and opt-in `--symbols` / `--tests`.
+    /// Produce a read-only structural repository scan with grouping, Git churn/co-change,
+    /// manifest discovery, and opt-in `--symbols` / `--tests` (works even before `.ael/`
+    /// exists).
     ///
     /// # Errors
     /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed, or `--section` is invalid.
-    pub fn scan_report(&mut self, opts: &ScanOptions) -> EngineResult<RepoScan> {
+    pub fn scan(&mut self, opts: &ScanOptions) -> EngineResult<RepoScan> {
         let section = opts.selected_section()?;
         let git_window = if crate::scan::uses_history(section) {
             opts.git_window
@@ -2151,12 +2128,16 @@ impl LoadedImpactSide {
 fn head_index_config_or_fallback(
     ws: &Workspace,
     has_spec: bool,
+    repo_root: &Path,
     degraded_notes: &mut Vec<String>,
 ) -> IndexConfig {
     match build_head_index_config(ws) {
         Ok(config) => config,
         Err(err) => {
-            degraded_notes.push(format!("head index config fell back after error: {err}"));
+            degraded_notes.push(format!(
+                "head index config fell back after error: {}",
+                relativize_message(&err.to_string(), repo_root)
+            ));
             if has_spec {
                 build_base_index_config(ws, IgnoreFilter::new(ws.settings.ignore.clone())).0
             } else {

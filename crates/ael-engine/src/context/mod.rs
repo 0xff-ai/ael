@@ -6,10 +6,9 @@ mod expand;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use ael_model::views::{
-    AnchorPinKind, CodeSnippet, ContextScope, ResolvedAnchor, UnresolvedAnchor,
+    AnchorPinKind, CodeSnippet, ContextEnvelope, ContextScope, ResolvedAnchor, UnresolvedAnchor,
 };
 use ael_model::{EntityKey, Pinfile};
-use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
 
@@ -30,46 +29,49 @@ impl Default for SnippetOptions {
 }
 
 /// Controls optional inline snippet resolution and scope for [`ContextBuilder`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextOptions {
     pub snippets: Option<SnippetOptions>,
-    pub scope: ContextScope,
+    /// Explicit scope; `None` chooses [`ContextScope::Essential`] for a single resolved root
+    /// and [`ContextScope::Full`] otherwise.
+    pub scope: Option<ContextScope>,
 }
 
-/// Deterministic context envelope tailored for an engineering target.
-///
-/// Wraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying metadata
-/// for native rendering.
-#[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    derive_more::Deref,
-    derive_more::DerefMut,
-)]
-// Keep the description in the published JSON schema stable.
-#[schemars(
-    description = "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nrendering metadata used by `ael-engine`."
-)]
-pub struct ContextEnvelope {
-    #[serde(flatten)]
-    #[deref]
-    #[deref_mut]
-    pub inner: ael_model::views::ContextEnvelope,
+impl Default for ContextOptions {
+    fn default() -> Self {
+        Self {
+            snippets: None,
+            scope: Some(ContextScope::Full),
+        }
+    }
+}
+
+/// Engine context projection with non-serialized CLI rendering metadata.
+#[derive(Debug, Clone)]
+pub struct BuiltContext {
+    pub envelope: ael_model::views::ContextEnvelope,
     /// Edges excluded from semantic expansion still matter for direct navigation.
-    #[serde(skip)]
     pub root_edges: Vec<ael_model::Edge>,
-    #[serde(skip)]
     pub full_neighbor_count: usize,
-    #[serde(skip)]
     pub(crate) direct_invariants: BTreeSet<EntityKey>,
-    #[serde(skip)]
     pub(crate) entity_distance: BTreeMap<EntityKey, u8>,
 }
 
-impl ContextEnvelope {
+impl std::ops::Deref for BuiltContext {
+    type Target = ael_model::views::ContextEnvelope;
+
+    fn deref(&self) -> &Self::Target {
+        &self.envelope
+    }
+}
+
+impl std::ops::DerefMut for BuiltContext {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.envelope
+    }
+}
+
+impl BuiltContext {
     /// Direct obligations take precedence over transitive ones in Markdown.
     pub fn direct_invariants(&self) -> &BTreeSet<EntityKey> {
         &self.direct_invariants
@@ -119,31 +121,19 @@ impl<'a> ContextBuilder<'a> {
     /// Build a deterministic 2-hop context envelope with live code coordinates, optional inline
     /// snippets, and transitive operation footprints.
     #[must_use]
-    pub fn build(self, queries: &[String]) -> ContextEnvelope {
-        let scope = self.options.scope;
-        self.build_with_scope(queries, Some(scope))
-    }
-
-    /// Build a context envelope choosing [`ContextScope::Essential`] for a single resolved root
-    /// and [`ContextScope::Full`] otherwise when `explicit_scope` is `None`.
-    #[must_use]
-    pub(crate) fn build_with_scope(
-        self,
-        queries: &[String],
-        explicit_scope: Option<ContextScope>,
-    ) -> ContextEnvelope {
-        let (root_keys, mut envelope) = self.expand_neighborhood(queries, explicit_scope);
-        let (resolved_anchors, unresolved_anchors) = self.resolve_anchors(&envelope.entities);
+    pub fn build(self, queries: &[String]) -> BuiltContext {
+        let (root_keys, mut context) = self.expand_neighborhood(queries, self.options.scope);
+        let (resolved_anchors, unresolved_anchors) = self.resolve_anchors(&context.entities);
         let snippets = match self.options.snippets {
             Some(ref snippet_opts) => {
                 self.resolve_snippets_scoped(&resolved_anchors, &root_keys, snippet_opts)
             }
             None => Vec::new(),
         };
-        envelope.resolved_anchors = resolved_anchors;
-        envelope.unresolved_anchors = unresolved_anchors;
-        envelope.snippets = snippets;
-        envelope.compile_errors = self.compile_errors;
-        envelope
+        context.resolved_anchors = resolved_anchors;
+        context.unresolved_anchors = unresolved_anchors;
+        context.snippets = snippets;
+        context.compile_errors = self.compile_errors;
+        context
     }
 }

@@ -225,7 +225,7 @@ impl IndexFidelity {
         let mut imports = ImportFidelityAccumulator::default();
         for file in prod_files {
             for span in index.file_imports(file) {
-                let outcome = index.resolve_import_for_scan_outcome(span);
+                let outcome = index.resolve_import_outcome(span);
                 imports.record(file, span, &outcome, ignore, repo_files);
             }
         }

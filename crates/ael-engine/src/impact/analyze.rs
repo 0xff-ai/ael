@@ -620,7 +620,7 @@ impl<'a> ImpactSnapshot<'a> {
                     }
                 }
             } else {
-                let outcome = self.side.index.resolve_import_for_scan_outcome(imp);
+                let outcome = self.side.index.resolve_import_outcome(imp);
                 for (dest, _route) in outcome.resolution.reachable_files(imp) {
                     let dest_file = normalize_repo_path(&dest.file).into_owned();
                     edges

@@ -1,5 +1,6 @@
 //! `arch/forbidden-dep`: enforce inherited, subtree-expanded `Component.forbids` boundaries.
 
+use crate::diagnostics::DiagnosticDetail;
 use crate::entity::EntityBody;
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -20,7 +21,10 @@ impl RuleRunner<'_> {
                                     "{key} declares `uses` on forbidden component {target}{detail}"
                                 ),
                                 entity,
-                            );
+                            )
+                            .detail = Some(DiagnosticDetail::ForbiddenComponent {
+                                target: target.clone(),
+                            });
                         }
                     }
                 }
@@ -49,7 +53,10 @@ impl RuleRunner<'_> {
                                     "{key} (owned by {owner_cmp}) directly `{rel}` {dst} in forbidden component {target_cmp}{detail}"
                                 ),
                                 entity,
-                            );
+                            )
+                            .detail = Some(DiagnosticDetail::ForbiddenComponent {
+                                target: target_cmp.clone(),
+                            });
                         }
                     }
                 }
