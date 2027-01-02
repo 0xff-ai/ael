@@ -11,9 +11,8 @@ use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::ModelStore;
 use crate::core::registry::LanguageMeta;
-use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolKind, SymbolSpan};
+use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan};
 use crate::resolve::{FileChange, FileFlags, ResolutionOutcome, Role};
-use crate::signature_compat::SignatureCompat;
 
 /// Language-owned Tree-sitter comment, hidden-literal, and contract-signature rules.
 pub struct SyntaxRules {
@@ -158,16 +157,6 @@ pub trait Language: Send + Sync + 'static {
     /// keeping `extract()` and `LoweringCache` pure and model-independent.
     fn classify_path(&self, _path: &RepoPath, _models: &ModelStore) -> Role {
         Role::Production
-    }
-
-    /// Explain a change between stored signatures when both headers are understood.
-    fn classify_signature(
-        &self,
-        _kind: SymbolKind,
-        _before: &str,
-        _after: &str,
-    ) -> Option<SignatureCompat> {
-        None
     }
 
     /// Optional advisory hook for `ael init` / `ael scan`: suggest an explicit `[ael] ignore`

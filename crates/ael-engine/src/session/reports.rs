@@ -131,6 +131,10 @@ impl FindingId {
                 Rule::BindBrokenAnchor | Rule::BindMissingVerifier => {
                     binding_guidance(diag).0.to_owned()
                 }
+                // Later lines quote the live signature, which changes with every edit.
+                Rule::DriftSignatureChanged => {
+                    diag.message.lines().next().unwrap_or_default().to_owned()
+                }
                 _ => diag.message.clone(),
             },
         }

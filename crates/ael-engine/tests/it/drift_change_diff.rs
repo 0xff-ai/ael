@@ -3,9 +3,10 @@ use std::fs;
 use std::path::Path;
 
 use ael_engine::{
-    AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CompatClass,
-    DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
-    ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus, SpecDir,
+    AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, DiffReport,
+    DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, FindingId, GitRepo, GitRev,
+    ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus,
+    SignatureDiff, SpecDir,
 };
 use ael_model::{
     AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding, Rule,
@@ -2575,8 +2576,8 @@ fn verifier_file_hash_ignores_crlf_in_text_only() {
     }
 }
 
-/// A pinned Python repo whose `symbol` is anchored in `pkg/loading.py`.
-fn python_signature_fixture(symbol: &str, source: &str) -> DriftFixture {
+/// A pinned repo whose `load` operation anchors `symbol` in `file`.
+fn signature_fixture(file: &str, symbol: &str, source: &str) -> DriftFixture {
     let spec = format!(
         r#"
 ael.Component("core") {{ title = "Fixture", statement = "Core.", binds = [impl.Bind {{code = [impl.Glob("pkg/**")]}}] }}
@@ -2588,88 +2589,10 @@ ael.Operation("load") {{
 }}
 "#
     );
-    DriftFixture::pinned(&spec, &[("pkg/loading.py", source)])
+    DriftFixture::pinned(&spec, &[(file, source)])
 }
 
-#[rstest]
-#[case::required_rename_with_kwargs(
-    "(config, lock, **kw)",
-    "(config, snapshot, **kw)",
-    CompatClass::Breaking
-)]
-#[case::widened_with_kwargs("(config, /, **kw)", "(config, **kw)", CompatClass::Breaking)]
-#[case::renamed_keyword_parameter(
-    "(config, lock=None)",
-    "(config, snapshot=None)",
-    CompatClass::Breaking
-)]
-#[case::optional_keyword_only_parameter_added(
-    "(config)",
-    "(config, *, lock=None)",
-    CompatClass::Compatible
-)]
-#[case::annotation_changed("(config: int)", "(config: str)", CompatClass::Review)]
-fn diff_classifies_a_python_signature_change(
-    #[case] before: &str,
-    #[case] after: &str,
-    #[case] class: CompatClass,
-) {
-    let mut fixture =
-        python_signature_fixture("load", &format!("def load{before}:\n    return config\n"));
-    let base = GitRev::head();
-    fixture.write(
-        "pkg/loading.py",
-        &format!("def load{after}:\n    return config\n"),
-    );
-
-    // Unpinned: still a blocking finding, and its second line says why.
-    let unpinned = fixture.diff(&base);
-    let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
-    assert_eq!(finding.severity, Severity::Error);
-    let explanation = finding.message.lines().nth(1).expect("class line");
-    assert!(
-        explanation.trim_start().starts_with(&format!("{class}:")),
-        "{finding:?}"
-    );
-
-    // Repinned: the review item carries the typed class and at least one reason.
-    fixture.pin();
-    let repinned = fixture.diff(&base);
-    let [change] = repinned.pinned_changes.as_slice() else {
-        panic!("{:?}", repinned.pinned_changes);
-    };
-    let compat = change.compat.as_ref().expect("python signatures classify");
-    assert_eq!(compat.class, class);
-    assert!(!compat.reasons.is_empty());
-}
-
-#[test]
-fn diff_leaves_a_python_class_header_change_unclassified() {
-    let mut fixture = python_signature_fixture("Loader", "class Loader(Base):\n    pass\n");
-    let base = GitRev::head();
-    fixture.write("pkg/loading.py", "class Loader(Other):\n    pass\n");
-
-    let unpinned = fixture.diff(&base);
-    let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
-    assert_eq!(finding.message.lines().count(), 1, "{finding:?}");
-
-    fixture.pin();
-    let repinned = fixture.diff(&base);
-    let [change] = repinned.pinned_changes.as_slice() else {
-        panic!("{:?}", repinned.pinned_changes);
-    };
-    assert_eq!(change.compat, None);
-}
-
-const LOAD_BEFORE: &str = "def load(config, lock=None):
-    return config
-";
-const LOAD_AFTER: &str = "def load(config, snapshot=None):
-    return config
-";
-
-fn signature_drift_message(fixture: &mut DriftFixture) -> String {
-    let report = fixture.check(&CheckOptions::default());
+fn signature_drift(report: &CheckReport) -> &AgentDiagnostic {
     let findings: Vec<_> = report
         .diagnostics()
         .iter()
@@ -2678,59 +2601,137 @@ fn signature_drift_message(fixture: &mut DriftFixture) -> String {
     let [finding] = findings.as_slice() else {
         panic!("{:?}", report.diagnostics());
     };
-    finding.message.clone()
+    finding
 }
 
-fn pinned_signature_texts(fixture: &DriftFixture) -> Vec<Option<String>> {
-    let pins: ael_model::Pinfile =
-        serde_json::from_str(&fs::read_to_string(fixture.repo.path(PINS_REL_PATH)).unwrap())
-            .unwrap();
-    pins.entities
-        .values()
-        .flat_map(|entity| entity.signatures.values())
-        .map(|signature| signature.signature_text.clone())
-        .collect()
-}
-
-#[test]
-fn check_explains_a_python_signature_change_from_the_pinned_text() {
-    let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
-    let texts = pinned_signature_texts(&fixture);
-    let [Some(text)] = texts.as_slice() else {
-        panic!("python signatures keep their text: {texts:?}");
+#[rstest]
+#[case::python(
+    "pkg/loading.py",
+    "load",
+    "def load(config, lock=None):\n    return config\n",
+    "def load(config, snapshot=None):\n    return config\n",
+    ("def load(config, lock=None)", "def load(config, snapshot=None)")
+)]
+#[case::python_class(
+    "pkg/loading.py",
+    "Loader",
+    "class Loader(Base):\n    pass\n",
+    "class Loader(Other):\n    pass\n",
+    ("class Loader(Base)", "class Loader(Other)")
+)]
+#[case::rust(
+    "pkg/loading.rs",
+    "load",
+    "pub fn load(config: &str) -> u8 { 1 }\n",
+    "pub fn load(config: &str, lock: bool) -> u8 { 1 }\n",
+    ("pub fn load(config: &str) -> u8", "pub fn load(config: &str, lock: bool) -> u8")
+)]
+#[case::go(
+    "pkg/loading.go",
+    "Load",
+    "package pkg\n\nfunc Load(config string) int { return 1 }\n",
+    "package pkg\n\nfunc Load(config []byte) int { return 1 }\n",
+    ("func Load(config string) int", "func Load(config []byte) int")
+)]
+fn signature_drift_quotes_the_pinned_and_live_declarations(
+    #[case] file: &str,
+    #[case] symbol: &str,
+    #[case] old: &str,
+    #[case] new: &str,
+    #[case] (before, after): (&str, &str),
+) {
+    let mut fixture = signature_fixture(file, symbol, old);
+    let base = GitRev::head();
+    fixture.write(file, new);
+    let expected = SignatureDiff {
+        before: before.into(),
+        after: after.into(),
+        members: Vec::new(),
     };
-    assert!(text.contains("load(config, lock=None)"), "{text}");
 
-    fixture.write("pkg/loading.py", LOAD_AFTER);
-    let message = signature_drift_message(&mut fixture);
-    let explanation = message.lines().nth(1).expect("class line");
+    let report = fixture.check(&CheckOptions::default());
+    let finding = signature_drift(&report);
+    assert_eq!(finding.severity, Severity::Error);
     assert!(
-        explanation.trim_start().starts_with("breaking:"),
-        "{message}"
+        finding.message.ends_with(&expected.to_string()),
+        "{finding:?}"
     );
+
+    let unpinned = fixture.diff(&base);
+    let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
+    assert!(
+        finding.message.ends_with(&expected.to_string()),
+        "{finding:?}"
+    );
+
+    fixture.pin();
+    let repinned = fixture.diff(&base);
+    let [change] = repinned.pinned_changes.as_slice() else {
+        panic!("{:?}", repinned.pinned_changes);
+    };
+    assert_eq!(change.signature.as_ref(), Some(&expected));
+}
+
+const TRAIT: &str = "pub trait Store {\n    type Item: Send;\n    const SIZE: usize = 1;\n    fn get(&self) -> u8;\n    fn len(&self) -> u8;\n}\n";
+const INTERFACE: &str =
+    "export interface Store {\n  size: number;\n  get(key: string): number;\n}\n";
+const ALIAS: &str = "export type Store = string;\n";
+
+#[rstest]
+#[case::changed("pkg/store.rs", TRAIT, ("fn get(&self) -> u8", "fn get(&self) -> u16"), &["get"])]
+#[case::renamed("pkg/store.rs", TRAIT, ("fn get(", "fn fetch("), &["fetch", "get"])]
+#[case::associated_type("pkg/store.rs", TRAIT, ("Send", "Sync"), &["Item"])]
+#[case::associated_const("pkg/store.rs", TRAIT, ("SIZE: usize", "SIZE: u64"), &["SIZE"])]
+#[case::interface("pkg/store.ts", INTERFACE, ("key: string", "key: number"), &[])]
+#[case::type_alias("pkg/store.ts", ALIAS, ("string", "number"), &[])]
+fn contract_drift_names_the_members_that_changed(
+    #[case] file: &str,
+    #[case] source: &str,
+    #[case] (from, to): (&str, &str),
+    #[case] members: &[&str],
+) {
+    let mut fixture = signature_fixture(file, "Store", source);
+    let base = GitRev::head();
+    fixture.write(file, &source.replace(from, to));
+    let report = fixture.check(&CheckOptions::default());
+    let message = signature_drift(&report).message.clone();
+
+    fixture.pin();
+    let repinned = fixture.diff(&base);
+    let [change] = repinned.pinned_changes.as_slice() else {
+        panic!("{:?}", repinned.pinned_changes);
+    };
+    let diff = change.signature.as_ref().expect("both traits are declared");
+    assert_eq!(diff.before, diff.after);
+    assert_eq!(diff.members, members);
+    assert!(message.ends_with(&diff.to_string()), "{message}");
 }
 
 #[test]
-fn pins_without_signature_text_still_verify_and_stay_unexplained() {
-    let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
-    let pins_path = fixture.repo.path(PINS_REL_PATH);
-    let mut pins: ael_model::Pinfile =
-        serde_json::from_str(&fs::read_to_string(&pins_path).unwrap()).unwrap();
-    for entity in pins.entities.values_mut() {
-        for signature in entity.signatures.values_mut() {
-            signature.signature_text = None;
-        }
-    }
-    fs::write(&pins_path, serde_json::to_string_pretty(&pins).unwrap()).unwrap();
-    fixture.commit("pins from before signature text was stored");
-    assert!(pinned_signature_texts(&fixture).iter().all(Option::is_none));
+fn signature_drift_is_quoted_only_from_a_base_that_matches_the_pin() {
+    let source = |params: &str| format!("def load({params}):\n    return 1\n");
+    let mut fixture = signature_fixture("pkg/loading.py", "load", &source("a"));
+    let head = GitRepo::new(fixture.repo.root()).resolve_rev(&GitRev::head());
+    let pinned = GitRev::parse(head.unwrap()).unwrap();
+    fixture.write("pkg/loading.py", &source("b"));
+    fixture.commit("drift without a repin");
+    fixture.write("pkg/loading.py", &source("c"));
 
-    let unchanged = fixture.check(&CheckOptions::default());
-    assert!(unchanged.passed(), "{:?}", unchanged.diagnostics());
+    let from_head = fixture.check(&CheckOptions::default());
+    let finding = signature_drift(&from_head);
+    assert!(finding.message.contains("--base <rev>"), "{finding:?}");
+    assert!(!finding.message.contains("def load"), "{finding:?}");
 
-    fixture.write("pkg/loading.py", LOAD_AFTER);
-    let message = signature_drift_message(&mut fixture);
-    assert_eq!(message.lines().count(), 1, "{message}");
+    let from_pinned = fixture.check(&CheckOptions {
+        base: Some(pinned),
+        ..CheckOptions::default()
+    });
+    let quoted = signature_drift(&from_pinned);
+    assert!(quoted.message.contains("was `def load(a)`"), "{quoted:?}");
+    assert!(quoted.message.contains("now `def load(c)`"), "{quoted:?}");
+
+    // The quoted text is evidence, not identity: it is the same finding either way.
+    assert_eq!(FindingId::of(finding), FindingId::of(quoted));
 }
 
 /// A component that uses only interfaces declares no component dependency, so a new import gets no

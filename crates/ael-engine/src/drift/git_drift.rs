@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
 use ael_ast::{
     IgnoreFilter, IndexConfig, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines,
 };
@@ -23,6 +22,7 @@ use crate::drift::pin::{
     pin_file, pin_targets,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
+use crate::drift::signature::SignatureDiff;
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
 use crate::git::{DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::{PINS_REL_PATH, SpecDir};
@@ -70,9 +70,9 @@ pub struct PinnedChange {
     #[schemars(required)]
     pub file: Option<String>,
     pub detail: String,
-    /// How a repinned signature change affects callers, when its language can tell.
+    /// The base and repinned declarations of a changed signature, when both could be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compat: Option<PinnedChangeCompat>,
+    pub signature: Option<SignatureDiff>,
 }
 
 /// Combined code-drift diagnostics and advisory pinned changes returned by revision comparison.
@@ -319,7 +319,7 @@ impl<'a> BaseEntityReview<'a> {
             target: target.to_owned(),
             file,
             detail,
-            compat: None,
+            signature: None,
         });
     }
 
@@ -335,17 +335,6 @@ impl<'a> BaseEntityReview<'a> {
                 .with_entity(self.display_key.clone())
                 .with_loc(loc),
         );
-    }
-
-    /// The base declaration a pinned signature was taken from, when exactly one matches.
-    fn base_span(&self, name: &str, file: &str, after: &SymbolSpan) -> Option<&'a SymbolSpan> {
-        self.comparer
-            .before_index()
-            .file(file)
-            .iter()
-            .filter(|span| span.kind() == after.kind() && span.canonical_name() == name)
-            .exactly_one()
-            .ok()
     }
 
     fn check_signatures(&self, out: &mut DiffDriftResult) {
@@ -399,17 +388,14 @@ impl<'a> BaseEntityReview<'a> {
                 diff_pinned_signature(self.base_scheme, saved, span),
                 SignaturePinDiff::Match
             ) {
-                let before = saved.signature_text.as_deref().or_else(|| {
-                    self.base_span(name, &saved.file, span)
-                        .and_then(SymbolSpan::signature)
-                });
-                let compat = before
-                    .and_then(|before| after_bound.index().classify_signature_from(before, span));
-                let change = SemanticChange::Signature(SignatureChange::new(
-                    span,
-                    &self.display_key,
-                    compat,
-                ));
+                let diff = SignatureDiff::from_pin(
+                    self.comparer.before_index(),
+                    self.base_scheme,
+                    (name, saved),
+                    (after_bound.index(), span),
+                );
+                let change =
+                    SemanticChange::Signature(SignatureChange::new(span, &self.display_key, diff));
                 SemanticChanges::single(change).apply_diff_policy(
                     self.comparer.base,
                     after_graph,
@@ -708,7 +694,7 @@ fn review_migration(base: &Pinfile, head: &Pinfile, changes: &mut Vec<PinnedChan
             target: target.to_owned(),
             file,
             detail: format!("{} `{target}` added during pin migration", kind.noun()),
-            compat: None,
+            signature: None,
         });
     }
 }

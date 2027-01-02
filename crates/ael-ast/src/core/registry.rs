@@ -11,11 +11,9 @@ use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::language::{FilesView, Impact, Language, LanguageDelta, ResolveCx, SyntaxRules};
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
-use crate::model::SymbolKind;
 use crate::model::{LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
 use crate::query::{NodeExt, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
-use crate::signature_compat::SignatureCompat;
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,12 +271,6 @@ impl<L: Language> LangSlot for TypedSlot<L> {
 trait LangEntry: Send + Sync {
     fn meta(&self) -> &'static LanguageMeta;
     fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role;
-    fn classify_signature(
-        &self,
-        kind: SymbolKind,
-        before: &str,
-        after: &str,
-    ) -> Option<SignatureCompat>;
     fn suggested_ignore(&self, path: &RepoPath, models: &ModelStore) -> Option<String>;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
     fn grammar(&self, path: &Path) -> tree_sitter::Language;
@@ -296,14 +288,6 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     }
     fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role {
         self.0.classify_path(path, models)
-    }
-    fn classify_signature(
-        &self,
-        kind: SymbolKind,
-        before: &str,
-        after: &str,
-    ) -> Option<SignatureCompat> {
-        self.0.classify_signature(kind, before, after)
     }
     fn suggested_ignore(&self, path: &RepoPath, models: &ModelStore) -> Option<String> {
         self.0.suggested_ignore(path, models)
@@ -554,18 +538,6 @@ impl Registry {
         self.entries
             .get(&id)
             .map_or(Role::Production, |entry| entry.classify_path(path, models))
-    }
-
-    pub(crate) fn classify_signature(
-        &self,
-        id: LanguageId,
-        kind: SymbolKind,
-        before: &str,
-        after: &str,
-    ) -> Option<SignatureCompat> {
-        self.entries
-            .get(&id)?
-            .classify_signature(kind, before, after)
     }
 
     pub(crate) fn suggested_ignore(

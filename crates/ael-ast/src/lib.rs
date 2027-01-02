@@ -13,7 +13,6 @@ pub mod paths;
 pub mod query;
 pub mod repo_files;
 pub mod resolve;
-pub mod signature_compat;
 pub mod source;
 #[cfg(feature = "test-support")]
 pub mod test_support;

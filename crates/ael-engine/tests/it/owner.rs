@@ -5,7 +5,7 @@ use std::fs;
 
 use ael_engine::{
     DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, Engine, EngineConfig, GitRev, PINS_REL_PATH,
-    ProvenanceEvent,
+    ProvenanceEvent, SignatureDiff,
 };
 use ael_model::{AgentDiagnostic, PinState, Rule, Severity};
 use ael_testkit::{TestRepo, kcl};
@@ -196,6 +196,58 @@ fn diff_and_contract_match_legacy_owner_qualified_pin_keys() {
         "legacy base pin key must normalize instead of reporting removed/repointed: {:#?}",
         diff.pinned_changes
     );
+}
+
+#[test]
+fn legacy_owner_qualified_pin_quotes_signature_drift_in_check_and_diff() {
+    let (repo, _) = repo_with_old_pins();
+    repo.write("src/lib.rs", &LIB.replace("x: i32", "x: i64"));
+    let mut engine = open_engine(&repo);
+    let expected = SignatureDiff {
+        before: "pub fn run(x: i32) -> i32".into(),
+        after: "pub fn run(x: i64) -> i32".into(),
+        members: Vec::new(),
+    };
+
+    let report = engine.check(&accepted_opts()).unwrap();
+    let check_finding = report
+        .diagnostics()
+        .iter()
+        .find(|d| {
+            d.rule == Rule::DriftSignatureChanged
+                && d.entity
+                    .as_ref()
+                    .is_some_and(|e| e.to_string() == "operation.run")
+        })
+        .unwrap_or_else(|| panic!("{:#?}", report.diagnostics()));
+    assert!(
+        check_finding.message.ends_with(&expected.to_string()),
+        "{check_finding:#?}"
+    );
+
+    let unpinned = engine.diff(&GitRev::head(), &DiffTarget::Worktree).unwrap();
+    let diff_finding = unpinned
+        .drift_findings
+        .iter()
+        .find(|d| {
+            d.rule == Rule::DriftSignatureChanged
+                && d.entity
+                    .as_ref()
+                    .is_some_and(|e| e.to_string() == "operation.run")
+        })
+        .unwrap_or_else(|| panic!("{:#?}", unpinned.drift_findings));
+    assert!(
+        diff_finding.message.ends_with(&expected.to_string()),
+        "{diff_finding:#?}"
+    );
+
+    engine.pin().unwrap();
+    let repinned = engine.diff(&GitRev::head(), &DiffTarget::Worktree).unwrap();
+    let [change] = repinned.pinned_changes.as_slice() else {
+        panic!("{:#?}", repinned.pinned_changes);
+    };
+    assert_eq!(change.entity.to_string(), "operation.run");
+    assert_eq!(change.signature.as_ref(), Some(&expected));
 }
 
 #[test]
