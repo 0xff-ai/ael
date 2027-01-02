@@ -17,8 +17,8 @@ use ael_ast::{
     DirSource, IgnoreFilter, IndexConfig, RepoFiles, RepoPath, SourceEntry, SourceSet, SymbolIndex,
 };
 use ael_model::{
-    AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, PhaseState, Pinfile, Rule, Severity,
-    Workspace,
+    AgentDiagnostic, CheckPhases, Diagnostic, DiagnosticDetail, EntityKey, PhaseState, Pinfile,
+    Rule, Severity, Workspace,
 };
 use anyhow::anyhow;
 
@@ -43,7 +43,7 @@ use crate::vet::{VetOptions, VetReport};
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, EngineConfig, EvaluatedCheck, FindingId,
     KnownFindings, PinDelta, PinReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
-    SourceSlice, binding_guidance, retain_new_diagnostics, split_reexport_location,
+    SourceSlice, binding_guidance, retain_new_diagnostics,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -737,6 +737,12 @@ impl Engine {
                 {
                     agent.fix_in_code.push('\n');
                     agent.fix_in_code.push_str(&precedent);
+                    if let Some(DiagnosticDetail::ForbiddenImport {
+                        precedent: note, ..
+                    }) = agent.diagnostic.detail.as_mut()
+                    {
+                        *note = Some(precedent);
+                    }
                 }
                 agent
             })

@@ -3,8 +3,8 @@ use std::fmt::{Display, Write as _};
 
 use ael_model::diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange};
 use ael_model::{
-    Change, ComponentRef, Diagnostic, EntityKey, Regime, Rule, Severity, UnusedWaiver,
-    WaivedDiagnostic,
+    Change, ComponentRef, Diagnostic, DiagnosticDetail, EntityKey, Regime, Rule, Severity,
+    UnusedWaiver, WaivedDiagnostic,
 };
 use askama::Template;
 
@@ -643,18 +643,19 @@ fn group_invariant_drift(findings: &[&Diagnostic]) -> (Vec<InvariantFileGroup>, 
             .as_ref()
             .map(ToString::to_string)
             .unwrap_or_else(|| "invariant".to_string());
-        let (triggers_part, verify_part) = split_invariant_message(&d.message);
-        if let Some(verify) = verify_part {
-            for check in verify.split(", ") {
-                let trimmed = check.trim();
-                if !trimmed.is_empty() {
-                    verifiers.insert(trimmed.to_string());
-                }
-            }
+        let (triggers, verifier_anchors) = match d.detail.as_ref() {
+            Some(DiagnosticDetail::InvariantTriggers {
+                triggers,
+                verifiers,
+                ..
+            }) => (triggers.as_slice(), verifiers.as_slice()),
+            _ => (&[][..], &[][..]),
+        };
+        for verifier in verifier_anchors {
+            verifiers.insert(format!("{}:{}", verifier.kind, verifier.target));
         }
 
-        let parsed_triggers = parse_invariant_triggers(triggers_part);
-        if parsed_triggers.is_empty() {
+        if triggers.is_empty() {
             let file = d
                 .loc
                 .as_ref()
@@ -667,20 +668,20 @@ fn group_invariant_drift(findings: &[&Diagnostic]) -> (Vec<InvariantFileGroup>, 
                 .or_default()
                 .insert(inv_name);
         } else {
-            for (file, symbols) in parsed_triggers {
-                if symbols.is_empty() {
+            for trigger in triggers {
+                if trigger.symbols.is_empty() {
                     grouped
-                        .entry(file)
+                        .entry(trigger.file.clone())
                         .or_default()
                         .entry("(file-level)".to_string())
                         .or_default()
                         .insert(inv_name.clone());
                 } else {
-                    for sym in symbols {
+                    for sym in &trigger.symbols {
                         grouped
-                            .entry(file.clone())
+                            .entry(trigger.file.clone())
                             .or_default()
-                            .entry(short_symbol_name(&sym))
+                            .entry(short_symbol_name(sym))
                             .or_default()
                             .insert(inv_name.clone());
                     }
@@ -703,68 +704,6 @@ fn group_invariant_drift(findings: &[&Diagnostic]) -> (Vec<InvariantFileGroup>, 
         })
         .collect();
     (groups, verifiers.into_iter().collect())
-}
-
-fn split_invariant_message(msg: &str) -> (&str, Option<&str>) {
-    if let Some((prefix, rest)) = msg.rsplit_once(" (verified by: ")
-        && let Some(verify) = rest.strip_suffix(')')
-    {
-        return (prefix, Some(verify));
-    }
-    if let Some((prefix, _)) = msg.rsplit_once(" (no `impl.Bind`") {
-        return (prefix, None);
-    }
-    (msg, None)
-}
-
-fn parse_invariant_triggers(prefix: &str) -> Vec<(String, Vec<String>)> {
-    let Some((_, rest)) = prefix.split_once(" changed in ") else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut cur = rest.trim();
-    while !cur.is_empty() {
-        if let Some(open) = cur.find(" (") {
-            let next_comma = cur.find(", ");
-            if let Some(c) = next_comma
-                && c < open
-            {
-                let file = cur[..c].trim();
-                if !file.is_empty() {
-                    out.push((file.to_string(), Vec::new()));
-                }
-                cur = cur[c + 2..].trim();
-                continue;
-            }
-            let file = cur[..open].trim();
-            let after_open = &cur[open + 2..];
-            if let Some(close) = after_open.find(')') {
-                let syms: Vec<String> = after_open[..close]
-                    .split(", ")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                out.push((file.to_string(), syms));
-                cur = after_open[close + 1..].trim();
-                if let Some(stripped) = cur.strip_prefix(',') {
-                    cur = stripped.trim();
-                }
-                continue;
-            }
-        }
-        if let Some((file, tail)) = cur.split_once(", ") {
-            let file = file.trim();
-            if !file.is_empty() {
-                out.push((file.to_string(), Vec::new()));
-            }
-            cur = tail.trim();
-        } else {
-            out.push((cur.to_string(), Vec::new()));
-            break;
-        }
-    }
-    out
 }
 
 fn short_symbol_name(canonical: &str) -> String {

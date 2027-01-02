@@ -23,7 +23,10 @@ mod tests;
 
 pub use change::{ChangeReport, UnusedWaiver, WaivedDiagnostic};
 pub use context::{SystemContext, Term, WorkspaceContext, normalize_context_key};
-pub use diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
+pub use diagnostics::{
+    AgentDiagnostic, Diagnostic, DiagnosticDetail, GoverningDecision, InvariantTrigger,
+    ReexportHop, Severity, SourceLoc,
+};
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{
     AnchorLocs, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,

@@ -130,7 +130,7 @@ pub use crate::scan::{
 pub use crate::session::{
     CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
     KnownFindings, PinReport, SharedEngineCache, ShowEntityDetail, ShowQuery, ShowReport,
-    SourceSlice, binding_guidance, retain_new_diagnostics, split_reexport_location,
+    SourceSlice, binding_guidance, retain_new_diagnostics,
 };
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir};
 pub use crate::vet::{

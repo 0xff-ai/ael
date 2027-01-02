@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use ael_model::{AgentDiagnostic, ComponentSpec, EdgeRel, Entity, EntityKey, Graph, Rule};
+use ael_model::{
+    AgentDiagnostic, ComponentSpec, DiagnosticDetail, EdgeRel, Entity, EntityKey, Graph, Rule,
+};
 
 /// Controls the components and dependency edges in an architecture flowchart.
 #[derive(Debug, Clone, Default)]
@@ -68,8 +70,10 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
             let entity = diag.entity.as_ref()?;
             let source = graph.owning_component(entity)?;
             components.get(&source)?;
-            let target = violation_target(graph, diag, entity, &source)?;
-            components.contains_key(&target).then_some((source, target))
+            let target = violation_target(diag)?;
+            components
+                .contains_key(target)
+                .then_some((source, target.clone()))
         })
         .collect();
     for (source, target) in violations {
@@ -218,52 +222,10 @@ fn escape_label(label: &str) -> String {
     out
 }
 
-fn violation_target(
-    graph: &Graph,
-    diag: &AgentDiagnostic,
-    entity: &EntityKey,
-    source: &EntityKey,
-) -> Option<EntityKey> {
-    // AgentDiagnostic carries the reporting entity, while the two check producers
-    // (model dependencies and live imports) place the target in the message.
-    let message = diag.message.as_str();
-    let modeled_target = message
-        .strip_prefix(&format!("{entity} declares `uses` on forbidden component "))
-        .or_else(|| {
-            let details = message
-                .strip_prefix(&format!("{entity} declares `uses` part "))
-                .or_else(|| {
-                    message.strip_prefix(&format!("{entity} (owned by {source}) directly `"))
-                })?;
-            let (_, target) = details.split_once(" in forbidden component ")?;
-            Some(target)
-        });
-    let (field, delimiters): (_, &[_]) = if let Some(field) = modeled_target {
-        (field, &[" (inherited from `", " [per: ", " — "])
-    } else {
-        let file = diag.loc.as_ref()?.file.to_str()?.replace('\\', "/");
-        let imported = message.strip_prefix(&format!("`{file}` ({source}) imports `"))?;
-        let (_, target) = imported.split_once("` (")?;
-        (
-            target,
-            &["), which is forbidden by `", ", re-exported at `"],
-        )
-    };
-    // Consider every delimiter position because entity IDs can contain these tokens.
-    // Ambiguous messages cannot reliably identify an edge.
-    let mut targets = std::iter::once(field)
-        .chain(delimiters.iter().copied().flat_map(|delimiter| {
-            field
-                .match_indices(delimiter)
-                .map(|(index, _)| &field[..index])
-        }))
-        .filter_map(|candidate| candidate.parse::<EntityKey>().ok())
-        .filter(|key| {
-            graph
-                .entities
-                .get(key)
-                .is_some_and(|entity| entity.as_component().is_some())
-        });
-    let target = targets.next()?;
-    targets.next().is_none().then_some(target)
+fn violation_target(diag: &AgentDiagnostic) -> Option<&EntityKey> {
+    match diag.detail.as_ref()? {
+        DiagnosticDetail::ForbiddenComponent { target }
+        | DiagnosticDetail::ForbiddenImport { target, .. } => Some(target),
+        DiagnosticDetail::InvariantTriggers { .. } => None,
+    }
 }

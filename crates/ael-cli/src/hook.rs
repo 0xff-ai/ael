@@ -654,7 +654,10 @@ fn run_agent_hook_inner(
 #[cfg(test)]
 mod tests {
     use ael_engine::{CheckOutcome, EvaluatedCheck};
-    use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, Rule, Severity, SourceLoc};
+    use ael_model::{
+        AgentDiagnostic, Diagnostic, DiagnosticDetail, EntityKey, EntityKind, Rule, Severity,
+        SourceLoc,
+    };
     use std::fs;
     use tempfile::TempDir;
 
@@ -831,6 +834,11 @@ mod tests {
                 line,
             );
             named.fix_in_code = format!("{base_fix}\n{precedent}");
+            named.diagnostic.detail = Some(DiagnosticDetail::ForbiddenImport {
+                target: EntityKey::new(EntityKind::Component, "fixture"),
+                reexport: None,
+                precedent: Some(precedent.to_string()),
+            });
             errors.push(named);
         }
 
@@ -851,7 +859,17 @@ mod tests {
             let message = format!(
                 "Forbidden import, re-exported at `src/index.ts:{line}` from `src/adapter.ts`."
             );
-            diagnostic(Rule::ArchForbiddenDep, Severity::Error, &message, 3)
+            let mut diag = diagnostic(Rule::ArchForbiddenDep, Severity::Error, &message, 3);
+            diag.diagnostic.detail = Some(ael_model::DiagnosticDetail::ForbiddenImport {
+                target: EntityKey::new(EntityKind::Component, "adapter"),
+                reexport: Some(ael_model::ReexportHop {
+                    file: "src/index.ts".into(),
+                    line,
+                    origin: "src/adapter.ts".into(),
+                }),
+                precedent: None,
+            });
+            diag
         };
         let mut state = HookSessionState::default();
         assert!(handle_post_tool_use(&evaluated(vec![reexport(4)]), &mut state).is_some());
