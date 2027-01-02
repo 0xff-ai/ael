@@ -7,7 +7,7 @@ import { renderedContextQuery, staticDemo } from '../../ael/api';
 import type { ContextEnvelope, ContextScope } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
 import { shellSearch } from '../../ael/search';
-import { CapsLabel, ErrorMessage } from '../../atoms';
+import { ErrorMessage, SectionLabel } from '../../atoms';
 import { SWITCH } from '../../chrome/controls';
 import { MarkdownView } from '../../review/MarkdownView';
 
@@ -78,7 +78,7 @@ export function ContextPanel({
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <CapsLabel>Agent context</CapsLabel>
+          <SectionLabel>Agent context</SectionLabel>
         </div>
         {raw ? (
           <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">{data.markdown}</pre>
@@ -132,7 +132,7 @@ function HumanOnly({ label, children }: { label: string; children: ReactNode }) 
       aria-label={label}
       className="flex flex-col gap-2 border border-resting border-dashed px-4 py-3"
     >
-      <CapsLabel>{label}</CapsLabel>
+      <SectionLabel>{label}</SectionLabel>
       {children}
     </section>
   );

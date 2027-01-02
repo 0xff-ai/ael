@@ -1,5 +1,6 @@
 // Sidemap geometry in CSS pixels, independent of the canvas that draws it: one row per entity in
-// the Explorer's order, each section a gap apart, so the map is the document's own outline. Rows
+// the Explorer's order, each section a gap apart and what a component holds stepped in under it, so
+// the map is the document's own outline. Rows
 // step down a ladder of sizes until the whole document fits the column, so it never scrolls on
 // a real spec and stays a map on a huge one. A row leads with its facet colour; its bar reads as
 // a line of the document, its length the entity's edges against the graph's busiest entity (from
@@ -8,6 +9,7 @@
 import type { EntityKind } from '../ael/keys';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
+import type { Section } from '../reading/order';
 
 export const SIDEMAP = {
   /** Space above the first row and below the last. */
@@ -18,6 +20,8 @@ export const SIDEMAP = {
   /** The facet-coloured lead mark, then a gap before the bar. */
   lead: 3,
   leadGap: 2,
+  /** How far a row steps in for each component that holds it. */
+  step: 4,
   /** The share of the lane the least connected entity's bar still spans. */
   floor: 0.28,
 } as const;
@@ -35,11 +39,57 @@ export const LADDER = [
 
 type Rung = (typeof LADDER)[number];
 
+/** An entity, and how many components hold it. */
+export interface SidemapEntry {
+  detail: ShowEntityDetail;
+  depth: number;
+}
+
+/** A section's entities: what a component's sections hold steps in once more than it. */
+function entriesOf({ lead, items, sections }: Section, depth = 0): SidemapEntry[] {
+  const within = lead === undefined ? depth : depth + 1;
+  return [
+    ...(lead === undefined ? [] : [{ detail: lead, depth }]),
+    ...items.map((detail) => ({ detail, depth: within })),
+    ...sections.flatMap((section) => entriesOf(section, within)),
+  ];
+}
+
+/**
+ * The runs of entities that stand a gap apart: each section's own, and each top-level component with
+ * all it holds. Components that hold nothing share a run.
+ */
+export function sidemapGroups(sections: readonly Section[]): SidemapEntry[][] {
+  const groups: SidemapEntry[][] = [];
+  let bare: SidemapEntry[] | undefined;
+  for (const section of sections) {
+    if (section.lead === undefined) {
+      bare = undefined;
+      const own = section.items.map((detail) => ({ detail, depth: 0 }));
+      groups.push(...[own, ...sidemapGroups(section.sections)].filter((run) => run.length > 0));
+      continue;
+    }
+    const entries = entriesOf(section);
+    if (entries.length > 1) {
+      bare = undefined;
+      groups.push(entries);
+    } else if (bare === undefined) {
+      bare = entries;
+      groups.push(bare);
+    } else {
+      bare.push(...entries);
+    }
+  }
+  return groups;
+}
+
 interface SidemapRow {
   key: string;
   kind: EntityKind;
   /** Top of the row. */
   y: number;
+  /** How far it steps in, in whole pixels. */
+  indent: number;
   /** Bar length after the lead mark, in whole pixels. */
   bar: number;
 }
@@ -60,12 +110,14 @@ export const barRoom = (width: number): number =>
 
 /** The rows at one rung; `height` is what they need. */
 function place(
-  groups: readonly (readonly ShowEntityDetail[])[],
+  groups: readonly (readonly SidemapEntry[])[],
   rung: Rung,
   width: number,
 ): SidemapLayout {
-  const room = barRoom(width);
-  const busiest = Math.max(1, ...groups.flatMap((g) => g.map(edgesOf)));
+  const entries = groups.flat();
+  // Every bar keeps one scale, so the deepest row's sets it.
+  const room = barRoom(width) - SIDEMAP.step * Math.max(0, ...entries.map(({ depth }) => depth));
+  const busiest = Math.max(1, ...entries.map(({ detail }) => edgesOf(detail)));
   const rows: SidemapRow[] = [];
   let y = SIDEMAP.top;
   for (const group of groups) {
@@ -75,12 +127,13 @@ function place(
     if (rows.length > 0) {
       y += rung.groupGap - rung.gap;
     }
-    for (const detail of group) {
+    for (const { detail, depth } of group) {
       const share = SIDEMAP.floor + (1 - SIDEMAP.floor) * (edgesOf(detail) / busiest);
       rows.push({
         key: keyOf(detail.entity.key),
         kind: detail.entity.key.kind,
         y,
+        indent: depth * SIDEMAP.step,
         bar: Math.round(share * room),
       });
       y += rung.row + rung.gap;
@@ -95,7 +148,7 @@ function place(
  * scrolls). `groups` are the Explorer's sections as entity runs, in reading order.
  */
 export function sidemapLayout(
-  groups: readonly (readonly ShowEntityDetail[])[],
+  groups: readonly (readonly SidemapEntry[])[],
   { width, height }: { width: number; height: number },
 ): SidemapLayout {
   let fit = place(groups, LADDER.at(-1) ?? LADDER[0], width);

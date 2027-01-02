@@ -76,10 +76,10 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
     await expect.poll(() => graphs.has(ws)).toBe(true);
     await perspectives.getByRole('link', { name: 'System map', exact: true }).click();
     await expect(map).toBeVisible();
-    await map.locator(`[data-atlas-key="${component}"]`).press('Enter');
-    const spec = page.getByRole('complementary', { name: '.ael spec' });
-    await spec.getByRole('button', { name: 'Summary' }).click();
-    await spec.getByRole('link', { name: 'Open page', exact: true }).click();
+    const box = map.locator(`[data-atlas-key="${component}"]`);
+    await box.press('Enter');
+    await expect(box).toHaveAttribute('aria-current', 'true');
+    await box.click({ modifiers: ['ControlOrMeta'] });
     const sheet = doc.locator(`[data-entity-key="${component}"]`);
     await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(sheet.getByRole('region', { name: /Boundaries of/ })).toBeVisible();
@@ -97,8 +97,6 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   await page.screenshot({ path: test.info().outputPath('redis-persistence.png') });
 
   await page.goto('./w/redis/e/operation.aof_flush');
-  await doc.getByRole('button', { name: /^code/i }).click();
-  await doc.getByRole('button', { name: 'Source', exact: true }).first().click();
   await expect(doc.locator('pre code[data-highlighted="true"]').first()).toContainText(
     'ssize_t aofWrite(',
   );

@@ -14,7 +14,6 @@ describe('shellSearch', () => {
     ['theme', 'sepia'],
     ['view', 'lens'],
     ['order', 'alphabetical'],
-    ['density', 'verbose'],
     ['base', '--output=x'],
     ['head', 'HEAD;rm'],
     ['strict', 'yes'],

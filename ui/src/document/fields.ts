@@ -19,7 +19,7 @@ import {
 } from '../ael/schema';
 
 /**
- * `heading`: under the statement it qualifies. `prose`: a t-body paragraph under a caps label,
+ * `heading`: under the statement it qualifies. `prose`: a t-body paragraph under a section label,
  * above the table. `table`: a row of the field table. `section`: only a section renderer can show
  * it (see `sections.ts`), so every renderer for the kind must own it.
  */
@@ -110,82 +110,6 @@ export const PLACEMENT: Placements = {
   assumption: { if_broken: 'prose' },
 };
 
-import type { Density } from '../ael/search';
-import { DENSITIES } from '../ael/search';
-
-export { DENSITIES, type Density };
-
-type DensityTable = {
-  readonly [Kind in EntityKind]: { readonly [Field in keyof SpecOf<Kind>]-?: Density };
-};
-
-/**
- * The least density that writes each body field inline. Typed like `PLACEMENT`: a field added
- * to a kind's spec is a compile error here until it has a density. Written words (prose fields,
- * contracts as sentences, rejected alternatives) are `prose`; structure, references and
- * diagrammed fields are `full`. `holds_in` is `headline`: a statement without its condition would
- * promise too much.
- */
-export const DENSITY: DensityTable = {
-  requirement: {},
-  invariant: {
-    category: 'full',
-    scope: 'full',
-    holds_in: 'headline',
-    assumes: 'full',
-  },
-  component: {
-    parent: 'full',
-    external: 'full',
-    uses: 'full',
-    forbids: 'full',
-    implements: 'full',
-    satisfies: 'full',
-    preserves: 'full',
-  },
-  interface: { mechanism: 'full', compatibility: 'prose', preserves: 'full' },
-  state: {
-    owner: 'full',
-    access: 'full',
-    derived_from: 'full',
-    guarantees: 'prose',
-    phases: 'full',
-    transitions: 'full',
-    preserves: 'full',
-  },
-  operation: {
-    owner: 'full',
-    exposed_on: 'full',
-    calls: 'full',
-    reads: 'full',
-    writes: 'full',
-    pre: 'prose',
-    post: 'prose',
-    errors: 'prose',
-    satisfies: 'full',
-    preserves: 'full',
-  },
-  flow: {
-    triggered_by: 'full',
-    recovers: 'full',
-    steps: 'full',
-    satisfies: 'full',
-    preserves: 'full',
-  },
-  decision: {
-    rejected_alternatives: 'prose',
-    motivated_by: 'full',
-    affects: 'full',
-    assumes: 'full',
-  },
-  tradeoff: { via: 'full', sides: 'full', assumes: 'full' },
-  assumption: { if_broken: 'prose' },
-};
-
-/** Whether `density` writes a field of density `field` inline. */
-export const inlineAt = (field: Density, density: Density): boolean =>
-  DENSITIES.indexOf(field) <= DENSITIES.indexOf(density);
-
 interface ProseField {
   field: string;
   text: string;
@@ -205,12 +129,12 @@ interface SheetFields {
   table: FieldRow[];
   /** Non-empty field names the kind's section renders. */
   section: string[];
-  /** Non-empty `entity.extra` fields, shown under the subtype's caps label. */
+  /** Non-empty `entity.extra` fields, shown under the subtype's section label. */
   extra: FieldRow[];
 }
 
 /** Absent, empty string, empty list and empty object are "no value"; `false` and `0` are values. */
-export const isEmptyValue = (value: unknown): boolean =>
+const isEmptyValue = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
   value === '' ||
@@ -254,6 +178,3 @@ export function classifyFields(
   }
   return out;
 }
-
-/** `derived_from` -> `derived from`: engine field names as labels. */
-export const fieldLabel = (field: string): string => field.replaceAll('_', ' ');

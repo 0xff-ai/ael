@@ -15,7 +15,7 @@ interface ProvenanceLedgerProps {
   git: HistoryGitProvenance;
   /** The entity's current id; matched names other than it read `as <old name>`. */
   id: string;
-  /** The section's caps label, carried on the folded row (one heading, not two). */
+  /** The section's label, carried on the folded row (one heading, not two). */
   label?: string;
 }
 
@@ -32,8 +32,8 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
   }
   if (git.status === 'unavailable') {
     return (
-      <section className="flex flex-col gap-1.5">
-        {label !== undefined && <h3 className="t-caps">{label}</h3>}
+      <section data-section={label} className="flex flex-col gap-1.5">
+        {label !== undefined && <h3 className="t-section">{label}</h3>}
         <Prose text={git.value} className="t-note" />
       </section>
     );
@@ -42,7 +42,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
   const thisYear = new Date().getFullYear();
   const { latest, events } = historySummary(rows);
   return (
-    <section aria-label={label ?? 'History'} className="flex flex-col">
+    <section aria-label={label ?? 'History'} data-section={label} className="flex flex-col">
       <button
         type="button"
         aria-expanded={open}
@@ -50,7 +50,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
         onClick={() => setOpen((o) => !o)}
         className="group -mx-2 flex min-h-9 items-center gap-x-3 px-2 text-left focus-inset hover:bg-panel pointer-coarse:min-h-11"
       >
-        {label !== undefined && <h3 className="t-caps shrink-0 text-secondary">{label}</h3>}
+        {label !== undefined && <h3 className="t-section shrink-0 text-secondary">{label}</h3>}
         <span className="t-body flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
           <span className="font-medium text-ink">
             {rows.length === 1 ? '1 change' : `${rows.length} changes`}

@@ -86,9 +86,9 @@ export function refWidth(key: EntityKey, graph: Graph, measure: Measure): number
 export const textWidth = (text: string, role: TypeRole, measure: Measure): number =>
   Math.ceil(measure(text, role));
 
-/** The lane left of a figure's rows: its widest caps label and 12px of air, never under 96. */
+/** The lane left of a figure's rows: its widest section label and 12px of air, never under 96. */
 export const labelLane = (labels: readonly string[], measure: Measure): number =>
-  Math.max(96, ...labels.map((label) => textWidth(label, 'caps', measure) + 12));
+  Math.max(96, ...labels.map((label) => textWidth(label, 'section', measure) + 12));
 
 interface TextOptions {
   /**

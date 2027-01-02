@@ -17,7 +17,7 @@ interface ExplorerGroup {
   title: string;
   /** Top-level facet groups carry their facet colour swatch as a living legend. */
   layer?: Layer;
-  /** A top-level group folds; a nested one is a caps heading over its rows. */
+  /** A top-level group folds; a nested one is a section label over its rows. */
   nested: boolean;
   /** File order: the title is a path. */
   path: boolean;

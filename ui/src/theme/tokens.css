@@ -2,8 +2,8 @@
  * Theme tokens. Raw values live under :root (light) and [data-theme="dark"]; `data-theme` is
  * always set on <html> (index.html before first paint, then the app), so the attribute alone
  * decides the theme and the `dark:` variant agrees with the tokens.
- * Tailwind's default palette, radii and shadows are cleared: only these tokens exist, so no
- * component can reach for a red, a rounded corner or an ad-hoc shadow.
+ * Tailwind's default palette, type scale, radii and shadows are cleared: only these tokens exist,
+ * so no component can reach for a red, a `text-sm`, a rounded corner or an ad-hoc shadow.
  */
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -123,6 +123,10 @@
 
 @theme {
   --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --leading-*: initial;
+  --tracking-*: initial;
   --radius-*: initial;
   --shadow-*: initial;
   --inset-shadow-*: initial;
@@ -168,6 +172,9 @@
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Geist Serif", ui-serif, Georgia, serif;
   --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
 }
 
 /*
@@ -201,6 +208,11 @@
   --sash-hover-size: 2px;
   --sash-hover-transition-duration: 120ms;
   isolation: isolate;
+  /* A closed pane's sash stands half outside the split. `hidden` would let that half be scrolled to. */
+  & .split-view {
+    /* biome-ignore lint/complexity/noImportantStyles: allotment's own rule is in no layer */
+    overflow: clip !important;
+  }
   /* Until allotment has measured itself and sized a pane, the pane fills the split, unseen. */
   & .split-view-view:not([style]) {
     width: 100%;
@@ -220,8 +232,14 @@
  * scroll primitives (`overflow-y-auto`, `overflow-x-auto`, `overflow-auto`): every current and
  * future scroll container hides noisy scrollbar chrome and fades only the edge that still has
  * content to scroll. Non-overflowing boxes keep 0px fades (100% opaque). Use `scroll-fade-none`
- * to opt out, or set `--fade-offset` to keep a sticky header clear of the top fade.
+ * to opt out, or set `--fade-offset` on the container to keep a sticky header clear of the top fade
+ * (a container inside it starts from its own top again).
  */
+@property --fade-offset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 @property --fade-t {
   syntax: "<length>";
   inherits: false;

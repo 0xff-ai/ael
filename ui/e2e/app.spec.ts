@@ -127,6 +127,24 @@ test('a state says what its phases mean, under the rail and on each station', as
   assertNoErrors();
 });
 
+test("an entity page's bar leads to its neighbours and to its place in the document", async ({
+  page,
+}) => {
+  await page.goto('/w/self/e/component.ael_ast');
+  const doc = page.getByTestId('document');
+  const next = doc.locator('a[rel="next"]');
+  const href = await next.getAttribute('href');
+  expect.soft(href).toMatch(/\/w\/self\/e\//);
+  await next.click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(href?.split('?')[0]);
+  await doc.locator('a[rel="prev"]').click();
+  await expect(page).toHaveURL(/\/e\/component\.ael_ast/);
+  const place = doc.getByRole('navigation', { name: 'Place in the document' });
+  await place.getByRole('link').first().click();
+  await expect(page).toHaveURL(/view=read&at=component\.ael_ast/);
+  await expect(doc.locator('[data-entity-key="component.ael_ast"]')).toBeInViewport();
+});
+
 test('Jump says so when nothing matches', async ({ page }) => {
   await page.goto('/w/redis?view=overview');
   await page.getByRole('button', { name: 'Jump', exact: true }).click();

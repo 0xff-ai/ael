@@ -1,20 +1,5 @@
-import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
-
-function watchErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      errors.push(`console.error: ${msg.text()}`);
-    }
-  });
-  return errors;
-}
-
-function searchParam(page: Page, key: string): string | null {
-  return new URL(page.url()).searchParams.get(key);
-}
+import { searchParam, watchErrors } from './page.ts';
 
 test.describe('Workbench journeys', () => {
   test('Spotlight and agent context switch between essential and full scope', async ({
@@ -74,9 +59,7 @@ test.describe('Workbench journeys', () => {
     expect(errors).toEqual([]);
   });
 
-  test('monograph order and density switching updates URL and rendered structure', async ({
-    page,
-  }) => {
+  test('monograph order switching updates URL and rendered structure', async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto('/w/self?view=read');
     const doc = page.getByRole('main', { name: 'Document' });
@@ -84,57 +67,31 @@ test.describe('Workbench journeys', () => {
 
     // Order switching via Explorer's Group by controls
     const groupBy = page.getByRole('group', { name: 'Group by' });
-    await expect(groupBy.getByRole('button', { name: 'By facet' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    const components = doc.locator('section[id^="sec-component."]');
+    const pressed = (name: string) =>
+      expect(groupBy.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+    await pressed('By component');
+    await expect(components).not.toHaveCount(0);
+    // What no component owns keeps its facet: intent opens the ordered sections (after Context).
+    await expect(doc.locator('section[id^="sec-"]').first()).toHaveAttribute(
+      'id',
+      'sec-layer.intent',
     );
-    await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
 
-    await groupBy.getByRole('button', { name: 'By component' }).click();
-    await expect.poll(() => searchParam(page, 'order')).toBe('component');
-    await expect(groupBy.getByRole('button', { name: 'By component' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(doc.locator('section[id^="sec-component."]')).not.toHaveCount(0);
+    await groupBy.getByRole('button', { name: 'By facet' }).click();
+    await expect.poll(() => searchParam(page, 'order')).toBe('layer');
+    await pressed('By facet');
+    await expect(components).toHaveCount(0);
+    await expect(doc.locator('section[id="sec-layer.architecture"]')).toBeAttached();
 
     await groupBy.getByRole('button', { name: 'By file' }).click();
     await expect.poll(() => searchParam(page, 'order')).toBe('file');
-    await expect(groupBy.getByRole('button', { name: 'By file' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await pressed('By file');
     await expect(doc.locator('section[id^="sec-file."]')).not.toHaveCount(0);
 
-    await groupBy.getByRole('button', { name: 'By facet' }).click();
+    await groupBy.getByRole('button', { name: 'By component' }).click();
     await expect.poll(() => searchParam(page, 'order')).toBeNull();
-    await expect(doc.locator('section[id^="sec-layer."]')).not.toHaveCount(0);
-
-    // Density switching: full renders inline fields that headline folds away
-    const density = doc.getByRole('group', { name: 'Density' });
-    await expect(density.getByRole('button', { name: 'Prose' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-
-    await density.getByRole('button', { name: 'Headline' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBe('headline');
-    await expect(density.getByRole('button', { name: 'Headline' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    const headlineFields = await doc.locator('[data-field]').count();
-
-    await density.getByRole('button', { name: 'Full' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBe('full');
-    await expect(density.getByRole('button', { name: 'Full' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect.poll(() => doc.locator('[data-field]').count()).toBeGreaterThan(headlineFields);
-
-    await density.getByRole('button', { name: 'Prose' }).click();
-    await expect.poll(() => searchParam(page, 'density')).toBeNull();
+    await expect(components).not.toHaveCount(0);
 
     expect(errors).toEqual([]);
   });

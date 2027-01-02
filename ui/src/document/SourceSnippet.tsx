@@ -1,5 +1,5 @@
 // Source lines with line numbers, highlighted once the file's grammar has loaded (plain mono
-// until then, and for languages the engine does not index). At most 24 lines are shown.
+// until then, and for languages the engine does not index). A long range opens at its first 24.
 import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
 import type { CSSProperties } from 'react';
@@ -9,7 +9,10 @@ import { Note } from '../atoms';
 import type { Grammar } from './highlight';
 import { grammarOf, tokenize } from './highlight';
 
-const MAX_LINES = 24;
+/** The lines a long range opens at. */
+export const MAX_LINES = 24;
+/** A line, `t-mono`. */
+const LINE = 20;
 
 // Shiki font-style flags.
 const ITALIC = 1;
@@ -21,8 +24,14 @@ export const tokenStyle = (token: ThemedToken): CSSProperties => ({
   fontWeight: (token.fontStyle ?? 0) & BOLD ? 600 : undefined,
 });
 
-/** Tokens for `code`, or undefined while loading; stale results for other code are dropped. */
-function useTokens(grammar: Grammar | undefined, code: string): ThemedToken[][] | undefined {
+/** Whether the lines of `a` are the first lines of `b`. */
+const opens = (a: string, b: string): boolean => a === b || b.startsWith(`${a}\n`);
+
+/**
+ * Tokens for `code`, or undefined while loading. Showing more or fewer lines of the same code keeps
+ * the tokens its lines have; results for other code are dropped.
+ */
+export function useTokens(grammar: Grammar | undefined, code: string): ThemedToken[][] | undefined {
   const [result, setResult] = useState<{ code: string; tokens: ThemedToken[][] }>();
   useEffect(() => {
     if (grammar === undefined) {
@@ -40,7 +49,9 @@ function useTokens(grammar: Grammar | undefined, code: string): ThemedToken[][] 
       live = false;
     };
   }, [grammar, code]);
-  return result?.code === code ? result.tokens : undefined;
+  return result !== undefined && (opens(result.code, code) || opens(code, result.code))
+    ? result.tokens
+    : undefined;
 }
 
 interface SourceLinesProps {
@@ -58,9 +69,12 @@ export function dedent(lines: readonly string[]): string[] {
   return lines.map((l) => l.slice(Math.min(common, l.length - l.trimStart().length)));
 }
 
-/** The pure view: lines as given, dedented, numbered from `start`. */
+/** Lines as given, dedented and numbered from `start`; past the first 24 a control shows the rest. */
 export function SourceLines({ file, start, lines }: SourceLinesProps) {
-  const shown = dedent(lines.slice(0, MAX_LINES));
+  const [all, setAll] = useState(false);
+  const long = lines.length > MAX_LINES;
+  const dedented = dedent(lines);
+  const shown = long && !all ? dedented.slice(0, MAX_LINES) : dedented;
   const numbered = shown.map((text, i) => ({ n: start + i, text }));
   const tokens = useTokens(grammarOf(file), shown.join('\n'));
   return (
@@ -68,11 +82,11 @@ export function SourceLines({ file, start, lines }: SourceLinesProps) {
       <pre className="overflow-x-auto">
         <code
           data-highlighted={tokens === undefined ? undefined : 'true'}
-          className="grid grid-cols-[auto_1fr] items-baseline gap-x-4"
+          className="grid grid-cols-[auto_1fr] gap-x-4"
         >
           {numbered.map(({ n: lineNumber, text }) => (
             <Fragment key={lineNumber}>
-              <span className="t-mono-s select-none text-right">{lineNumber}</span>
+              <span className="t-mono-s select-none row-code text-right">{lineNumber}</span>
               <span className="t-mono min-h-5 whitespace-pre">
                 {tokens?.[lineNumber - start]?.map((token) => (
                   <span key={token.offset} style={tokenStyle(token)}>
@@ -84,12 +98,26 @@ export function SourceLines({ file, start, lines }: SourceLinesProps) {
           ))}
         </code>
       </pre>
-      {shown.length < lines.length && <Note>more lines</Note>}
+      {long && <FoldButton all={all} onToggle={() => setAll((on) => !on)} />}
     </figure>
   );
 }
 
-/** Fetches `file` lines `start`..`end` (1-based, inclusive) from the workspace. */
+/** Shows a long range whole, or its first lines again. */
+export function FoldButton({ all, onToggle }: { all: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={all}
+      onClick={onToggle}
+      className="touch-hit t-label self-start text-secondary underline decoration-resting underline-offset-[3px] hover:text-ink"
+    >
+      {all ? 'Show fewer lines' : 'Show all lines'}
+    </button>
+  );
+}
+
+/** Fetches `file` lines `start`..`end` (1-based, inclusive) from the workspace, their room kept. */
 export function SourceSnippet({
   ws,
   file,
@@ -106,7 +134,7 @@ export function SourceSnippet({
     return <Note>{error.message}</Note>;
   }
   if (data === undefined) {
-    return null;
+    return <div style={{ height: Math.min(end - start + 1, MAX_LINES) * LINE }} />;
   }
   return <SourceLines file={data.file} start={data.start} lines={data.lines} />;
 }

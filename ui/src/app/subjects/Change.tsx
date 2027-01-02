@@ -13,7 +13,7 @@ import { checkQuery, renderedDiffQuery, revisionsQuery, staticDemo } from '../..
 import type { DiffReport, RenderedDiff } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
 import { carried, shellSearch } from '../../ael/search';
-import { CapsLabel, ErrorMessage } from '../../atoms';
+import { ErrorMessage, SectionLabel } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
 import { ChangeEnvelope, StatusPlate } from '../../review';
@@ -60,14 +60,14 @@ function LiveChange({ ws, search }: { ws: string; search: ShellSearch }) {
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                 <Choice
                   label="Base"
-                  labelWidth="w-9"
+                  labelClass="w-10"
                   value={base}
                   items={withCurrent(revisionItems(revs, { value: 'HEAD', label: 'HEAD' }), base)}
                   onChange={(v) => set({ base: v === 'HEAD' ? undefined : v })}
                 />
                 <Choice
                   label="Head"
-                  labelWidth="w-9"
+                  labelClass="w-10"
                   value={head}
                   items={withCurrent(
                     revisionItems(revs, {
@@ -155,7 +155,7 @@ function ChangeBody({
       </section>
       {(data.report.active_changes ?? []).length > 0 && (
         <section className="flex flex-col gap-3">
-          <CapsLabel>Active changes</CapsLabel>
+          <SectionLabel>Active changes</SectionLabel>
           {(data.report.active_changes ?? []).map((activeChange) => (
             <ChangeEnvelope
               key={activeChange.id}
@@ -205,11 +205,11 @@ function Tiers({ diff }: { diff: DiffReport }) {
   );
 }
 
-/** A section set off by a hairline above its caps label, not a box. */
+/** A section set off by a hairline above its label, not a box. */
 function Ruled({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section aria-label={label} className="flex flex-col gap-2 border-resting border-t pt-3">
-      <CapsLabel>{label}</CapsLabel>
+      <SectionLabel>{label}</SectionLabel>
       {children}
     </section>
   );

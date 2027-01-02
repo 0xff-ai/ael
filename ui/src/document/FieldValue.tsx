@@ -21,8 +21,8 @@ import { Prose, Ref } from '../atoms';
 import { MonoList, NamedRows, PhaseList, RefList } from './layout';
 
 /** A reference anywhere in engine data; extension values may carry extra keys (`subtype`). */
-export const RefValue = z.object({ kind: EntityKindSchema, id: z.string() });
-export const Scalar = z.union([z.string(), z.number(), z.boolean()]);
+const RefValue = z.object({ kind: EntityKindSchema, id: z.string() });
+const Scalar = z.union([z.string(), z.number(), z.boolean()]);
 
 const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   uses: (value) => {

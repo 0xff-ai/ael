@@ -24,9 +24,31 @@ export function useSetSearch(): (patch: Partial<ShellSearch>) => void {
     });
 }
 
-export function Document({ children, label }: { children: ReactNode; label?: string }) {
+/**
+ * The page's document. Without a `bar` it sets the air above, between and below its rows; under a
+ * `bar`, which stays at the page's top while the rest scrolls, `children` set their own.
+ */
+export function Document({
+  children,
+  label,
+  bar,
+}: {
+  children: ReactNode;
+  label?: string;
+  bar?: ReactNode;
+}) {
+  if (bar === undefined) {
+    return (
+      <main data-testid="document" aria-label={label} className="flex flex-col gap-8 py-6">
+        {children}
+      </main>
+    );
+  }
   return (
-    <main data-testid="document" aria-label={label} className="flex flex-col gap-8 py-6">
+    <main data-testid="document" aria-label={label}>
+      <div className="sticky top-0 z-10 flex h-(--page-top) items-center border-resting border-b bg-panel px-3">
+        {bar}
+      </div>
       {children}
     </main>
   );
@@ -39,7 +61,7 @@ export function DocumentRow({ main }: { main: ReactNode }) {
   return <div className={clsx('min-w-0', oneColumn(layout) ? 'px-5' : 'pr-6 pl-10')}>{main}</div>;
 }
 
-/** A subject's heading row: caps kicker, title, then its controls. */
+/** A subject's heading row: kicker, title, then its controls. */
 export function SubjectHeader({
   kicker,
   title,
@@ -54,7 +76,7 @@ export function SubjectHeader({
 }) {
   return (
     <header className="flex flex-col gap-1.5">
-      {kicker !== undefined && <span className="t-caps text-secondary">{kicker}</span>}
+      {kicker !== undefined && <span className="t-section text-secondary">{kicker}</span>}
       <h1 className={quiet ? 'sr-only' : 't-title'}>{title}</h1>
       {children}
     </header>

@@ -32,6 +32,9 @@ interface GlideProps {
   children: ReactNode;
 }
 
+/** By now a fill going out has faded (`motion-glide`). */
+const FADED = 400;
+
 const boxIn = (el: Element, frame: DOMRect): Box => {
   const rect = el.getBoundingClientRect();
   return {
@@ -143,6 +146,15 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
 
   // Content scrolling under a still pointer changes what is under it.
   const on = lit?.on ?? false;
+  const out = lit !== null && !on;
+  // Faded out, the fill goes: where it stood would keep a list that has since shrunk scrollable.
+  useEffect(() => {
+    if (!out) {
+      return;
+    }
+    const timer = window.setTimeout(() => setLit((l) => (l?.on === true ? l : null)), FADED);
+    return () => window.clearTimeout(timer);
+  }, [out]);
   useEffect(() => {
     if (!on) {
       return;

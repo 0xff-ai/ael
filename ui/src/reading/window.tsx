@@ -15,15 +15,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
-import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import type { Density } from '../document/fields';
 import { ITEM_SCROLL, itemId } from './DocItem';
-import { passage } from './passage';
-import { relationGroups } from './relations';
+import { rationaleOf } from './EntryBody';
 
 /** How far past the view, in view heights, passages stay mounted. */
 const AHEAD = 1;
@@ -139,100 +135,53 @@ export function usePassageWindow(host: {
   return win;
 }
 
-/** Roughly how tall a passage sets at `width`, before it has ever been measured. */
-export function estimateHeight(
-  detail: ShowEntityDetail,
-  graph: Graph,
-  width: number,
-  incoming: boolean,
-  lead: boolean,
-): number {
-  const w = Math.max(240, width);
-  // Inter Variable at 15px runs about 7.4px a character; lines are 24px.
-  const lines = (chars: number, maxWidth: number) =>
-    Math.max(1, Math.ceil((chars * 7.4) / maxWidth));
-  let h = 12 + (lead ? 32 : 22) * lines(detail.entity.title.length, w);
-  if (detail.entity.statement !== '') {
-    h += 6 + 22 * lines(detail.entity.statement.length, w);
-  }
-  const groups = relationGroups(detail).filter((group) => incoming || group.dir === 'out');
-  // A relation line: the verb in a 104px column (above the references when narrow).
-  const narrow = w < 480;
-  const room = narrow ? w : w - 116;
-  for (const group of groups) {
-    const refs = group.refs.slice(0, 6);
-    const run = refs.reduce(
-      (sum, ref) => sum + 28 + 7.4 * (graph.get(ref)?.entity.title.length ?? 12),
-      0,
-    );
-    h += 4 + 24 * (Math.ceil(run / room) + (narrow ? 1 : 0));
-  }
-  if (groups.length > 0) {
-    h += 10;
-  }
-  return Math.round(h);
-}
+/** What a character runs to, and a line's height, in each role the text sets. */
+const TYPE = {
+  lead: { ch: 12.4, line: 32 },
+  title: { ch: 7.8, line: 22 },
+  text: { ch: 6.6, line: 20 },
+} as const;
+/** An entry's own padding: 6 above and below its title, 6 below its body. */
+const PADDING = 18;
+/** The lane of the rationale's label beside its text, and the space over the row. */
+const ROW = { gap: 8, label: 96 };
 
-/** Every string in a field's value, in order; named sets (error codes) by their keys too. */
-function strings(value: unknown, out: string[]): void {
-  if (typeof value === 'string') {
-    if (value !== '') {
-      out.push(value);
-    }
-  } else if (Array.isArray(value)) {
-    for (const element of value) {
-      strings(element, out);
-    }
-  } else if (typeof value === 'object' && value !== null) {
-    for (const [key, child] of Object.entries(value)) {
-      out.push(key);
-      strings(child, out);
-    }
-  }
+const heightOf = (chars: number, width: number, { ch, line }: { ch: number; line: number }) =>
+  line * Math.max(1, Math.ceil((chars * ch) / width));
+
+/**
+ * Roughly how tall `detail` sets in a column `width` wide, before it has ever been measured: what a
+ * jump over it, and the scrollbar, go by.
+ */
+export function estimateHeight(detail: ShowEntityDetail, width: number, lead: boolean): number {
+  const w = Math.max(240, width);
+  const { title, statement } = detail.entity;
+  const rationale = rationaleOf(detail);
+  // Under 480 the label stands over its text.
+  const beside = w >= 480;
+  return Math.round(
+    PADDING +
+      heightOf(title.length, w, lead ? TYPE.lead : TYPE.title) +
+      (statement === '' ? 0 : heightOf(statement.length, w, TYPE.text)) +
+      (rationale === undefined
+        ? 0
+        : ROW.gap +
+          (beside ? 0 : TYPE.text.line) +
+          heightOf(rationale.length, beside ? w - ROW.label : w, TYPE.text)),
+  );
 }
 
 /**
- * The words a placeholder holds for find-in-page, for a passage never yet mounted: its title,
- * the fields it sets inline at this density (label and value) and its relation lines. A
+ * The words a placeholder holds for find-in-page, for a passage never yet mounted: all it writes. A
  * passage that has been mounted keeps the words it showed instead.
  */
-export function searchText(
-  detail: ShowEntityDetail,
-  graph: Graph,
-  incoming: boolean,
-  density: Density,
-): string {
-  const words = [titleOf(detail.entity).text];
-  const spec: Readonly<Record<string, unknown>> = bodyOf(detail.entity.body).spec;
-  const entity: Readonly<Record<string, unknown>> = detail.entity;
-  for (const { field, label } of passage(detail, density).inline) {
-    words.push(label);
-    if (field.startsWith('body.')) {
-      strings(spec[field.slice(5)], words);
-    } else if (field in entity) {
-      strings(entity[field], words);
-    }
-  }
-  for (const group of relationGroups(detail)) {
-    if (!incoming && group.dir === 'in') {
-      continue;
-    }
-    const names = group.refs.map((ref) => {
-      const refEntity = graph.get(ref)?.entity;
-      return refEntity === undefined ? keyOf(ref) : titleOf(refEntity).text;
-    });
-    words.push(`${group.verb} ${names.join(' ')}`);
-  }
-  return words.filter((word) => word !== '').join('\n');
-}
+export const searchText = (detail: ShowEntityDetail): string =>
+  [titleOf(detail.entity).text, detail.entity.statement, rationaleOf(detail) ?? '']
+    .filter((line) => line !== '')
+    .join('\n');
 
 interface WindowedProps {
   detail: ShowEntityDetail;
-  graph: Graph;
-  /** Relation lines list incoming relations too: the placeholder's words and size follow. */
-  incoming: boolean;
-  /** What the passage sets inline: the placeholder holds those words. */
-  density: Density;
   /** The passage leads its section: a heading-size title. */
   lead: boolean;
   /** Mounted whatever the view: the reader's place and its neighbours. */
@@ -241,15 +190,7 @@ interface WindowedProps {
 }
 
 /** A passage that mounts only near the view; elsewhere a placeholder of its size and words. */
-export function Windowed({
-  detail,
-  graph,
-  incoming,
-  density,
-  lead,
-  forced = false,
-  children,
-}: WindowedProps) {
+export function Windowed({ detail, lead, forced = false, children }: WindowedProps) {
   const entityKey = keyOf(detail.entity.key);
   const win = useContext(WindowContext);
   const [near, setNear] = useState(false);
@@ -316,10 +257,10 @@ export function Windowed({
       data-placeholder={entityKey}
       className={clsx('-my-1.5 overflow-hidden text-transparent', ITEM_SCROLL)}
       style={{
-        height: held ?? estimateHeight(detail, graph, win?.width() ?? 0, incoming, lead),
+        height: held ?? estimateHeight(detail, win?.width() ?? 0, lead),
       }}
     >
-      {shown ?? searchText(detail, graph, incoming, density)}
+      {shown ?? searchText(detail)}
     </div>
   );
 }

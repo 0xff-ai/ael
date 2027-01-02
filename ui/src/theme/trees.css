@@ -37,7 +37,7 @@
   --trees-focus-ring-width-override: 1.5px;
   --trees-focus-ring-offset-override: -1.5px;
   --trees-border-radius-override: 0px;
-  --trees-font-family-override: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --trees-font-family-override: var(--font-sans);
   --trees-font-size-override: 13px;
   --trees-font-weight-semibold-override: 600;
   --trees-padding-inline-override: 6px;

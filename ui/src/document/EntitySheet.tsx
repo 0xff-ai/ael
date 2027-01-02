@@ -1,47 +1,90 @@
-// One entity as a typeset specification page: breadcrumb, heading, the statement and when it
+// One entity as a typeset specification page: heading, the statement and when it
 // holds, description and rationale, the prose fields, the field table, the kind's section, then
 // extension fields under the subtype's label.
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { staticDemo } from '../ael/api';
 import { regimesOf } from '../ael/body';
-import type { EntityKind } from '../ael/keys';
-import { keyOf, layerOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import { fieldLabel, words } from '../ael/labels';
 import type { Entity, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import { CapsLabel, HoldsIn, KindIcon, Prose, useScope } from '../atoms';
+import { HoldsIn, KindIcon, KindName, Prose, Ref, useScope } from '../atoms';
 import { FieldValue } from './FieldValue';
 import type { FieldRow } from './fields';
-import { classifyFields, fieldLabel } from './fields';
+import { classifyFields } from './fields';
 import { Group, Row, Rows } from './layout';
 import { SourceSnippet } from './SourceSnippet';
 import { useSections } from './sections';
 
-const plural = (kind: EntityKind): string => `${kind}s`;
+const TITLE = {
+  page: { serif: 't-title', mono: 't-title-mono' },
+  compact: { serif: 't-subtitle', mono: 't-subtitle-mono' },
+} as const;
 
-function Heading({ entity }: { entity: Entity }) {
+/**
+ * The components that hold the entity, outermost first, each joined to the one it holds and the
+ * last to the entity's own icon, `icon` wide.
+ */
+function Holders({ holders, icon }: { holders: readonly EntityKey[]; icon: number }) {
+  return (
+    <ol aria-label="Part of" className="flex flex-col">
+      {holders.map((holder) => (
+        <li
+          key={keyOf(holder)}
+          className="relative mb-2 flex h-6 min-w-0 items-center"
+          style={{ paddingLeft: (icon - 14) / 2 }}
+        >
+          <Ref entityKey={holder} fit />
+          <span
+            aria-hidden
+            className="absolute top-5 h-4 w-px bg-rail"
+            style={{ left: icon / 2 - 0.5 }}
+          />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Heading({
+  entity,
+  compact,
+  holders,
+}: {
+  entity: Entity;
+  compact: boolean;
+  holders: readonly EntityKey[];
+}) {
+  const HeadingTag = compact ? 'h2' : 'h1';
   const { kind } = entity.key;
   const title = titleOf(entity);
   const regimes = regimesOf(entity.body);
+  const icon = compact ? 18 : 22;
   return (
     <header className="flex flex-col">
-      <CapsLabel>
-        {layerOf(kind)} › {plural(kind)}
-      </CapsLabel>
-      <h1 className="mt-1.5 flex items-center gap-2.5">
-        <KindIcon kind={kind} size={22} />
+      {holders.length > 0 && <Holders holders={holders} icon={icon} />}
+      <HeadingTag className={clsx('flex items-start', compact ? 'gap-2' : 'gap-2.5')}>
+        {/* Level with the title's first line. */}
         <span
-          className={title.mono ? 'font-medium font-mono text-[22px] leading-[32px]' : 't-title'}
+          data-title-icon
+          className={clsx('flex shrink-0 items-center', compact ? 'h-[26px]' : 'h-8')}
         >
+          <KindIcon kind={kind} size={icon} />
+        </span>
+        <span className={TITLE[compact ? 'compact' : 'page'][title.mono ? 'mono' : 'serif']}>
           {title.text}
         </span>
-      </h1>
+      </HeadingTag>
       <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+        <KindName entity={entity} />
         <span className="t-mono-s">{keyOf(entity.key)}</span>
         {entity.subtype !== undefined && <span className="t-mono-s">{entity.subtype}</span>}
       </p>
       <p className="mt-3 max-w-[640px]">
-        <Prose text={entity.statement} className="t-lead" />
+        <Prose text={entity.statement} />
       </p>
       {regimes.length > 0 && (
         <div className="mt-2 max-w-[640px]">
@@ -76,23 +119,31 @@ function FieldTable({ rows }: { rows: FieldRow[] }) {
 
 /**
  * Fills its host's width. `afterHeading` follows the statement (the shell
- * puts the marks and the grounding strip there).
+ * puts the marks there).
  */
 export function EntitySheet({
   detail,
+  compact = false,
+  holders = [],
   afterHeading,
 }: {
   detail: ShowEntityDetail;
+  /** Beside the page it belongs to: a smaller title, under that page's own heading. */
+  compact?: boolean;
+  /** The components that hold the entity, outermost first. */
+  holders?: readonly EntityKey[];
   afterHeading?: ReactNode;
 }) {
   const { entity } = detail;
   const section = useSections()[entity.key.kind];
   const fields = classifyFields(entity, section?.owns);
+  // The holders over the title name the owner.
+  const table = fields.table.filter(({ field }) => field !== 'owner' || holders.length === 0);
   return (
     <article className="flex flex-col">
-      <Heading entity={entity} />
+      <Heading entity={entity} compact={compact} holders={holders} />
       {afterHeading}
-      {staticDemo && entity.loc !== undefined && entity.loc.line > 0 && (
+      {staticDemo && !compact && entity.loc !== undefined && entity.loc.line > 0 && (
         <SpecSource loc={entity.loc} />
       )}
       {entity.description !== undefined && (
@@ -108,14 +159,14 @@ export function EntitySheet({
           text={proseItem.text}
         />
       ))}
-      {fields.table.length > 0 && (
+      {table.length > 0 && (
         <div className="pt-6">
-          <FieldTable rows={fields.table} />
+          <FieldTable rows={table} />
         </div>
       )}
       {fields.section.length > 0 && section?.render(detail)}
       {fields.extra.length > 0 && (
-        <Group label={fieldLabel(entity.subtype ?? 'extra')}>
+        <Group label={words(entity.subtype ?? 'extra')}>
           <FieldTable rows={fields.extra} />
         </Group>
       )}

@@ -48,6 +48,8 @@ interface ExplorerProps {
   order: Order;
   /** The entity the reader is at: the page's, the document's passage, the map's selection. */
   current?: string;
+  /** The reader scrolled to `current`: the tree marks it and folds or unfolds nothing. */
+  scrolled: boolean;
   /** The file the reader is on, when on one: the File grouping selects it. */
   currentFile?: string;
   place: Place;
@@ -71,7 +73,7 @@ export function Explorer(props: ExplorerProps) {
   return (
     <div id="explorer" className="flex h-full min-w-0 flex-col">
       <div className="flex h-10 shrink-0 items-center justify-between pr-1 pl-3">
-        <h2 className="t-caps text-secondary">Explorer</h2>
+        <h2 className="t-section text-secondary">Explorer</h2>
         {onClose !== undefined && (
           <button
             type="button"
@@ -123,6 +125,7 @@ export function Explorer(props: ExplorerProps) {
         <Tree
           nodes={nodes}
           current={current}
+          scrolled={props.scrolled}
           marks={marks}
           place={props.place}
           onFollow={props.onFollow}
@@ -145,31 +148,43 @@ const indent = (depth: number) => BASE + depth * STEP;
 interface TreeProps {
   nodes: readonly ExplorerNode[];
   current?: string;
+  scrolled: boolean;
   marks: MarkData;
   place: Place;
   onFollow?: () => void;
 }
 
-function Tree({ nodes, current, marks, place, onFollow }: TreeProps) {
+/**
+ * Rows fold and unfold where the reader acts: on a chevron, or by going to an entity by name, which
+ * unfolds what holds it. Scrolling only moves the mark, to the innermost row on show that holds the
+ * place, so the tree stays still beside the text.
+ */
+function Tree({ nodes, current, scrolled, marks, place, onFollow }: TreeProps) {
   const scroller = useRef<HTMLElement>(null);
   const path = useMemo(
-    () => new Set(current === undefined ? [] : openFor(nodes, current)),
+    () => (current === undefined ? [] : openFor(nodes, current)),
     [nodes, current],
   );
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  // A new current entity opens its path again, whatever the reader closed on the way.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(path));
   const [seen, setSeen] = useState(current);
   if (seen !== current) {
     setSeen(current);
-    setToggled((t) => Object.fromEntries(Object.entries(t).filter(([id]) => !path.has(id))));
+    // The document's first place comes from its scroll too: the tree opens there.
+    if (!scrolled || seen === undefined) {
+      setOpened(opened.union(new Set(path)));
+    }
   }
-  const open = (id: string) => toggled[id] ?? path.has(id);
-  const toggle = (id: string) => setToggled((t) => ({ ...t, [id]: !open(id) }));
+  const open = (id: string) => opened.has(id);
+  const toggle = (id: string) =>
+    setOpened((ids) => (ids.has(id) ? ids.difference(new Set([id])) : ids.union(new Set([id]))));
+  const holder = path.find((id) => !opened.has(id));
   useLayoutEffect(() => {
-    const selector = `[data-nav-key="${CSS.escape(current ?? '')}"]`;
-    scroller.current?.querySelector(selector)?.scrollIntoView({ block: 'nearest' });
-  }, [current]);
-  const ctx: RowsContext = { current, marks, place, onFollow, open, toggle };
+    const row =
+      scroller.current?.querySelector(`[data-nav-key="${CSS.escape(current ?? '')}"]`) ??
+      scroller.current?.querySelector(`[data-nav-id="${CSS.escape(holder ?? '')}"]`);
+    row?.scrollIntoView({ block: 'nearest' });
+  }, [current, holder]);
+  const ctx: RowsContext = { current, holder, marks, place, onFollow, open, toggle };
   return (
     <nav
       ref={scroller}
@@ -185,12 +200,16 @@ function Tree({ nodes, current, marks, place, onFollow }: TreeProps) {
 
 interface RowsContext {
   current?: string;
+  /** The folded row that holds `current`, when its own is not on show. */
+  holder?: string;
   marks: MarkData;
   place: Place;
   onFollow?: () => void;
   open: (id: string) => boolean;
   toggle: (id: string) => void;
 }
+
+const APART = 'mt-2 border-resting border-t pt-2';
 
 function Rows({
   nodes,
@@ -204,8 +223,9 @@ function Rows({
   return (
     <>
       {nodes.map((node, i) => {
-        // Top-level groups after components (component order's unhosted entities) stand apart.
-        const apart = depth === 0 && node.type === 'group' && nodes[i - 1]?.type === 'entity';
+        // At the top, component order's components stand apart from the facets before and after them.
+        const before = nodes[i - 1];
+        const apart = depth === 0 && before !== undefined && before.type !== node.type && APART;
         if (node.type === 'group' && node.nested) {
           return (
             // biome-ignore lint/a11y/useSemanticElements: a labelled run of tree rows, not a fieldset
@@ -214,7 +234,7 @@ function Rows({
                 className="flex h-6 items-end pr-3 pb-0.5"
                 style={{ paddingLeft: indent(depth) + TWISTY }}
               >
-                <span className="t-caps min-w-0 truncate text-tertiary">{node.title}</span>
+                <span className="t-section min-w-0 truncate text-tertiary">{node.title}</span>
               </div>
               <Rows nodes={node.children} depth={depth} ctx={ctx} />
             </div>
@@ -223,14 +243,19 @@ function Rows({
         if (node.type === 'group') {
           const isOpen = ctx.open(node.id);
           return (
-            <div key={node.id} className={clsx(apart && 'mt-2 border-resting border-t pt-2')}>
+            <div key={node.id} className={clsx(apart)}>
               <button
                 type="button"
                 data-glide-item
+                data-nav-id={node.id}
                 aria-expanded={isOpen}
+                aria-current={node.id === ctx.holder ? 'true' : undefined}
                 onClick={() => ctx.toggle(node.id)}
                 title={node.path ? node.title : undefined}
-                className="flex h-6 w-full items-center pr-3 text-left focus-inset pointer-coarse:h-10"
+                className={clsx(
+                  'flex h-6 w-full items-center pr-3 text-left focus-inset pointer-coarse:h-10',
+                  node.id === ctx.holder && 'bg-selection',
+                )}
                 style={{ paddingLeft: indent(depth) }}
               >
                 <Twisty open={isOpen} />
@@ -257,7 +282,11 @@ function Rows({
             </div>
           );
         }
-        return <EntityRows key={node.id} node={node} depth={depth} ctx={ctx} />;
+        return (
+          <div key={node.id} className={clsx(apart)}>
+            <EntityRows node={node} depth={depth} ctx={ctx} />
+          </div>
+        );
       })}
     </>
   );
@@ -308,6 +337,14 @@ function titleTypeClass(mono: boolean, folds: boolean, depth: number): string {
     .otherwise(() => 't-body');
 }
 
+/** `page` for the entity's own row, `true` for a folded one that holds it. */
+function currentOf(isCurrent: boolean, isHolder: boolean): 'page' | 'true' | undefined {
+  if (isCurrent) {
+    return 'page';
+  }
+  return isHolder ? 'true' : undefined;
+}
+
 function EntityRows({
   node,
   depth,
@@ -320,6 +357,7 @@ function EntityRows({
   const { ws } = useScope();
   const { key, detail } = node;
   const isCurrent = key === ctx.current;
+  const isHolder = !isCurrent && node.id === ctx.holder;
   const title = titleOf(detail.entity);
   const words = marksOn(ctx.marks, key);
   const folds = node.children.length > 0;
@@ -335,12 +373,14 @@ function EntityRows({
           resetScroll={false}
           onClick={() => ctx.onFollow?.()}
           data-nav-key={key}
-          aria-current={isCurrent ? 'page' : undefined}
+          data-nav-id={node.id}
+          aria-current={currentOf(isCurrent, isHolder)}
           title={words.length > 0 ? words.join(', ') : undefined}
           style={{ paddingLeft: indent(depth) + TWISTY }}
           className={clsx(
             'flex h-6 items-center gap-1.5 whitespace-nowrap pr-3 focus-inset pointer-coarse:h-10',
             isCurrent ? 'bg-invert text-on-invert' : 'text-ink',
+            isHolder && 'bg-selection',
           )}
         >
           <KindIcon

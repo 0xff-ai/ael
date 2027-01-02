@@ -21,13 +21,12 @@ import {
   useCheckReport,
 } from '../ael/api';
 import { anchoredKeys } from '../ael/graph';
-import { layerOf, parseKey } from '../ael/keys';
-import { carried, navigateToEntity, placeForView, shellSearch } from '../ael/search';
+import { navigateToEntity, placeForView, shellSearch } from '../ael/search';
 import { Note, Ref, RuleMark, Stamp, useScope } from '../atoms';
 import type { AelLineMeta, AelLink } from './aelHighlight';
-import { analyzeAelLines, leadingSpaces, structuralBreaks } from './aelHighlight';
+import { analyzeAelLines } from './aelHighlight';
 import { grammarOf, tokenize } from './highlight';
-import { tokenStyle } from './SourceSnippet';
+import { LineTokens, useFollowLink, WrappedLine } from './SourceLine';
 import type { LineRange, SourceAnchor, SourceFinding, SourceRow } from './sourceModel';
 import {
   clampRange,
@@ -46,21 +45,6 @@ const LINE = 20;
 const GUTTER = 56;
 
 const KIND_LABEL = { code: 'Code', verifier: 'Verifier' } as const;
-
-const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-
-function aelLinkTitle(link: AelLink): string {
-  if (link.kind === 'file') {
-    return `Open ${link.path}`;
-  }
-  const parsed = parseKey(link.key);
-  if (parsed === null) {
-    return link.key;
-  }
-  const layer = capitalize(layerOf(parsed.kind));
-  const kind = capitalize(parsed.kind);
-  return `${kind} (${layer}) — ${parsed.id}`;
-}
 
 /** Tokens per line once the whole file has tokenized; stale results for other lines are dropped. */
 function useFileTokens(file: string, lines: readonly string[] | undefined) {
@@ -190,31 +174,17 @@ function Loaded({
   const aelMeta = useMemo(() => (isAel ? analyzeAelLines(lines) : undefined), [isAel, lines]);
   const navigate = useNavigate();
   const view = useLocation({ select: (l) => shellSearch.parse(l.search).view });
-  const followLink = useCallback(
-    (link: AelLink) => {
-      if (link.kind === 'file') {
-        void navigate({
-          to: '/w/$ws/file/$',
-          params: { ws, _splat: link.path },
-          search: (prev: unknown) => ({
-            ...carried(shellSearch.parse(prev)),
-            tab: 'source' as const,
-          }),
-        });
-        return;
-      }
-      if (graph.get(link.key) === undefined) {
-        return;
-      }
+  const toEntity = useCallback(
+    (key: string) =>
       navigateToEntity(navigate, {
         ws,
-        key: link.key,
+        key,
         place: placeForView(view),
         parse: (prev) => shellSearch.parse(prev),
-      });
-    },
-    [navigate, ws, graph, view],
+      }),
+    [navigate, ws, view],
   );
+  const followLink = useFollowLink(ws, toEntity);
   const tokens = useFileTokens(file, lines);
   const selected = range === null ? null : clampRange(range, lines.length);
   const columns = useMemo(() => widestLine(lines), [lines]);
@@ -512,80 +482,15 @@ function Row({
     return <Findings findings={row.findings} paneWidth={paneWidth} cover={cover > 0} />;
   }
   const bg = selected ? 'bg-selection' : 'bg-ground';
-  const indent = wrap ? Math.min(20, leadingSpaces(text)) : 0;
-  const links = meta?.links;
-  const breaks = wrap && meta !== undefined ? structuralBreaks(tokens, text) : undefined;
-  const renderToken = (token: ThemedToken) => {
-    const link = links?.get(token.offset);
-    if (link !== undefined) {
-      return (
-        <button
-          key={token.offset}
-          type="button"
-          title={aelLinkTitle(link)}
-          onClick={() => onLink(link)}
-          style={tokenStyle(token)}
-          className="inline cursor-pointer p-0 font-inherit underline decoration-current/40 underline-offset-2 hover:decoration-current"
-        >
-          {token.content}
-        </button>
-      );
-    }
-    return (
-      <span key={token.offset} style={tokenStyle(token)}>
-        {token.content}
-      </span>
-    );
-  };
-  let body: ReactNode;
-  if (wrap && breaks !== undefined && tokens !== undefined) {
-    // Group tokens into semantic sub-lines while keeping exact verbatim characters and line number.
-    const segments: { indent: number; items: ThemedToken[] }[] = [{ indent, items: [] }];
-    for (const [i, token] of tokens.entries()) {
-      const nextIndent = breaks.get(i);
-      if (nextIndent === undefined) {
-        segments.at(-1)?.items.push(token);
-      } else {
-        // Trim trailing whitespace-only token before the visual break.
-        const cur = segments.at(-1)?.items;
-        if (cur !== undefined && cur.length > 0 && /^\s+$/.test(cur.at(-1)?.content ?? '')) {
-          cur.pop();
-        }
-        segments.push({ indent: nextIndent, items: [token] });
-      }
-    }
-    body = (
-      <span className="flex min-w-0 flex-1 flex-col pr-4 pl-4">
-        {segments.map((seg, idx) => (
-          <span
-            key={seg.items[0]?.offset ?? idx}
-            className="block whitespace-pre-wrap break-words leading-5"
-            style={
-              idx === 0
-                ? { paddingLeft: `${seg.indent + 2}ch`, textIndent: `-${seg.indent + 2}ch` }
-                : { paddingLeft: `${seg.indent + 2}ch`, textIndent: '-2ch' }
-            }
-          >
-            {seg.items.map(renderToken)}
-          </span>
-        ))}
-      </span>
-    );
-  } else {
-    const content = tokens?.map(renderToken) ?? text;
-    body = wrap ? (
-      <span className="min-w-0 flex-1 pr-4 pl-4">
-        <span
-          className="block whitespace-pre-wrap break-words leading-5"
-          style={{ paddingLeft: `${indent + 2}ch`, textIndent: `-${indent + 2}ch` }}
-        >
-          {content}
-        </span>
-      </span>
-    ) : (
-      <span className="whitespace-pre pr-6 pl-4">{content}</span>
-    );
-  }
+  const body = wrap ? (
+    <span className="min-w-0 flex-1 pr-4 pl-4">
+      <WrappedLine text={text} tokens={tokens} meta={meta} onLink={onLink} />
+    </span>
+  ) : (
+    <span className="whitespace-pre pr-6 pl-4">
+      {tokens === undefined ? text : <LineTokens tokens={tokens} meta={meta} onLink={onLink} />}
+    </span>
+  );
   return (
     <div
       data-line={row.line}
@@ -603,7 +508,7 @@ function Row({
         aria-label={`Line ${row.line}`}
         onClick={(e) => onPick(row.line, e)}
         className={clsx(
-          't-mono-s sticky left-0 z-[1] h-5 shrink-0 select-none pr-3 text-right leading-5 hover:text-ink',
+          't-mono-s sticky left-0 z-[1] h-5 shrink-0 select-none pr-3 row-code text-right hover:text-ink',
           bg,
           selected ? 'text-ink' : 'text-tertiary',
         )}
@@ -631,10 +536,10 @@ function Band({ anchors, paneWidth }: { anchors: readonly SourceAnchor[]; paneWi
             key={`${anchor.entity} ${anchor.symbol}`}
             data-anchor={anchor.symbol}
             data-anchor-kind={anchor.kind}
-            className="flex min-w-0 flex-col font-sans"
+            className="flex min-w-0 flex-col"
           >
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="t-caps text-secondary">{KIND_LABEL[anchor.kind]}</span>
+              <span className="t-section text-secondary">{KIND_LABEL[anchor.kind]}</span>
               <Ref entityKey={anchor.entity} />
               <span className="t-mono-s min-w-0 truncate" title={anchor.symbol}>
                 {anchor.symbol}
@@ -674,7 +579,7 @@ function Findings({
             // biome-ignore lint/suspicious/noArrayIndexKey: findings on one line have no identity
             key={i}
             data-finding={finding.severity}
-            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans"
+            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"
           >
             <RuleMark rule={finding.rule} severity={finding.severity} />
             <span className="t-body min-w-0 text-ink">{finding.message}</span>

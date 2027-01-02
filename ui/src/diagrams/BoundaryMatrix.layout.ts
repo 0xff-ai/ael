@@ -1,10 +1,11 @@
 // Boundary matrix: who may depend on whom. Rows are the depending component, columns the
 // dependency; marks come from the engine's `uses`, `forbids` and `parent` edges.
+import { isExternal } from '../ael/body';
 import type { Graph } from '../ael/graph';
+import { byDeclaration } from '../ael/graph';
 import type { EntityKey } from '../ael/keys';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
-import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
 import { extent, square, textLabel, textWidth } from './geometry';
@@ -59,24 +60,6 @@ export interface BoundaryMatrixGeometry extends Drawing {
   columnHeads: Box[];
 }
 
-const isExternal = (detail: ShowEntityDetail) => {
-  const body = bodyOf(detail.entity.body);
-  return body.kind === 'component' && body.spec.external;
-};
-
-/** Declaration order: file, then line; entities without a location last, by id. */
-const byLoc = (a: ShowEntityDetail, b: ShowEntityDetail): number => {
-  const la = a.entity.loc;
-  const lb = b.entity.loc;
-  if (la === undefined || lb === undefined) {
-    return (
-      Number(la === undefined) - Number(lb === undefined) ||
-      a.entity.key.id.localeCompare(b.entity.key.id)
-    );
-  }
-  return la.file.localeCompare(lb.file) || la.line - lb.line;
-};
-
 /** Components in declaration order, each parent followed by its children; externals last. */
 function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
   const all = graph.byKind('component');
@@ -87,16 +70,16 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
   const seen = new Set<string>();
   const visit = (detail: ShowEntityDetail, depth: number) => {
     const detailKey = keyOf(detail.entity.key);
-    if (seen.has(detailKey) || isExternal(detail)) {
+    if (seen.has(detailKey) || isExternal(detail.entity.body)) {
       return;
     }
     seen.add(detailKey);
     out.push({ detail, depth });
-    for (const child of graph.children(detail.entity.key).toSorted(byLoc)) {
+    for (const child of graph.children(detail.entity.key).toSorted(byDeclaration)) {
       visit(child, depth + 1);
     }
   };
-  const sorted = all.toSorted(byLoc);
+  const sorted = all.toSorted(byDeclaration);
   for (const detail of sorted) {
     if (!hasParent.has(keyOf(detail.entity.key))) {
       visit(detail, 0);
@@ -107,7 +90,7 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
     visit(detail, 0);
   }
   for (const detail of sorted) {
-    if (isExternal(detail)) {
+    if (isExternal(detail.entity.body)) {
       out.push({ detail, depth: 0 });
     }
   }
@@ -122,7 +105,7 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
     key: detail.entity.key,
     number: String(i + 1).padStart(2, '0'),
     depth,
-    external: isExternal(detail),
+    external: isExternal(detail.entity.body),
   }));
 
   const labels: Label[] = [];

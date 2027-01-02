@@ -138,6 +138,8 @@ export default defineConfig({
       { extends: true, test: { name: 'wasi', include: [...WASI_TESTS] } },
       {
         extends: true,
+        // Found only once a test imports it, which would reload the page under the test.
+        optimizeDeps: { include: ['@base-ui/react/toggle'] },
         test: {
           name: 'browser',
           include: [...BROWSER_TESTS],

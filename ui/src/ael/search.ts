@@ -12,12 +12,11 @@ import { ContextScope } from './schema';
 
 export { THEMES };
 
-export const DENSITIES = ['headline', 'prose', 'full'] as const;
-export type Density = (typeof DENSITIES)[number];
-
 /** `layer` stays the id (and the URL's default, never written); only the label says facet. */
-export const ORDERS = ['layer', 'component', 'file'] as const;
+export const ORDERS = ['component', 'layer', 'file'] as const;
 export type Order = (typeof ORDERS)[number];
+/** The order without one in the URL. */
+export const DEFAULT_ORDER: Order = 'component';
 
 /** Annotations every subject can show. They mark what is on screen and never filter it. */
 export const MARKS = ['health', 'diff', 'pinned'] as const;
@@ -91,7 +90,7 @@ export const shellSearch = themeSearch.extend({
     .refine((v) => BUILT_IN_VIEWS.has(v) || customViews.has(v))
     .optional()
     .catch(undefined),
-  /** Monograph order. Absent: by layer. */
+  /** Monograph order. Absent: `DEFAULT_ORDER`. */
   order: z.enum(ORDERS).optional().catch(undefined),
   /** Monograph and graph scope: one component and what it owns. */
   scope: entityKey.optional().catch(undefined),
@@ -110,8 +109,6 @@ export const shellSearch = themeSearch.extend({
   ports: flag,
   /** Graph: the Agent Spotlight's root entity. Absent: off. */
   spot: entityKey.optional().catch(undefined),
-  /** Monograph density. Absent: prose. */
-  density: z.enum(DENSITIES).optional().catch(undefined),
 
   // Change: absent `base` is HEAD, absent `head` the worktree.
   base: revision.optional().catch(undefined),
@@ -131,8 +128,10 @@ export const shellSearch = themeSearch.extend({
   snippets: flag,
   /** Show the Markdown the CLI prints instead of the rendered context or dossier. */
   raw: flag,
-  /** Docked `.ael` spec pane open beside the active view. */
+  /** The docked pane beside the active view: open unless `false`. */
   spec: flag,
+  /** Document: the docked pane keeps `at` as the reader scrolls on. Absent: it follows them. */
+  pin: flag,
   /** File: the edit contract or the source. Absent: the source when a `#L` range is named. */
   tab: z.enum(['contract', 'source']).optional().catch(undefined),
 });

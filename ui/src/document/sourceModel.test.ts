@@ -4,6 +4,7 @@ import type { SourceAnchor } from './sourceModel';
 import {
   clampRange,
   clickRange,
+  declarationRange,
   displayLines,
   lineHash,
   parseLineHash,
@@ -43,6 +44,69 @@ const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => 
   signature: null,
   symbol: 'src::pager::Pager',
   ...over,
+});
+
+describe('a declaration', () => {
+  const source = [
+    'ael.Component("a") {',
+    '    title = "A } in a \\" string" # and } in a comment',
+    '    binds = [impl.Bind {code = [impl.Glob("a/**")]}]',
+    '}',
+    '',
+    'ael.Extern("b")',
+    'ael.Component("c") { title = "C" }',
+  ];
+
+  it.each<[string, number, number]>([
+    ['ends at the brace that closes it', 1, 4],
+    ['without a block is its line', 6, 6],
+    ['may close on its first line', 7, 7],
+  ])('%s', (_name, start, end) => {
+    expect(declarationRange(start, source)).toEqual({ start, end });
+  });
+
+  it('ignores brackets, quotes, and comments inside multiline triple-quoted strings', () => {
+    const withTripleQuotes = [
+      'import ael',
+      '',
+      'ael.System {',
+      '    title = "AEL"',
+      '    description = """',
+      'Unmatched } on its own line.',
+      'Unmatched { and ( and # not a comment and a stray " quote.',
+      'Escaped \\"\\"\\" stays inside even with } after it.',
+      'Ends with escaped backslash \\\\""" # trailing } in a comment',
+      "    notes = '''",
+      "Single-quoted triple block with } and ' and # and escaped \\''' inside.",
+      "'''",
+      '    raw = r"""raw } and { and # across',
+      'lines"""',
+      '}',
+      'ael.Term {',
+      '    description = """',
+      'Unmatched { and ( keep nothing open after closing.',
+      '"""',
+      '}',
+      'ael.Component("after") {',
+      '    title = "After"',
+      '}',
+    ];
+    expect(declarationRange(3, withTripleQuotes)).toEqual({ start: 3, end: 15 });
+    expect(declarationRange(16, withTripleQuotes)).toEqual({ start: 16, end: 20 });
+    expect(declarationRange(21, withTripleQuotes)).toEqual({ start: 21, end: 23 });
+  });
+
+  it('handles single-quoted strings, escaped quotes, and comments with quotes', () => {
+    const withSingleAndEscapes = [
+      'ael.Component("quotes") {',
+      '    title = \'single } and # and \\\' and " inside\' # comment with } and """',
+      '    statement = "escaped \\" and } and \\\\" # comment with }',
+      '    inline = """one-line } # " triple"""',
+      "    raw = r'raw single } and #'",
+      '}',
+    ];
+    expect(declarationRange(1, withSingleAndEscapes)).toEqual({ start: 1, end: 6 });
+  });
 });
 
 describe('the `#L` range', () => {

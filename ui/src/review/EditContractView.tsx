@@ -328,7 +328,7 @@ function RelatedEntities({ scope }: { scope: AlsoInScopeDto }) {
   ] as const;
   return (
     <details className="min-w-0">
-      <summary className="t-caps cursor-pointer">Also in scope</summary>
+      <summary className="t-section cursor-pointer">Also in scope</summary>
       <dl className="flex flex-col gap-2 pt-2">
         {groups.map(([label, ids]) => (
           <ReferenceField key={label} label={label} keys={ids} />

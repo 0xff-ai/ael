@@ -8,10 +8,11 @@ import type { Measure, TypeRole } from './measure';
 const ADVANCE: Record<TypeRole, number> = {
   strong: 7.2,
   body: 6.9,
+  label: 6.4,
   mono: 7.2,
   'mono-s': 6.6,
   note: 5.9,
-  caps: 7.4,
+  section: 7.4,
 };
 
 export const charMeasure =

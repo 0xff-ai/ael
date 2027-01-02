@@ -133,7 +133,7 @@ function JumpPanel({
             onKeyDown={onKeyDown}
             // 16px on narrow screens: iOS zooms into any field set smaller.
             // Right padding clears the dialog's close button.
-            className="t-body h-10 w-full min-w-0 bg-transparent pr-10 pl-2 text-ink outline-none placeholder:text-tertiary max-lg:text-[16px]"
+            className="t-input h-10 w-full min-w-0 bg-transparent pr-10 pl-2 text-ink outline-none placeholder:text-tertiary"
           />
         </div>
         <Glide source="highlighted" fill="bg-selection" className="overflow-hidden">

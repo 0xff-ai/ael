@@ -100,6 +100,17 @@ export interface Projection {
   standsFor: ReadonlyMap<string, string>;
 }
 
+/** Every drawn node by key, containers and their members. */
+export function nodesByKey(roots: readonly AtlasNode[]): Map<string, AtlasNode> {
+  const out = new Map<string, AtlasNode>();
+  const walk = (node: AtlasNode) => {
+    out.set(node.key, node);
+    node.members.forEach(walk);
+  };
+  roots.forEach(walk);
+  return out;
+}
+
 const detailKey = (detail: ShowEntityDetail): string => keyOf(detail.entity.key);
 
 /** The component owning an operation or state (`owner` edge), if any. */
@@ -297,6 +308,16 @@ export function openParam(graph: Graph, opened: ReadonlySet<string>): string | u
     return undefined;
   }
   return opened.size === 0 ? 'none' : Array.from(opened).sort().join(',');
+}
+
+/** The `open` param with `container` opened, or closed, in what `opened` holds. */
+export function toggleParam(
+  graph: Graph,
+  opened: ReadonlySet<string>,
+  { container, open }: { container: string; open: boolean },
+): string | undefined {
+  const rest = [...opened].filter((key) => key !== container);
+  return openParam(graph, new Set(open ? [...rest, container] : rest));
 }
 
 /** Components at the top level: those whose parent is missing from the graph, or none. */

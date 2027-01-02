@@ -29,7 +29,7 @@ export function RepoScanView({ scan }: { scan: RepoScan }) {
                     </ContractField>
                   )}
                   <ContractField label="Metrics">
-                    <span className="t-label">
+                    <span className="t-label tabular-nums">
                       {group.files} files · {group.loc} LOC · Ca {group.fan_in} · Ce {group.fan_out}{' '}
                       · I {group.instability}
                       {group.in_cycle ? ' · cycle' : ''}
@@ -54,7 +54,7 @@ export function RepoScanView({ scan }: { scan: RepoScan }) {
                     <ContractText>{to}</ContractText>
                   </ContractField>
                   <ContractField label="Files">
-                    <span className="t-label">{importing_files}</span>
+                    <span className="t-label tabular-nums">{importing_files}</span>
                   </ContractField>
                 </dl>
               </li>
@@ -68,7 +68,7 @@ export function RepoScanView({ scan }: { scan: RepoScan }) {
             {hotspots.map((row) => (
               <li key={row.file} className="flex items-baseline justify-between gap-2">
                 <ContractText>{row.file}</ContractText>
-                <span className="t-label">
+                <span className="t-label tabular-nums">
                   {row.commits} commits · {row.loc} LOC
                 </span>
               </li>

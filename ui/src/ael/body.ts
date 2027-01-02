@@ -58,6 +58,12 @@ export function regimesOf(body: EntityBody): readonly Regime[] {
   return kind === 'invariant' ? (spec.holds_in ?? []) : [];
 }
 
+/** A component outside the system: a dependency it uses and does not own. */
+export function isExternal(body: EntityBody): boolean {
+  const { kind, spec } = bodyOf(body);
+  return kind === 'component' && spec.external;
+}
+
 /** The component that owns a state or an operation; undefined for every other kind. */
 export function ownerOf(body: EntityBody): EntityRef | undefined {
   const { kind, spec } = bodyOf(body);

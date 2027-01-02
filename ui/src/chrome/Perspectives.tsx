@@ -132,7 +132,13 @@ export function Perspectives({
               activeOptions={EXACT}
               to="/w/$ws"
               params={{ ws }}
-              search={(prev) => ({ ...keep(prev), view: 'read' as const, at: entity })}
+              // The document opens with its pane, also after the map's was closed.
+              search={(prev) => ({
+                ...keep(prev),
+                spec: undefined,
+                view: 'read' as const,
+                at: entity,
+              })}
               // An entity's spec is a page of the document this leads to.
               aria-current={documentCurrent(system('read'), onEntity)}
               className={className}

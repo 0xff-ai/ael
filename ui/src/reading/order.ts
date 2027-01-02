@@ -1,15 +1,17 @@
 // The reading document's order: the same entities arranged as nested sections three ways (by
-// facet, by component, by file). Pure functions of the graph; every order places every entity
+// component, by facet, by file). Pure functions of the graph; every order places every entity
 // exactly once, so the document, the Explorer, the sidemap and [ / ] all agree on one sequence.
+import { isExternal } from '../ael/body';
 import type { Graph } from '../ael/graph';
+import { byDeclaration } from '../ael/graph';
 import type { EntityKey, EntityKind, Layer } from '../ael/keys';
 import { KIND_ORDER, keyOf, kindPlural, LAYER_ORDER, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import type { Order } from '../ael/search';
-import { ORDERS } from '../ael/search';
+import { DEFAULT_ORDER, ORDERS } from '../ael/search';
 import { titleOf } from '../ael/title';
 
-export { kindPlural, ORDERS, type Order };
+export { DEFAULT_ORDER, kindPlural, ORDERS, type Order };
 
 /**
  * The UI's one word for the spec's four-way split (intent, architecture, behavior, reasoning),
@@ -80,8 +82,14 @@ export function sectionPath(sections: readonly Section[], key: string): Section[
   return [];
 }
 
+/** The components that hold `key`, outermost first; empty for what belongs to no component. */
+export const holdersOf = (graph: Graph, key: string): EntityKey[] =>
+  sectionPath(byComponent(graph), key)
+    .flatMap(({ lead }) => lead?.entity.key ?? [])
+    .filter((holder) => keyOf(holder) !== key);
+
 /** Facet › kind sections over `entities`, which must be in graph order. */
-function byLayer(entities: readonly ShowEntityDetail[], prefix = ''): Section[] {
+function byLayer(entities: readonly ShowEntityDetail[]): Section[] {
   return LAYER_ORDER.flatMap((layer) => {
     const kinds = KIND_ORDER.filter((entityKind) => layerOf(entityKind) === layer).flatMap(
       (kind): Section[] => {
@@ -90,7 +98,7 @@ function byLayer(entities: readonly ShowEntityDetail[], prefix = ''): Section[] 
           ? []
           : [
               {
-                id: `${prefix}kind.${kind}`,
+                id: `kind.${kind}`,
                 title: kindPlural(kind),
                 kind,
                 layer,
@@ -104,7 +112,7 @@ function byLayer(entities: readonly ShowEntityDetail[], prefix = ''): Section[] 
       ? []
       : [
           {
-            id: `${prefix}layer.${layer}`,
+            id: `layer.${layer}`,
             title: LAYER_TITLE[layer],
             layer,
             items: [],
@@ -132,6 +140,10 @@ function homeOf(graph: Graph, implementer: Map<string, EntityKey>, detail: ShowE
   }
 }
 
+/**
+ * Intent, then every component with what it owns, its child components within it, then the rest by
+ * facet.
+ */
 function byComponent(graph: Graph): Section[] {
   const known = (entityKey: EntityKey | undefined) =>
     entityKey !== undefined && graph.get(entityKey) !== undefined;
@@ -151,7 +163,14 @@ function byComponent(graph: Graph): Section[] {
     (detail) => under(homeOf(graph, implementer, detail)),
   );
   const loose = owned.get(null) ?? [];
-  const components = graph.byKind('component');
+  // As the spec declares them, what the system depends on and does not own after the rest.
+  const components = graph
+    .byKind('component')
+    .toSorted(
+      (a, b) =>
+        Number(isExternal(a.entity.body)) - Number(isExternal(b.entity.body)) ||
+        byDeclaration(a, b),
+    );
   const childrenOf = Map.groupBy(components, (detail) =>
     under(graph.outgoing(detail.entity.key, 'parent')[0]?.dst),
   );
@@ -177,13 +196,18 @@ function byComponent(graph: Graph): Section[] {
   for (const root of childrenOf.get(null) ?? []) {
     top.push(place(root));
   }
-  // Anything a parent cycle kept unreachable from a root is placed in graph order.
+  // Anything a parent cycle kept unreachable from a root is placed in the same order.
   for (const detail of components) {
     if (!seen.has(keyOf(detail.entity.key))) {
       top.push(place(detail));
     }
   }
-  return [...top, ...byLayer(loose, 'loose.')];
+  const rest = byLayer(loose);
+  return [
+    ...rest.filter(({ layer }) => layer === 'intent'),
+    ...top,
+    ...rest.filter(({ layer }) => layer !== 'intent'),
+  ];
 }
 
 function byFile(graph: Graph): Section[] {
