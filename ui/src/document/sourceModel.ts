@@ -250,25 +250,30 @@ export function widestLine(lines: readonly string[], tab = 4): number {
   return widest;
 }
 
+type KclQuote = '"' | "'" | '"""' | "'''";
+
 /**
  * 1-based last line of the KCL declaration that starts at `startLine` (1-based): the first line at
- * whose end every bracket is closed. Brackets in strings and comments do not count.
+ * whose end every bracket is closed. Brackets and `#` comments inside strings do not count.
  */
 function declarationEnd(lines: readonly string[], startLine: number): number {
   let depth = 0;
+  let openQuote: KclQuote | null = null;
   for (let i = startLine - 1; i < lines.length; i++) {
     const line = lines[i] ?? '';
-    let quote = false;
     for (let column = 0; column < line.length; column++) {
       const ch = line[column] ?? '';
-      if (quote) {
+      if (openQuote !== null) {
         if (ch === '\\') {
           column++;
-        } else if (ch === '"') {
-          quote = false;
+        } else if (line.startsWith(openQuote, column)) {
+          column += openQuote.length - 1;
+          openQuote = null;
         }
-      } else if (ch === '"') {
-        quote = true;
+      } else if (ch === '"' || ch === "'") {
+        const triple = ch === '"' ? '"""' : "'''";
+        openQuote = line.startsWith(triple, column) ? triple : ch;
+        column += openQuote.length - 1;
       } else if (ch === '#') {
         break;
       } else if ('([{'.includes(ch)) {
@@ -277,7 +282,10 @@ function declarationEnd(lines: readonly string[], startLine: number): number {
         depth--;
       }
     }
-    if (depth <= 0) {
+    if (openQuote?.length === 1) {
+      openQuote = null;
+    }
+    if (openQuote === null && depth <= 0) {
       return i + 1;
     }
   }
