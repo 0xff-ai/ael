@@ -13,9 +13,9 @@ schema Glob[glob: str]:
     purpose?: str # What the files under this glob provide. Write it here, not in the entity `description`, so the note stays tied to its anchor.
 
     check:
-        len(pattern) > 0, "Glob pattern must be non-empty"
+        len(pattern.strip()) > 0, "Glob pattern must be non-empty"
         pattern == glob if not isnullish(glob), "`impl.Glob` takes the pattern as its argument: remove `pattern` from the block"
-        len(purpose) > 0 if not isnullish(purpose), "Glob purpose must be non-empty when specified"
+        len(purpose.strip()) > 0 if not isnullish(purpose), "Glob purpose must be non-empty when specified"
 
 schema Symbol[symbol: str]:
     """Tree-sitter AST symbol anchor (`impl.Symbol`); write the short name, and qualify it (`"wal::append"`, `"pkg.Handler"`) only when AEL reports an ambiguity."""
@@ -24,9 +24,9 @@ schema Symbol[symbol: str]:
     purpose?: str # What this symbol does for the entity: guard, entrypoint, state holder or regression test. Write it here, not in the entity `description`, so the note stays tied to its anchor.
 
     check:
-        len(name) > 0, "Symbol name must be non-empty"
+        len(name.strip()) > 0, "Symbol name must be non-empty"
         name == symbol if not isnullish(symbol), "`impl.Symbol` takes the name as its argument: remove `name` from the block"
-        len(purpose) > 0 if not isnullish(purpose), "Symbol purpose must be non-empty when specified"
+        len(purpose.strip()) > 0 if not isnullish(purpose), "Symbol purpose must be non-empty when specified"
 
 schema File[file: str]:
     """Exact repo-relative file anchor (`impl.File`) for non-AST assets or whole-file proofs."""
@@ -35,9 +35,9 @@ schema File[file: str]:
     purpose?: str # What this file provides or verifies; for a test file, name the exact test or assertion. Write it here, not in the entity `description`, so the note stays tied to its anchor.
 
     check:
-        len(path) > 0, "File path must be non-empty"
+        len(path.strip()) > 0, "File path must be non-empty"
         path == file if not isnullish(file), "`impl.File` takes the path as its argument: remove `path` from the block"
-        len(purpose) > 0 if not isnullish(purpose), "File purpose must be non-empty when specified"
+        len(purpose.strip()) > 0 if not isnullish(purpose), "File purpose must be non-empty when specified"
 
 schema Package[package: str]:
     """External package, crate, or module specifier (`impl.Package`) for an `Extern`."""
@@ -46,9 +46,9 @@ schema Package[package: str]:
     purpose?: str # What this external dependency provides. Write it here, not in the entity `description`, so the note stays tied to its anchor.
 
     check:
-        len(name) > 0, "Package name must be non-empty"
+        len(name.strip()) > 0, "Package name must be non-empty"
         name == package if not isnullish(package), "`impl.Package` takes the name as its argument: remove `name` from the block"
-        len(purpose) > 0 if not isnullish(purpose), "Package purpose must be non-empty when specified"
+        len(purpose.strip()) > 0 if not isnullish(purpose), "Package purpose must be non-empty when specified"
 
 schema Gap:
     """Describe what is untested and what regression could escape."""

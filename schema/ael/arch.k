@@ -83,6 +83,9 @@ schema Interface[_id: str](Entity):
     compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
 
+    check:
+        len(compatibility.strip()) > 0 if not isnullish(compatibility), "Interface compatibility must be non-empty when set"
+
 schema Phase[_name: str]:
     """Named phase of the state machine that a `State` goes through.
 
@@ -116,6 +119,7 @@ schema Transition:
 
     check:
         len(via) > 0, "Every transition must reference at least one triggering Operation"
+        len(condition.strip()) > 0 if not isnullish(condition), "Transition condition must be non-empty when set"
 
 schema _StateGuarantees:
     """Block type of `State.guarantees`. Authors write a plain block and never name this schema.

@@ -17,8 +17,9 @@ schema Decision[_id: str](Entity):
     assumes?: [AssumptionRef] # Unverified `Assumption`s this decision depends on.
 
     check:
-        rationale and len(rationale) > 0, "Decision rationale must be non-empty"
+        rationale and len(rationale.strip()) > 0, "Decision rationale must be non-empty"
         len(affects) > 0, "Decisions must declare affected entities"
+        all k, v in rejected_alternatives { len(k.strip()) > 0 and len(v.strip()) > 0 } if not isnullish(rejected_alternatives), "Decision rejected_alternatives keys and explanations must be non-empty"
 
 schema TradeoffSide:
     """One commitment improved or degraded along a `Tradeoff`."""
@@ -27,7 +28,7 @@ schema TradeoffSide:
     explanation: str # Concrete explanation of how the design improves or degrades `item`.
 
     check:
-        len(explanation) > 0, "TradeoffSide explanation must be non-empty"
+        len(explanation.strip()) > 0, "TradeoffSide explanation must be non-empty"
 
 schema Tradeoff[_id: str](Entity):
     """Structural tension between competing commitments. Requires at least one `improves` and one `degrades` side.
@@ -52,7 +53,7 @@ schema Tradeoff[_id: str](Entity):
     assumes?: [AssumptionRef] # Unverified `Assumption`s under which this tradeoff holds.
 
     check:
-        rationale and len(rationale) > 0, "Tradeoff rationale must be non-empty"
+        rationale and len(rationale.strip()) > 0, "Tradeoff rationale must be non-empty"
         len(sides) >= 2, "Tradeoff must link at least two competing sides"
         isunique(["${s.item.kind}:${s.item.id}" for s in sides]), "Tradeoff sides must reference distinct items"
         any s in sides { s.direction == "improves" } and any s in sides { s.direction == "degrades" }, "Tradeoff must have at least one improving side and one degrading side"
@@ -64,4 +65,4 @@ schema Assumption[_id: str](Entity):
     if_broken: str # What concretely fails or degrades if this premise is false, such as "acknowledged writes vanish after power loss".
 
     check:
-        len(if_broken) > 0, "Assumption if_broken must be non-empty"
+        len(if_broken.strip()) > 0, "Assumption if_broken must be non-empty"

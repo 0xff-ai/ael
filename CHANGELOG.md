@@ -65,6 +65,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** Schema `check:` blocks now reject empty or whitespace-only strings across
+  `Documented.{title,statement,description,rationale}`, `Entity.{id,subtype}`, `Ref.id`,
+  `Interface.compatibility`, `Transition.condition`, `Operation.{pre,post,errors}`,
+  `Decision.{rationale,rejected_alternatives}`, `Tradeoff.rationale`,
+  `TradeoffSide.explanation`, `Assumption.if_broken`, `Waiver.{rule,reason}`,
+  `Change.{_id,base,rationale}`, and `impl.{Glob,Symbol,File,Package}` targets and `purpose`.
 - **Breaking:** `Tradeoff.via` renames to `Tradeoff.through` (`EdgeRel::Through`, JSON
   field `"through"`, CLI `through:` / `**Through:**`, Workbench `Through` label).
   `Transition.via` stays `via`.

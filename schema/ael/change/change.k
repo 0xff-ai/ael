@@ -11,9 +11,9 @@ schema Waiver:
     reason: str # Non-empty explanation of why the temporary violation is acceptable and what removes it.
 
     check:
-        len(rule) > 0, "Waiver rule must be non-empty"
+        len(rule.strip()) > 0, "Waiver rule must be non-empty"
         len(scope) > 0, "Waiver scope must be non-empty"
-        len(reason) > 0, "Waiver reason must be non-empty"
+        len(reason.strip()) > 0, "Waiver reason must be non-empty"
 
 schema Change[_id: str](ael.Documented):
     """Active multi-PR system change under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.
@@ -40,6 +40,7 @@ schema Change[_id: str](ael.Documented):
     waivers?: [Waiver] # Scoped rule exemptions active only while this `Change` file exists.
 
     check:
-        len(_id) > 0, "Change ID must be non-empty"
+        len(_id.strip()) > 0, "Change ID must be non-empty"
         id == "change.${_id}" if not isnullish(_id), "id must equal `change.${_id}`, got `${id}`"
-        rationale and len(rationale) > 0, "Change rationale must be non-empty"
+        len(base.strip()) > 0, "Change base must be non-empty"
+        rationale and len(rationale.strip()) > 0, "Change rationale must be non-empty"

@@ -27,12 +27,6 @@ schema System(Documented):
     """
     description?: str # Central design, mental model, and what is in or out of scope.
 
-    check:
-        len(title.strip()) > 0, "System title must be non-blank"
-        len(statement.strip()) > 0, "System statement must be non-blank"
-        len(description.strip()) > 0 if description is not Undefined and description is not None, "System description must be non-blank when set"
-        len(rationale.strip()) > 0 if rationale is not Undefined and rationale is not None, "System rationale must be non-blank when set"
-
 schema Term:
     """Canonical domain term (repeatable).
 
