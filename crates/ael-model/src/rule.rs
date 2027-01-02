@@ -176,9 +176,9 @@ define_rules! {
     SpecInvalidBind => {
         id: "spec/invalid-bind",
         category: Spec,
-        statement: "Fires when an entry of `binds` does not fit its entity: a field that this kind of entity cannot have, such as `gaps` on a component or `privilege` on an operation, a `code` entry of the wrong type for the entity, `sanitizes` on an invariant that is not `security` or `safety`, or two entries of one pack.",
-        fix: "Delete a field that this kind of entity cannot have, or move it to the entity it belongs to. Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File` for behavior targets. Use `sanitizes` with security or safety invariants, and join several `impl.Bind` or `security.Bind` of one entity into one.",
-        escalate: "Escalate if the choice between `Component` and `Extern`, the invariant category, or security privilege/classification needs a design decision.",
+        statement: "Fires when an entry of `binds` does not fit its entity: a field that this kind of entity cannot have, such as `gaps` on a component or `privilege` on an operation, a `code` entry of the wrong type for the entity, or two entries of one pack.",
+        fix: "Delete a field that this kind of entity cannot have, or move it to the entity it belongs to. Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File` for behavior targets. Join several `impl.Bind` or `security.Bind` of one entity into one.",
+        escalate: "Escalate if the choice between `Component` and `Extern` or security privilege/classification needs a design decision.",
     },
     SpecInvalidWaiver => {
         id: "spec/invalid-waiver",
@@ -330,9 +330,9 @@ define_rules! {
     LintUnverifiedInvariant => {
         id: "lint/unverified-invariant",
         category: Lint,
-        statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in an `impl.Bind`.",
-        fix: "Attach at least one verifier in the safety/security `Invariant` with `binds = [impl.Bind {verifiers = [impl.Symbol(\"...\")]}]` (or `impl.File`), or document the missing coverage with `gaps = [impl.Gap {reason = \"...\"}]`.",
-        escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
+        statement: "Fires when an invariant has neither `verifiers` nor `gaps` in an `impl.Bind`.",
+        fix: "Attach at least one verifier in the `Invariant` with `binds = [impl.Bind {verifiers = [impl.Symbol(\"...\")]}]` (or `impl.File`), or document the missing coverage with `gaps = [impl.Gap {reason = \"...\"}]`.",
+        escalate: "Escalate if the verification strategy should be reconsidered.",
     },
     LintUnusedRegimeField => {
         id: "lint/unused-regime-field",

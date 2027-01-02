@@ -173,37 +173,6 @@ pub enum PackId {
     Security,
 }
 
-/// Classification of an `Invariant` entity matching `schema/ael/intent.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum InvariantCategory {
-    #[default]
-    Safety,
-    Security,
-    Consistency,
-    Liveness,
-    Budget,
-}
-
 /// Typed verifier kind matching `schema/ael/impl/bind.k`.
 #[derive(
     Debug,

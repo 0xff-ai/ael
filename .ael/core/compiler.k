@@ -28,7 +28,6 @@ ael.Interface("workspace_format") {
 ael.Invariant("package_isolation") {
     title = "Independent subsystem packages"
     statement = "An authored subsystem cannot import another subsystem to obtain its declarations."
-    category = "consistency"
     scope = [ref.Component("ael_kcl")]
     binds = [
         impl.Bind {
@@ -93,7 +92,6 @@ ael.Operation("build_and_check_graph") {
 ael.Invariant("language_pack_isolation") {
     title = "Grammar-free AST core and isolated language packs"
     statement = "The AST core never names concrete languages or ecosystem manifest parsers, and no language pack crate depends on a sibling language pack."
-    category = "consistency"
     scope = [ref.Component("ael_ast"), ref.Component("ael_langs")]
     binds = [
         impl.Bind {

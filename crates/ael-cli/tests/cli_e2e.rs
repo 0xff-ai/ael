@@ -2422,7 +2422,7 @@ fn daemon_check_and_diff_preserve_diagnostic_detail_parity() {
                 binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}]
             }
             ael.Invariant("wal_before_balance") {
-                category = "safety", title = "Fixture", statement = "WAL must flush before balance update."
+                title = "Fixture", statement = "WAL must flush before balance update."
                 scope = [ref.Component("ledger")]
                 binds = [impl.Bind {verifiers = [impl.Symbol("test_wal_before_balance")]}]
             }
@@ -2643,7 +2643,6 @@ fn bind_anchor_purpose_surfaces_in_edit_contract_and_context() {
             }
             ael.Invariant("tick_sound") {
                 title = "Tick sound"
-                category = "safety"
                 statement = "Tick guard holds."
                 scope = [ref.Component("fixture")]
                 binds = [
@@ -3608,7 +3607,7 @@ fn git_pre_commit_accepts_a_crlf_verifier_under_autocrlf() {
                 binds = [impl.Bind {code = [impl.Glob("src/**")]}]
             }
             ael.Invariant("safe") {
-                category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("app")]
+                title = "Safe", statement = "Safe.", scope = [ref.Component("app")]
                 binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
             }
         "#,
@@ -5146,7 +5145,6 @@ ael.Operation("tick") {
     binds = [impl.Bind {code = [impl.Symbol("tick")]}]
 }
 ael.Invariant("monotonic") {
-    category = "safety"
     title = "Fixture", statement = "Clock strictly advances."
     scope = [ref.Component("fixture")]
     binds = [impl.Bind {verifiers = [impl.File("src/lib.rs")]}]
@@ -5324,7 +5322,6 @@ fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
             }
 
             ael.Invariant("wal_durable") {
-                category = "safety"
                 scope = [ref.Component("journal")]
                 title = "Fixture", statement = "Durable WAL ordering."
                 binds = [
@@ -5592,12 +5589,10 @@ fn inspect_through_the_daemon_prints_what_the_in_process_run_prints() {
                     binds = [impl.Bind {code = [impl.Symbol("engine::tick")]}]
                 }
                 ael.Invariant("tick_bounded") {
-                    category = "safety"
                     title = "Fixture", statement = "A tick ends in bounded time."
                     scope = [ref.Operation("tick")]
                 }
                 ael.Invariant("engine_single") {
-                    category = "safety"
                     title = "Fixture", statement = "One engine runs per process."
                     scope = [ref.Component("engine")]
                 }

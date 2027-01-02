@@ -153,7 +153,6 @@ ael.Operation("handle") {{
     binds = [impl.Bind {{code = [impl.Symbol("handle")]}}]
 }}
 ael.Invariant("guard") {{
-    category = "safety"
     title = "Guard"
     statement = "Requests must pass guard check."
     scope = [ref.Component("api")]

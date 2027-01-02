@@ -72,7 +72,6 @@ ael.Operation("setup_workspace") {
 
 ael.Invariant("local_hooks") {
     title = "Local hook execution"
-    category = "consistency"
     statement = "Agent hooks run without starting a background daemon."
     holds_in = [ext.Regime {daemon = ["disabled"]}]
     scope = [ref.Component("ael_cli")]
@@ -131,7 +130,6 @@ ael.Operation("serve_uds_daemon") {
 
 ael.Invariant("read_only_http") {
     title = "Read-only Workbench access"
-    category = "security"
     statement = "Workbench HTTP requests cannot invoke local control operations or read source outside the selected workspace."
     scope = [ref.Component("ael_cli")]
     binds = [

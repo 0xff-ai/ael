@@ -295,7 +295,7 @@ fn non_source_repo_can_drop_file_only_removed_kind_but_refuses_source_backed_one
             //- .ael/system.k
             ael.Component("api") { **_doc }
             ael.Invariant("safe") {
-                **_doc, category = "safety", scope = [ref.Component("api")]
+                **_doc, scope = [ref.Component("api")]
                 binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
             }
 

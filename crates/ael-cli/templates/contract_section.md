@@ -31,7 +31,7 @@
 **Obligations**
 {%- endif %}
 {%- for (rule, via) in section.rules.values() %}
-- `{{ rule.entity }}` ({{ rule.category }}{% if full %}, via {{ crate::render::code_list(via.iter()) }}{% endif %}){{ self.cue(rule.entity) }} — {% if full %}{{ rule.title }} — {% endif %}{{ rule.statement }}
+- `{{ rule.entity }}`{% if full %} (via {{ crate::render::code_list(via.iter()) }}){% endif %}{{ self.cue(rule.entity) }} — {% if full %}{{ rule.title }} — {% endif %}{{ rule.statement }}
   {{- facts::qualifications(rule) }}
   {%- if full && let Some(rationale) = rule.rationale %}
   - Why — {{ rationale }}

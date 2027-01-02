@@ -691,7 +691,6 @@ mod tests {
 
                 ael.Invariant("no_cycles") {
                     title = "No cycles"
-                    category = "safety"
                     statement = "Core never depends on Web."
                     scope = [ref.Component("core")]
                 }

@@ -12,7 +12,6 @@ ael.Interface("workbench_reports") {
 
 ael.Invariant("honest_snapshot") {
     title = "Explicit evidence limits"
-    category = "consistency"
     statement = "Spec-only reports mark native drift and code checks inapplicable and leave observed import evidence absent."
     scope = [ref.Component("ael_wasm")]
     binds = [
@@ -111,7 +110,6 @@ ael.Flow("browser_compilation") {
 
 ael.Invariant("selection_survives_navigation") {
     title = "Preserve the reading position"
-    category = "consistency"
     statement = "Switching between graph, document and spec views preserves the selected entity key in the URL."
     scope = [ref.Component("workbench")]
     binds = [

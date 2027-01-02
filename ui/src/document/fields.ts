@@ -53,7 +53,6 @@ export const KIND_SPEC = {
 export const PLACEMENT: Placements = {
   requirement: {},
   invariant: {
-    category: 'table',
     scope: 'table',
     holds_in: 'heading',
     assumes: 'table',

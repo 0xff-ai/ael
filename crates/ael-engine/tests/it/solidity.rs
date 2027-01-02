@@ -45,7 +45,6 @@ fn vault(#[case] gap: &str) -> anyhow::Result<()> {
         }
         ael.Invariant("owner") {
             title="Owner"
-            category="safety"
             statement="Owner only"
             scope=[ref.Operation("deposit")]
             binds = [impl.Bind {verifiers=[impl.Symbol("VaultTest::test_Deposit")]}]

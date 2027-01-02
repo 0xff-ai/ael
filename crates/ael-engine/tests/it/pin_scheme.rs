@@ -193,7 +193,6 @@ fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) 
         r#"
             //- .ael/proof.k
             ael.Invariant("safe") {
-                category="safety"
                 title="Safe"
                 statement="Safe."
                 scope=[ref.Component("api")]

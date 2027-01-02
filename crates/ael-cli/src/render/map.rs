@@ -505,20 +505,17 @@ mod tests {
             entity(json!({
                 "kind": "invariant",
                 "id": "global_rule",
-                "category": "safety",
                 "statement": "Applies everywhere."
             })),
             entity(json!({
                 "kind": "invariant",
                 "id": "cross_cutting_rule",
-                "category": "security",
                 "scope": [component_ref("server"), component_ref("acl")],
                 "statement": "Applies across server and ACL."
             })),
             entity(json!({
                 "kind": "invariant",
                 "id": "acl_only_rule",
-                "category": "security",
                 "scope": [component_ref("acl")],
                 "statement": "Applies only to ACL."
             })),

@@ -92,7 +92,7 @@ ael.Flow("sync") {
     steps = [ael.Step {action = "Handles incoming sync."}, ael.Step {run = ref.Extern("etcd")}, ael.Step { run = ref.Extern("s3"), action = "Stores the copy." }]
 }
 ael.Invariant("stored") {
-    title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Extern("etcd"), ref.Component("api")]
+    title = "Stored", statement = "Objects reach etcd.", scope = [ref.Extern("etcd"), ref.Component("api")]
 }
 "#,
         "",
@@ -147,7 +147,7 @@ ael.Operation("put") {
     owner = ref.Component("etcd"), title = "Put", statement = "Stores an object."
 }
 ael.Invariant("stored") {
-    title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Component("etcd")]
+    title = "Stored", statement = "Objects reach etcd.", scope = [ref.Component("etcd")]
 }
 ael.Flow("sync") {
     title = "Sync", statement = "Copies objects."

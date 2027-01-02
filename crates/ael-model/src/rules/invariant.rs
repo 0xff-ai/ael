@@ -1,6 +1,6 @@
 //! `arch/invariant-coverage`: require at least one in-scope `preserves` or `sanitizes` enforcer for every scoped invariant.
 
-use crate::entity::{EntityKind, InvariantCategory};
+use crate::entity::EntityKind;
 use crate::graph::EdgeRel;
 use crate::rule::Rule;
 use crate::rules::{InvariantScope, RuleRunner};
@@ -25,13 +25,7 @@ impl RuleRunner<'_> {
                             | EntityKind::Operation
                             | EntityKind::Flow
                     ),
-                    EdgeRel::Sanitizes => {
-                        e.src.kind == EntityKind::Operation
-                            && matches!(
-                                inv.category,
-                                InvariantCategory::Security | InvariantCategory::Safety
-                            )
-                    }
+                    EdgeRel::Sanitizes => e.src.kind == EntityKind::Operation,
                     _ => false,
                 };
                 valid_enforcer && scope.contains_enforcer(self.graph, &e.src)

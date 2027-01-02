@@ -1,6 +1,6 @@
 //! Graph-level lint rules: `lint/orphan-requirement` and `lint/unverified-invariant`.
 
-use crate::entity::{EntityBody, InvariantCategory};
+use crate::entity::EntityBody;
 use crate::graph::EdgeRel;
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -24,19 +24,13 @@ impl RuleRunner<'_> {
                         );
                     }
                 }
-                EntityBody::Invariant(inv)
-                    if matches!(
-                        inv.category,
-                        InvariantCategory::Safety | InvariantCategory::Security
-                    ) && !self.graph.has_verifiers_for(key)
+                EntityBody::Invariant(_)
+                    if !self.graph.has_verifiers_for(key)
                         && !self.graph.has_declared_gaps_for(key) =>
                 {
                     self.emit(
                         Rule::LintUnverifiedInvariant,
-                        format!(
-                            "{key} ({}) has no verifier attached via `impl.Bind`",
-                            inv.category
-                        ),
+                        format!("{key} has no verifier attached via `impl.Bind`"),
                         entity,
                     );
                 }

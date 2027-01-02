@@ -327,7 +327,7 @@ define_entities! {
         spec: InvariantSpec,
         accessor: as_invariant,
         layer: Intent,
-        fields: ["category", "scope", "holds_in", "assumes"],
+        fields: ["scope", "holds_in", "assumes"],
     },
     Component {
         name: "component",
@@ -1077,9 +1077,6 @@ pub struct RequirementSpec {}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InvariantSpec {
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub category: InvariantCategory,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub scope: Vec<SubjectRef>,

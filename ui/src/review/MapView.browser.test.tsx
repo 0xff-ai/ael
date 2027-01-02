@@ -30,10 +30,9 @@ const baseMap = (): MapReport => ({
   invariants: [
     {
       entity: 'invariant.pure_model',
-      category: 'consistency',
       statement: 'The model stays pure.',
     },
-    { entity: 'invariant.safe_io', category: 'safety', statement: 'Confine workspace reads.' },
+    { entity: 'invariant.safe_io', statement: 'Confine workspace reads.' },
   ],
   local_invariants: 4,
 });

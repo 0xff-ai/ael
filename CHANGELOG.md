@@ -65,6 +65,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `Invariant` drops the `category` field and `InvariantCategory` leaves the
+  ontology. `lint/unverified-invariant` now checks every `Invariant` that lacks both
+  `verifiers` and `gaps` in `impl.Bind`, and `security.Bind.sanitizes` accepts any in-scope
+  `Invariant`. `MapRule` and `ScopedRuleDto` drop `category`, and `ael inspect` omits the
+  `[category: ...]` tag.
 - **Breaking:** Seven reference fields narrow from bare `[Ref]` to exact reference unions:
   `Invariant.scope`, `Decision.affects`, and `Tradeoff.via` accept only architecture and
   behavior references (`ComponentRef`, `ExternRef`, `InterfaceRef`, `StateRef`,

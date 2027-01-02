@@ -295,7 +295,7 @@ fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
         r#"code = [impl.File("src/lib.rs") {purpose = "Whole-file tick entrypoint."}], verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]"#,
     );
     let proof = r#"ael.Invariant("once") {
-    category = "safety", title = "Once", statement = "Never duplicate ticks."
+    title = "Once", statement = "Never duplicate ticks."
     scope = [ref.Component("fixture")]
     binds = [impl.Bind {verifiers = [impl.File("tests/tick.rs") {purpose = "Checks timing."}]}]
 }"#;

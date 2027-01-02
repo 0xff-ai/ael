@@ -104,7 +104,6 @@ fn ledger_spec() -> String {
     kcl(r#"
             ael.Component("ledger") { title = "Fixture", statement = "Ledger component.", binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}] }
             ael.Invariant("wal_before_balance") {
-                category = "safety"
                 title = "Fixture"
                 statement = "WAL must flush before balance update."
                 scope = [ref.Component("ledger")]
@@ -135,7 +134,6 @@ fn waiver_fixture_spec() -> String {
         }
         ael.Component("b") { title = "Fixture", statement = "Component B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
         ael.Invariant("checked") {
-            category = "safety"
             title = "Fixture"
             statement = "Checked invariant."
             scope = [ref.Component("a")]

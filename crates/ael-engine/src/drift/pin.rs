@@ -1065,20 +1065,19 @@ mod tests {
 
     fn verifier_repo() -> TestRepo {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("repo", &[])
-            .write_fixture(
-                r#"
+        repo.with_kcl_mod("repo", &[]).write_fixture(
+            r#"
                     //- .ael/system.k
                     ael.Component("api") { title = "API", statement = "Serves requests." }
                     ael.Invariant("safe") {
-                        category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("api")]
+                        title = "Safe", statement = "Safe.", scope = [ref.Component("api")]
                         binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
                     }
 
                     //- proof.txt
                     original
                 "#,
-            );
+        );
         repo
     }
 

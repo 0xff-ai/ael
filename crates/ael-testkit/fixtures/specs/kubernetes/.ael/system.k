@@ -23,7 +23,6 @@ ael.Requirement("multi_tenant_isolation") {
 }
 
 ael.Invariant("apiserver_only_etcd_writer") {
-    category = "security"
     title = "kube-apiserver only etcd writer"
     statement = "Only kube-apiserver reads or writes etcd directly; all controllers, schedulers, and kubelets communicate solely through k8s_api."
     scope = [ref.Component("apiserver"), ref.Extern("etcd")]
@@ -35,14 +34,17 @@ ael.Invariant("apiserver_only_etcd_writer") {
 }
 
 ael.Invariant("level_triggered_reconcilers") {
-    category = "liveness"
     title = "Level triggered reconcilers"
     statement = "Controllers reconcile observed state against current desired spec (level-triggered), never assuming every edge event is delivered."
     scope = [ref.Component("deployment_controller"), ref.Component("scheduler"), ref.Component("kubelet")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No chaos test drops watch events to confirm full resync convergence." }]
+        }
+    ]
 }
 
 ael.Invariant("optimistic_concurrency_rv") {
-    category = "consistency"
     title = "Optimistic concurrency RV"
     statement = "Conflicting writes carrying a stale resourceVersion are rejected with 409 Conflict rather than silently overwriting newer state."
     scope = [ref.Component("apiserver"), ref.Operation("resource_crud")]
@@ -50,7 +52,6 @@ ael.Invariant("optimistic_concurrency_rv") {
 }
 
 ael.Invariant("watch_monotonic_rv") {
-    category = "consistency"
     title = "Watch monotonic RV"
     statement = "Watch streams deliver resource updates in strictly monotonic resourceVersion order with no silent gaps (410 Gone if compacted)."
     scope = [ref.Component("apiserver"), ref.State("informer_cache"), ref.Operation("list_watch")]
@@ -59,7 +60,6 @@ ael.Invariant("watch_monotonic_rv") {
 }
 
 ael.Invariant("pod_sandbox_isolation") {
-    category = "security"
     title = "Pod sandbox isolation"
     statement = "Workloads run inside OS-isolated container sandboxes mediated by CRI; compromised pods cannot access host kubelet credentials."
     scope = [ref.Component("kubelet"), ref.Extern("container_runtime")]
