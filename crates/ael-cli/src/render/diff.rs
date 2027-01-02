@@ -214,7 +214,7 @@ fn breaking_item(
 
 /// Empty output means that the comparison succeeded without a review item.
 #[must_use]
-pub fn pr_comment(report: &DiffReport) -> String {
+pub(crate) fn pr_comment(report: &DiffReport) -> String {
     if !report.needs_pr_review() {
         return String::new();
     }
@@ -355,7 +355,7 @@ fn comment_body(breaking: bool, items: Vec<String>) -> String {
 /// Render this diff report as a Markdown change review, printing an explicit gate verdict line
 /// when `--fail-on` is set.
 #[must_use]
-pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
+pub(crate) fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
     let (status, gate) = if report.has_breaking_changes() {
         (
             "FAIL at every `--fail-on` level for breaking changes or blocking drift.",

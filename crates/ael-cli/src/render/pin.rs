@@ -12,6 +12,6 @@ struct PinTemplate<'a> {
 
 /// Render a concise human-readable summary (or dry-run preview) of pinfile changes.
 #[must_use]
-pub fn pin(report: &PinReport, preview: bool) -> String {
+pub(crate) fn pin(report: &PinReport, preview: bool) -> String {
     super::render_with_newline(PinTemplate { report, preview })
 }

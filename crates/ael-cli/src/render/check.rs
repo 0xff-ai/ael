@@ -11,7 +11,7 @@ use super::{filters, plural, plural_noun};
 
 /// Render a concise, human-readable text report for the CLI.
 #[must_use]
-pub fn check(report: &CheckReport) -> String {
+pub(crate) fn check(report: &CheckReport) -> String {
     let errors = report.error_count();
     let warnings = report.warning_count();
     let err_noun = plural_noun(errors, "error", "errors");

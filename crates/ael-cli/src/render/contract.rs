@@ -12,7 +12,7 @@ use askama::Template;
 use itertools::Itertools as _;
 
 #[must_use]
-pub fn contract(batch: &EditContractBatch, full: bool) -> String {
+pub(crate) fn contract(batch: &EditContractBatch, full: bool) -> String {
     let contracts: Vec<_> = batch
         .items
         .iter()

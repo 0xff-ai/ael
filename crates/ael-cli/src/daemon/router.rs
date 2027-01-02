@@ -24,8 +24,9 @@ use axum::routing::{MethodRouter, any, get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use serde_json::json;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, watch};
 
+use super::UiMode;
 use super::protocol::{
     ApiErrorEnvelope, CliAnchorScanRequest, CliContextRequest, CliContractsRequest,
     CliDiffImpactRequest, CliDiffRequest, CliHistoryRequest, CliMapLookupRequest, CliMapRequest,
@@ -62,10 +63,9 @@ pub(crate) struct DaemonState {
     pub(crate) socket: PathBuf,
     pub(crate) http_url: Option<String>,
     workspaces: BTreeMap<String, Workspace>,
-    ui_dir: Option<PathBuf>,
-    api_only: bool,
+    ui: UiMode,
     last_activity: AtomicU64,
-    shutdown: Arc<Notify>,
+    shutdown: watch::Sender<bool>,
 }
 
 impl DaemonState {
@@ -75,9 +75,7 @@ impl DaemonState {
         binary_id: String,
         socket: PathBuf,
         http_url: Option<String>,
-        ui_dir: Option<PathBuf>,
-        api_only: bool,
-        shutdown: Arc<Notify>,
+        ui: UiMode,
     ) -> Self {
         Self {
             workspaces: BTreeMap::from([("self".to_owned(), Workspace::new(root.clone()))]),
@@ -85,10 +83,9 @@ impl DaemonState {
             binary_id,
             socket,
             http_url,
-            ui_dir,
-            api_only,
+            ui,
             last_activity: AtomicU64::new(now_epoch_secs()),
-            shutdown,
+            shutdown: watch::Sender::new(false),
         }
     }
 
@@ -113,18 +110,29 @@ impl DaemonState {
     }
 
     pub(crate) fn request_shutdown(&self) {
-        self.shutdown.notify_waiters();
+        let _ = self.shutdown.send_replace(true);
+    }
+
+    pub(crate) fn shutdown_signal(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut rx = self.shutdown.subscribe();
+        async move {
+            let _ = rx.wait_for(|&stopped| stopped).await;
+        }
+    }
+
+    pub(crate) fn ui_mode(&self) -> &UiMode {
+        &self.ui
     }
 
     pub(crate) fn serves_ui(&self) -> bool {
         self.http_url.is_some()
-            && !self.api_only
-            && match &self.ui_dir {
-                Some(dir) => dir
+            && match &self.ui {
+                UiMode::ApiOnly => false,
+                UiMode::Embedded => has_embedded_ui(),
+                UiMode::Dir(dir) => dir
                     .join("index.html")
                     .canonicalize()
                     .is_ok_and(|target| target.starts_with(dir) && target.is_file()),
-                None => has_embedded_ui(),
             }
     }
 
@@ -767,9 +775,6 @@ async fn serve_ui_dir(ui_dir: &Path, req_path: &str) -> Response {
 
 async fn serve_static(State(state): State<Arc<DaemonState>>, uri: Uri) -> Response {
     state.touch();
-    if state.api_only {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let req_path = uri.path().trim_start_matches('/');
     if Path::new(req_path)
         .components()
@@ -777,22 +782,25 @@ async fn serve_static(State(state): State<Arc<DaemonState>>, uri: Uri) -> Respon
     {
         return StatusCode::NOT_FOUND.into_response();
     }
-    if let Some(ui_dir) = &state.ui_dir {
-        return serve_ui_dir(ui_dir, req_path).await;
+    match &state.ui {
+        UiMode::ApiOnly => StatusCode::NOT_FOUND.into_response(),
+        UiMode::Dir(ui_dir) => serve_ui_dir(ui_dir, req_path).await,
+        UiMode::Embedded => {
+            if let Some(bytes) = embedded_asset(req_path) {
+                return static_response(
+                    Path::new(req_path),
+                    Body::from(bytes),
+                    is_hashed_asset(req_path),
+                );
+            }
+            if !is_static_asset_request(req_path)
+                && let Some(index) = embedded_asset("index.html")
+            {
+                return static_response(Path::new("index.html"), Body::from(index), false);
+            }
+            StatusCode::NOT_FOUND.into_response()
+        }
     }
-    if let Some(bytes) = embedded_asset(req_path) {
-        return static_response(
-            Path::new(req_path),
-            Body::from(bytes),
-            is_hashed_asset(req_path),
-        );
-    }
-    if !is_static_asset_request(req_path)
-        && let Some(index) = embedded_asset("index.html")
-    {
-        return static_response(Path::new("index.html"), Body::from(index), false);
-    }
-    StatusCode::NOT_FOUND.into_response()
 }
 
 fn static_response(path: &Path, body: Body, immutable: bool) -> Response {
@@ -1136,22 +1144,19 @@ mod tests {
     }
 
     /// Daemon state serving `repo` as `self`.
-    fn test_state(
-        repo: &TestRepo,
-        socket: &Path,
-        ui_dir: Option<PathBuf>,
-        api_only: bool,
-    ) -> DaemonState {
+    fn test_state(repo: &TestRepo, socket: &Path, ui: UiMode) -> DaemonState {
+        let ui = match ui {
+            // `ael serve` resolves `--ui-dir` before serving from it. API-only tests name a
+            // directory that does not exist, which serving never reads.
+            UiMode::Dir(dir) => UiMode::Dir(dir.canonicalize().unwrap_or(dir)),
+            other => other,
+        };
         DaemonState::new(
             repo.root().canonicalize().unwrap(),
             "test-bin".to_owned(),
             socket.to_path_buf(),
             None,
-            // `ael serve` resolves `--ui-dir` before serving from it. API-only tests name a
-            // directory that does not exist, which serving never reads.
-            ui_dir.map(|dir| dir.canonicalize().unwrap_or(dir)),
-            api_only,
-            Arc::new(Notify::new()),
+            ui,
         )
     }
 
@@ -1160,10 +1165,10 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let router = build_http_router(Arc::clone(state));
-        let shutdown = Arc::clone(&state.shutdown);
+        let shutdown = state.shutdown_signal();
         let server = tokio::spawn(async move {
             axum::serve(listener, router)
-                .with_graceful_shutdown(async move { shutdown.notified().await })
+                .with_graceful_shutdown(shutdown)
                 .await
                 .unwrap();
         });
@@ -1171,12 +1176,10 @@ mod tests {
     }
 
     async fn workspace_api(repo: &TestRepo) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-        let ui_dir = Some(repo.path("ui"));
         serve_http(&Arc::new(test_state(
             repo,
             Path::new(UNUSED_SOCKET),
-            ui_dir,
-            false,
+            UiMode::Dir(repo.path("ui")),
         )))
         .await
     }
@@ -1320,7 +1323,7 @@ mod tests {
         let other = TestRepo::non_git();
         other.spec("system.k", "");
         let state = Arc::new(
-            test_state(&repo, Path::new(UNUSED_SOCKET), None, true).with_named_workspaces(
+            test_state(&repo, Path::new(UNUSED_SOCKET), UiMode::ApiOnly).with_named_workspaces(
                 BTreeMap::from([("other".to_owned(), other.root().canonicalize().unwrap())]),
             ),
         );
@@ -1346,7 +1349,11 @@ mod tests {
     #[tokio::test]
     async fn workspace_reads_complete_while_check_owns_its_engine() {
         let repo = fixture_repo();
-        let state = Arc::new(test_state(&repo, Path::new(UNUSED_SOCKET), None, false));
+        let state = Arc::new(test_state(
+            &repo,
+            Path::new(UNUSED_SOCKET),
+            UiMode::Embedded,
+        ));
         let (addr, server) = serve_http(&state).await;
 
         let (check_entered, check_working) = tokio::sync::oneshot::channel();
@@ -1405,7 +1412,11 @@ mod tests {
     #[tokio::test]
     async fn check_warms_shared_index_for_context_and_scan_without_relowering() {
         let repo = fixture_repo();
-        let state = Arc::new(test_state(&repo, Path::new(UNUSED_SOCKET), None, false));
+        let state = Arc::new(test_state(
+            &repo,
+            Path::new(UNUSED_SOCKET),
+            UiMode::Embedded,
+        ));
         let (addr, server) = serve_http(&state).await;
 
         let check = http_get(addr, "/api/w/self/check").await;
@@ -1488,32 +1499,32 @@ mod tests {
     /// Serve `repo` on an in-process UDS router; the returned guard shuts it down on drop.
     struct UdsServer {
         client: DaemonClient,
-        shutdown: Arc<Notify>,
+        state: Arc<DaemonState>,
         task: tokio::task::JoinHandle<()>,
         _sock_dir: tempfile::TempDir,
     }
 
     impl Drop for UdsServer {
         fn drop(&mut self) {
-            self.shutdown.notify_waiters();
+            self.state.request_shutdown();
         }
     }
 
     fn serve_uds(repo: &TestRepo) -> UdsServer {
         let sock_dir = tempfile::TempDir::new().unwrap();
         let sock_path = sock_dir.path().join("ael.sock");
-        let state = Arc::new(test_state(repo, &sock_path, None, false));
-        let shutdown = Arc::clone(&state.shutdown);
+        let state = Arc::new(test_state(repo, &sock_path, UiMode::Embedded));
         let listener = UnixListener::bind(&sock_path).unwrap();
-        let stop = Arc::clone(&shutdown);
+        let shutdown = state.shutdown_signal();
+        let router_state = Arc::clone(&state);
         let task = tokio::spawn(async move {
-            let _ = axum::serve(listener, build_uds_router(state))
-                .with_graceful_shutdown(async move { stop.notified().await })
+            let _ = axum::serve(listener, build_uds_router(router_state))
+                .with_graceful_shutdown(shutdown)
                 .await;
         });
         UdsServer {
             client: DaemonClient::new(sock_path),
-            shutdown,
+            state,
             task,
             _sock_dir: sock_dir,
         }
@@ -1639,13 +1650,13 @@ mod tests {
         let repo = fixture_repo();
         let sock_dir = tempfile::TempDir::new().unwrap();
         let sock_path = sock_dir.path().join("ael.sock");
-        let state = Arc::new(test_state(&repo, &sock_path, None, false));
+        let state = Arc::new(test_state(&repo, &sock_path, UiMode::Embedded));
         let listener = UnixListener::bind(&sock_path).unwrap();
-        let shutdown = Arc::clone(&state.shutdown);
+        let shutdown = state.shutdown_signal();
         let router_state = Arc::clone(&state);
         let server = tokio::spawn(async move {
             let _ = axum::serve(listener, build_uds_router(router_state))
-                .with_graceful_shutdown(async move { shutdown.notified().await })
+                .with_graceful_shutdown(shutdown)
                 .await;
         });
         let client = DaemonClient::new(sock_path);
@@ -1773,8 +1784,11 @@ mod tests {
         std::fs::write(&secret, "TOP_SECRET_KEY\n").unwrap();
         std::os::unix::fs::symlink(&secret, ui_dir.path().join("assets/escape.js")).unwrap();
 
-        let ui_dir = Some(ui_dir.path().to_path_buf());
-        let state = Arc::new(test_state(&repo, Path::new(UNUSED_SOCKET), ui_dir, false));
+        let state = Arc::new(test_state(
+            &repo,
+            Path::new(UNUSED_SOCKET),
+            UiMode::Dir(ui_dir.path().to_path_buf()),
+        ));
         let (addr, server) = serve_http(&state).await;
 
         let ok_resp = http_get(addr, "/assets/app.js").await;
@@ -1839,5 +1853,21 @@ mod tests {
             "HTTP 400 /diff leaked host path: {diff_resp}"
         );
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn shutdown_signal_resolves_when_requested_before_awaiting() {
+        let repo = fixture_repo();
+        let state = test_state(&repo, Path::new(UNUSED_SOCKET), UiMode::ApiOnly);
+        let registered_before = state.shutdown_signal();
+        state.request_shutdown();
+        let registered_after = state.shutdown_signal();
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            registered_before.await;
+            registered_after.await;
+        })
+        .await
+        .expect("level-triggered shutdown signal should resolve immediately");
     }
 }

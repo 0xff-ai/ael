@@ -48,17 +48,16 @@ pub(super) fn chapter(id: &str) -> Option<&'static str> {
 pub(super) fn index() -> String {
     let mut out = String::from("# AEL documentation (`ael doc`)\n\n## Handbook\n\n");
     for chapter in CHAPTERS {
-        writeln!(
+        let _ = writeln!(
             out,
             "- `{}` — **{}**. {}",
             chapter.id,
             chapter.title(),
             chapter.summary
-        )
-        .unwrap();
+        );
     }
     let categories = code_list(RuleCategory::VARIANTS.iter().map(AsRef::<str>::as_ref));
-    writeln!(out, "
+    let _ = writeln!(out, "
 ## Reference
 
 - `schema` — KCL schemas in `ael`, `ael.ref`, `ael.impl`, `ael.change`, and `packs.security` (`--full` for tables)
@@ -67,6 +66,6 @@ pub(super) fn index() -> String {
 - `commands` — usage and options for every command
 - `kcl.mod` — manifest dependencies, packs, ignore globs, and barrel files
 
-Run `ael skill list` to find agent workflows. Try `ael doc authoring`, `ael doc Component impl.Bind kcl.mod`, or `ael doc arch/forbidden-dep`.").unwrap();
+Run `ael skill list` to find agent workflows. Try `ael doc authoring`, `ael doc Component impl.Bind kcl.mod`, or `ael doc arch/forbidden-dep`.");
     out
 }

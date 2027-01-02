@@ -10,7 +10,7 @@ use ael_model::{ComponentForbid, ComponentUse, EdgeRel, EntityKey};
 
 /// Render this `show` view as Markdown.
 #[must_use]
-pub fn show(report: &ShowReport) -> String {
+pub(crate) fn show(report: &ShowReport) -> String {
     let mut out = String::new();
     write_compile_warning_banner(&mut out, report.compile_errors());
     match report {

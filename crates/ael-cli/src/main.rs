@@ -276,7 +276,7 @@ enum HookClient {
 
 /// What makes `ael diff` exit 1. Each level includes the ones before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum FailOn {
+pub(crate) enum FailOn {
     /// Structural breaks or unwaived blocking drift; `review required` items pass.
     Breaking,
     /// Also `review required` items, added verification gaps, and waivers that are new, wider,

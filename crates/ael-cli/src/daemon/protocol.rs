@@ -121,7 +121,7 @@ impl CliRpc for CheckOptions {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct CliPinRequest {
     #[serde(default)]
-    pub dry_run: bool,
+    pub(crate) dry_run: bool,
 }
 
 impl CliRpc for CliPinRequest {

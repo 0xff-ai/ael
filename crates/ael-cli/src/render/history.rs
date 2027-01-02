@@ -9,7 +9,7 @@ use super::{join_items, kind_label, render_tradeoff_body, render_tradeoff_headin
 
 /// Render every item in request order. `full` adds whole commit messages.
 #[must_use]
-pub fn history(batch: &HistoryBatch, full: bool) -> String {
+pub(crate) fn history(batch: &HistoryBatch, full: bool) -> String {
     join_items(batch.items.iter().map(|entry| match entry {
         HistoryBatchItem::Ok { history, .. } => item(history, full),
         HistoryBatchItem::Error { target, error } => {

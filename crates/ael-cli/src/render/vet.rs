@@ -5,7 +5,7 @@ use super::filters;
 
 /// Render the vet report as compact Markdown.
 #[must_use]
-pub fn vet(report: &VetReport, full: bool) -> String {
+pub(crate) fn vet(report: &VetReport, full: bool) -> String {
     let findings_only = !full && report.selected_section.is_none();
     let rendered = super::render_with_newline(VetTemplate {
         report,
