@@ -7,6 +7,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::context::{SystemContext, Term, WorkspaceContext, normalize_context_key};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::entity::{
     ComponentForbid, ComponentRef, ComponentUse, Confidentiality, DataIntegrity, Entity,
@@ -22,6 +23,200 @@ pub struct FieldChange {
     pub field: String,
     pub before: Option<Value>,
     pub after: Option<Value>,
+}
+
+/// Context-level semantic change between two [`WorkspaceContext`]s (`ael.System` and `ael.Term`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ContextChange {
+    SystemAdded {
+        title: String,
+        statement: String,
+    },
+    SystemRemoved {
+        title: String,
+        statement: String,
+    },
+    SystemAmended {
+        title: String,
+        fields: Vec<FieldChange>,
+    },
+    TermAdded {
+        title: String,
+        statement: String,
+    },
+    TermRemoved {
+        title: String,
+        statement: String,
+    },
+    TermAmended {
+        title: String,
+        fields: Vec<FieldChange>,
+    },
+}
+
+fn push_string_change(fields: &mut Vec<FieldChange>, field: &str, before: &str, after: &str) {
+    if before != after {
+        fields.push(FieldChange {
+            field: field.to_owned(),
+            before: Some(Value::String(before.to_owned())),
+            after: Some(Value::String(after.to_owned())),
+        });
+    }
+}
+
+fn push_opt_string_change(
+    fields: &mut Vec<FieldChange>,
+    field: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) {
+    if before != after {
+        fields.push(FieldChange {
+            field: field.to_owned(),
+            before: before.map(|v| Value::String(v.to_owned())),
+            after: after.map(|v| Value::String(v.to_owned())),
+        });
+    }
+}
+
+fn diff_system_fields(before: &SystemContext, after: &SystemContext) -> Vec<FieldChange> {
+    let SystemContext {
+        title: before_title,
+        statement: before_statement,
+        description: before_description,
+        rationale: before_rationale,
+        loc: _,
+    } = before;
+    let SystemContext {
+        title: after_title,
+        statement: after_statement,
+        description: after_description,
+        rationale: after_rationale,
+        loc: _,
+    } = after;
+    let mut fields = Vec::new();
+    push_string_change(&mut fields, "title", before_title, after_title);
+    push_string_change(&mut fields, "statement", before_statement, after_statement);
+    push_opt_string_change(
+        &mut fields,
+        "description",
+        before_description.as_deref(),
+        after_description.as_deref(),
+    );
+    push_opt_string_change(
+        &mut fields,
+        "rationale",
+        before_rationale.as_deref(),
+        after_rationale.as_deref(),
+    );
+    fields
+}
+
+fn diff_term_fields(before: &Term, after: &Term) -> Vec<FieldChange> {
+    let Term {
+        title: before_title,
+        statement: before_statement,
+        avoid: before_avoid,
+        loc: _,
+    } = before;
+    let Term {
+        title: after_title,
+        statement: after_statement,
+        avoid: after_avoid,
+        loc: _,
+    } = after;
+    let mut fields = Vec::new();
+    push_string_change(&mut fields, "title", before_title, after_title);
+    push_string_change(&mut fields, "statement", before_statement, after_statement);
+    if before_avoid != after_avoid {
+        let to_val = |items: &[String]| {
+            (!items.is_empty())
+                .then(|| Value::Array(items.iter().cloned().map(Value::String).collect()))
+        };
+        fields.push(FieldChange {
+            field: "avoid".to_owned(),
+            before: to_val(before_avoid),
+            after: to_val(after_avoid),
+        });
+    }
+    fields
+}
+
+impl WorkspaceContext {
+    /// Compute semantic changes in `ael.System` and `ael.Term` between `self` and `after`,
+    /// ignoring source locations and matching terms by canonical normalized title.
+    #[must_use]
+    pub fn diff(&self, after: &Self) -> Vec<ContextChange> {
+        let Self {
+            system: before_system,
+            terms: before_terms,
+        } = self;
+        let Self {
+            system: after_system,
+            terms: after_terms,
+        } = after;
+
+        let mut changes = Vec::new();
+        match (before_system, after_system) {
+            (None, None) => {}
+            (None, Some(sys)) => changes.push(ContextChange::SystemAdded {
+                title: sys.title.clone(),
+                statement: sys.statement.clone(),
+            }),
+            (Some(sys), None) => changes.push(ContextChange::SystemRemoved {
+                title: sys.title.clone(),
+                statement: sys.statement.clone(),
+            }),
+            (Some(before), Some(after)) => {
+                let fields = diff_system_fields(before, after);
+                if !fields.is_empty() {
+                    changes.push(ContextChange::SystemAmended {
+                        title: after.title.clone(),
+                        fields,
+                    });
+                }
+            }
+        }
+
+        let before_by_key: BTreeMap<String, &Term> = before_terms
+            .iter()
+            .map(|t| (normalize_context_key(&t.title), t))
+            .collect();
+        let after_by_key: BTreeMap<String, &Term> = after_terms
+            .iter()
+            .map(|t| (normalize_context_key(&t.title), t))
+            .collect();
+        let mut all_keys: BTreeSet<&str> = BTreeSet::new();
+        all_keys.extend(before_by_key.keys().map(String::as_str));
+        all_keys.extend(after_by_key.keys().map(String::as_str));
+
+        for key in all_keys {
+            match (before_by_key.get(key), after_by_key.get(key)) {
+                (None, Some(term)) => changes.push(ContextChange::TermAdded {
+                    title: term.title.clone(),
+                    statement: term.statement.clone(),
+                }),
+                (Some(term), None) => changes.push(ContextChange::TermRemoved {
+                    title: term.title.clone(),
+                    statement: term.statement.clone(),
+                }),
+                (Some(before), Some(after)) => {
+                    let fields = diff_term_fields(before, after);
+                    if !fields.is_empty() {
+                        changes.push(ContextChange::TermAmended {
+                            title: after.title.clone(),
+                            fields,
+                        });
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+
+        changes
+    }
 }
 
 /// Entity-level semantic change classification.
@@ -585,6 +780,15 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::AnyChange,
         },
         statement: "Rewording the `statement` of an invariant or requirement is listed for review and does not fail the gate.",
+    },
+    ChangeRule {
+        tier: DiffTier::ReviewRequired,
+        matches: ChangeMatch::Field {
+            kinds: &[EntityKind::Extern, EntityKind::Interface],
+            fields: &["statement"],
+            when: FieldCondition::AnyChange,
+        },
+        statement: "Rewording the `statement` of an extern or interface is listed for review and does not fail the gate.",
     },
     ChangeRule {
         tier: DiffTier::ReviewRequired,
@@ -1463,6 +1667,14 @@ mod change_rule_tests {
         EntityKind::Invariant, "statement", json!("Old wording."), json!("New wording."),
         DiffTier::ReviewRequired
     )]
+    #[case::extern_statement_edit(
+        EntityKind::Extern, "statement", json!("Runs in single region."), json!("Runs across regions."),
+        DiffTier::ReviewRequired
+    )]
+    #[case::interface_statement_edit(
+        EntityKind::Interface, "statement", json!("Accepts JSON payloads."), json!("Accepts binary payloads."),
+        DiffTier::ReviewRequired
+    )]
     fn field_edits_are_classified_through_the_table(
         #[case] kind: EntityKind,
         #[case] field: &str,
@@ -1471,10 +1683,11 @@ mod change_rule_tests {
         #[case] tier: DiffTier,
     ) {
         let graph = |value: &serde_json::Value| {
-            Graph::build(
-                vec![entity(kind, "target", json!({ field: value }))],
-                Vec::new(),
-            )
+            let mut raw = json!({ field: value });
+            if kind == EntityKind::Interface {
+                raw["mechanism"] = json!("api");
+            }
+            Graph::build(vec![entity(kind, "target", raw)], Vec::new())
         };
         let (before, after) = (graph(&before_value), graph(&after_value));
         let key = EntityKey::new(kind, "target");
@@ -1571,5 +1784,241 @@ mod change_rule_tests {
         )
         .expect("dropping an impl.code glob must match breaking rule");
         assert_eq!(dropped.tier, DiffTier::Breaking);
+    }
+
+    #[test]
+    fn every_schema_field_is_classified_or_explicitly_unclassified() {
+        use EntityKind as K;
+
+        // Informational or non-gating schema fields that intentionally match no `CHANGE_RULES` row.
+        // Adding a new entity kind or schema field forces either a `CHANGE_RULES` entry or an
+        // explicit decision here.
+        const UNCLASSIFIED_SCHEMA_FIELDS: &[(EntityKind, &str)] = &[
+            (K::Invariant, "assumes"),
+            (K::Component, "statement"),
+            (K::Component, "parent"),
+            (K::Component, "uses"),
+            (K::Component, "satisfies"),
+            (K::State, "statement"),
+            (K::State, "derived_from"),
+            (K::State, "transitions"),
+            (K::Operation, "statement"),
+            (K::Operation, "calls"),
+            (K::Operation, "reads"),
+            (K::Operation, "writes"),
+            (K::Flow, "statement"),
+            (K::Flow, "triggered_by"),
+            (K::Flow, "recovers"),
+            (K::Flow, "steps"),
+            (K::Flow, "satisfies"),
+            (K::Flow, "preserves"),
+            (K::Decision, "statement"),
+            (K::Decision, "rejected_alternatives"),
+            (K::Decision, "motivated_by"),
+            (K::Decision, "affects"),
+            (K::Decision, "assumes"),
+            (K::Tradeoff, "statement"),
+            (K::Tradeoff, "through"),
+            (K::Tradeoff, "sides"),
+            (K::Tradeoff, "assumes"),
+            (K::Assumption, "statement"),
+            (K::Assumption, "if_broken"),
+        ];
+
+        // Shared non-contract prose fields on every `Documented` entity.
+        const ALWAYS_UNCLASSIFIED_PROSE: &[&str] = &["title", "description", "rationale"];
+
+        let is_classified = |kind: EntityKind, field: &str| {
+            CHANGE_RULES.iter().any(|row| match row.matches {
+                ChangeMatch::Field { kinds, fields, .. } => {
+                    kinds.contains(&kind)
+                        && fields.iter().any(|pattern| {
+                            *pattern == field
+                                || pattern.starts_with(&format!("{field}."))
+                                || pattern.starts_with(&format!("{field}["))
+                        })
+                }
+                ChangeMatch::EntryRemoved { kinds, list } => kinds.contains(&kind) && list == field,
+                _ => false,
+            })
+        };
+
+        let mut all_fields: BTreeSet<(EntityKind, &str)> = BTreeSet::new();
+        for kind in EntityKind::ALL {
+            all_fields.insert((kind, "statement"));
+            for &field in kind.known_fields() {
+                all_fields.insert((kind, field));
+            }
+        }
+
+        let mut unclassified_set: BTreeSet<(EntityKind, &str)> = BTreeSet::new();
+        for &(kind, field) in UNCLASSIFIED_SCHEMA_FIELDS {
+            assert!(
+                unclassified_set.insert((kind, field)),
+                "duplicate UNCLASSIFIED_SCHEMA_FIELDS entry: ({kind:?}, {field})"
+            );
+            assert!(
+                all_fields.contains(&(kind, field)),
+                "stale UNCLASSIFIED_SCHEMA_FIELDS entry: ({kind:?}, {field}) does not exist"
+            );
+            assert!(
+                !is_classified(kind, field),
+                "({kind:?}, {field}) is already covered by CHANGE_RULES; remove from UNCLASSIFIED_SCHEMA_FIELDS"
+            );
+        }
+
+        for (kind, field) in all_fields {
+            assert!(
+                is_classified(kind, field) || unclassified_set.contains(&(kind, field)),
+                "schema field ({kind:?}, `{field}`) has neither a CHANGE_RULES row nor an explicit UNCLASSIFIED_SCHEMA_FIELDS entry"
+            );
+        }
+
+        for kind in EntityKind::ALL {
+            for &prose in ALWAYS_UNCLASSIFIED_PROSE {
+                assert!(
+                    !is_classified(kind, prose),
+                    "unexpected CHANGE_RULES entry for prose field ({kind:?}, `{prose}`)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_context_diff_tracks_system_and_term_changes_ignoring_locations() {
+        let loc_a = Some(crate::SourceLoc {
+            file: std::path::PathBuf::from(".ael/context.k"),
+            line: 3,
+        });
+        let loc_b = Some(crate::SourceLoc {
+            file: std::path::PathBuf::from(".ael/other.k"),
+            line: 20,
+        });
+        let before = WorkspaceContext {
+            system: Some(SystemContext {
+                title: "Ledger".into(),
+                statement: "Double-entry ledger.".into(),
+                description: Some("Append-only journal.".into()),
+                rationale: None,
+                loc: loc_a.clone(),
+            }),
+            terms: vec![
+                Term {
+                    title: "Posting".into(),
+                    statement: "Balanced debit/credit entry.".into(),
+                    avoid: vec!["Transaction".into()],
+                    loc: loc_a.clone(),
+                },
+                Term {
+                    title: "Retired".into(),
+                    statement: "Old term.".into(),
+                    avoid: Vec::new(),
+                    loc: loc_a,
+                },
+            ],
+        };
+
+        // Location-only changes produce an empty diff.
+        let moved = WorkspaceContext {
+            system: before.system.clone().map(|mut s| {
+                s.loc = loc_b.clone();
+                s
+            }),
+            terms: before
+                .terms
+                .iter()
+                .cloned()
+                .map(|mut t| {
+                    t.loc = loc_b.clone();
+                    t
+                })
+                .collect(),
+        };
+        assert!(before.diff(&moved).is_empty());
+
+        let after = WorkspaceContext {
+            system: Some(SystemContext {
+                title: "Ledger".into(),
+                statement: "Multi-currency double-entry ledger.".into(),
+                description: Some("Append-only journal.".into()),
+                rationale: Some("Auditability.".into()),
+                loc: loc_b.clone(),
+            }),
+            terms: vec![
+                Term {
+                    title: "posting".into(),
+                    statement: "Balanced debit/credit entry.".into(),
+                    avoid: vec!["Transaction".into(), "Transfer".into()],
+                    loc: loc_b.clone(),
+                },
+                Term {
+                    title: "Settlement".into(),
+                    statement: "Final clearing step.".into(),
+                    avoid: Vec::new(),
+                    loc: loc_b,
+                },
+            ],
+        };
+
+        let changes = before.diff(&after);
+        assert_eq!(
+            changes,
+            vec![
+                ContextChange::SystemAmended {
+                    title: "Ledger".into(),
+                    fields: vec![
+                        FieldChange {
+                            field: "statement".into(),
+                            before: Some(json!("Double-entry ledger.")),
+                            after: Some(json!("Multi-currency double-entry ledger.")),
+                        },
+                        FieldChange {
+                            field: "rationale".into(),
+                            before: None,
+                            after: Some(json!("Auditability.")),
+                        },
+                    ],
+                },
+                ContextChange::TermAmended {
+                    title: "posting".into(),
+                    fields: vec![
+                        FieldChange {
+                            field: "title".into(),
+                            before: Some(json!("Posting")),
+                            after: Some(json!("posting")),
+                        },
+                        FieldChange {
+                            field: "avoid".into(),
+                            before: Some(json!(["Transaction"])),
+                            after: Some(json!(["Transaction", "Transfer"])),
+                        },
+                    ],
+                },
+                ContextChange::TermRemoved {
+                    title: "Retired".into(),
+                    statement: "Old term.".into(),
+                },
+                ContextChange::TermAdded {
+                    title: "Settlement".into(),
+                    statement: "Final clearing step.".into(),
+                },
+            ]
+        );
+
+        let empty = WorkspaceContext::default();
+        assert_eq!(
+            empty.diff(&before)[0],
+            ContextChange::SystemAdded {
+                title: "Ledger".into(),
+                statement: "Double-entry ledger.".into(),
+            }
+        );
+        assert_eq!(
+            before.diff(&empty)[0],
+            ContextChange::SystemRemoved {
+                title: "Ledger".into(),
+                statement: "Double-entry ledger.".into(),
+            }
+        );
     }
 }

@@ -148,6 +148,8 @@ pub struct DiffReport {
     pub head: DiffTarget,
     #[serde(flatten)]
     pub diff: GraphDiff,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_changes: Vec<ael_model::ContextChange>,
     pub drift_findings: Vec<Diagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_changes: Vec<Change>,
@@ -227,6 +229,7 @@ impl DiffReport {
             base,
             head,
             diff,
+            context_changes: Vec::new(),
             drift_findings,
             active_changes: Vec::new(),
             pinned_changes: Vec::new(),
@@ -249,9 +252,23 @@ impl DiffReport {
         pinned_changes: Vec<PinnedChange>,
         dedup: impl FnOnce(&mut Vec<Diagnostic>),
     ) -> Self {
+        let Workspace {
+            context: before_context,
+            graph: before_graph,
+            active_changes: before_active_changes,
+            packs: before_packs,
+            settings: before_settings,
+        } = ws_a;
+        let Workspace {
+            context: after_context,
+            graph: after_graph,
+            active_changes: after_active_changes,
+            packs: after_packs,
+            settings: after_settings,
+        } = ws_b;
+
         let mut seen_invalid: BTreeSet<(Option<EntityKey>, String)> = BTreeSet::new();
-        for diag in ws_b
-            .graph
+        for diag in after_graph
             .diagnostics
             .iter()
             .filter(|d| d.rule == Rule::SpecInvalidWaiver)
@@ -264,19 +281,32 @@ impl DiffReport {
 
         let waiver_report = ws_b.apply_waivers(&mut drift_findings);
         dedup(&mut drift_findings);
-        let mut diff = ws_a.graph.diff(&ws_b.graph, &drift_findings);
-        let before = ws_a.index_settings();
-        let after = ws_b.index_settings();
-        let before_tracked: BTreeSet<_> = before.track_assets.iter().collect();
-        let after_tracked: BTreeSet<_> = after.track_assets.iter().collect();
+        let mut diff = before_graph.diff(after_graph, &drift_findings);
+        let context_changes = before_context.diff(after_context);
+
+        let IndexSettings {
+            ignore: before_ignore,
+            experimental: before_experimental,
+            source_roots: _,
+            track_assets: before_track_assets,
+        } = before_settings;
+        let IndexSettings {
+            ignore: after_ignore,
+            experimental: after_experimental,
+            source_roots: _,
+            track_assets: after_track_assets,
+        } = after_settings;
+
+        let before_tracked: BTreeSet<_> = before_track_assets.iter().collect();
+        let after_tracked: BTreeSet<_> = after_track_assets.iter().collect();
         for removed in before_tracked.difference(&after_tracked) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].track_assets".to_owned(),
                 detail: format!("removed tracked asset pattern `{removed}`"),
             });
         }
-        let before_ignores: BTreeSet<_> = before.ignore.iter().collect();
-        let after_ignores: BTreeSet<_> = after.ignore.iter().collect();
+        let before_ignores: BTreeSet<_> = before_ignore.iter().collect();
+        let after_ignores: BTreeSet<_> = after_ignore.iter().collect();
         for added in after_ignores.difference(&before_ignores) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].ignore".to_owned(),
@@ -284,14 +314,14 @@ impl DiffReport {
             });
         }
         diff.breaking_changes
-            .extend(source_root_changes(before, after));
-        for removed in ws_a.packs.difference(&ws_b.packs) {
+            .extend(source_root_changes(before_settings, after_settings));
+        for removed in before_packs.difference(after_packs) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].packs".to_owned(),
                 detail: format!("removed pack `{removed}`"),
             });
         }
-        for removed in before.experimental.difference(&after.experimental) {
+        for removed in before_experimental.difference(after_experimental) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].experimental".to_owned(),
                 detail: format!("removed experimental gate `{removed}`"),
@@ -301,20 +331,21 @@ impl DiffReport {
             review_entities: Vec::new(),
             gap_changes: Vec::new(),
             waiver_changes: waiver_changes(
-                &ws_a.active_changes,
-                &ws_b.active_changes,
+                before_active_changes,
+                after_active_changes,
                 &waiver_report.unused_waivers,
             ),
             base,
             head,
             diff,
+            context_changes,
             drift_findings,
-            active_changes: ws_b.active_changes.clone(),
+            active_changes: after_active_changes.clone(),
             pinned_changes,
             waived_drift: waiver_report.waived,
             unmatched_waivers: waiver_report.unused_waivers,
         }
-        .with_review(&ws_a.graph, &ws_b.graph)
+        .with_review(before_graph, after_graph)
     }
 
     fn with_review(mut self, before: &Graph, after: &Graph) -> Self {

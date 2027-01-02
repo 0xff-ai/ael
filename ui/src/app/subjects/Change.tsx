@@ -181,6 +181,7 @@ function Tiers({ diff }: { diff: DiffReport }) {
     ['Contract text', diff.contract_text_changes?.length ?? 0],
     ['Pinned changes', diff.pinned_changes?.length ?? 0],
     ['Active changes', diff.active_changes?.length ?? 0],
+    ['Context', diff.context_changes?.length ?? 0],
     ['Semantic', diff.changes.length],
     ['Impacted', diff.impacted_invariants.length + diff.impacted_decisions.length],
     ['Drift', diff.drift_findings.length],

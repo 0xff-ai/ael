@@ -336,6 +336,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `ael diff` now compares `ael.System` and `ael.Term` context declarations (reporting
+  additions, amendments, and removals under `context_changes` and in Markdown output),
+  routes `Extern.statement` and `Interface.statement` rewordings to review-required
+  `contract_text_changes`, and corrects the `impl.Bind.verifiers` docstring to match
+  `[ael] ignore`.
 - Python boundaries now cover `importlib.import_module("…")` and
   `__import__("…")` calls with a literal module name
   ([#152](https://github.com/0xff-ai/ael/issues/152)).

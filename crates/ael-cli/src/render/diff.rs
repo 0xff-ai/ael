@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Write as _};
 
-use ael_model::diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange};
+use ael_model::diff::{
+    BreakingChange, ContextChange, ContractTextChange, EntityChange, FieldChange,
+};
 use ael_model::{
     Change, ComponentRef, Diagnostic, DiagnosticDetail, EntityKey, Regime, Rule, Severity,
     UnusedWaiver, WaivedDiagnostic,
@@ -403,10 +405,16 @@ pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
     });
 
     let semantic_entries: Vec<SemanticEntryView> = report
-        .diff
-        .changes
+        .context_changes
         .iter()
-        .map(SemanticEntryView::from_change)
+        .map(SemanticEntryView::from_context_change)
+        .chain(
+            report
+                .diff
+                .changes
+                .iter()
+                .map(SemanticEntryView::from_change),
+        )
         .collect();
 
     let pinned_changes: Vec<PinnedChangeView<'_>> = report
@@ -554,6 +562,35 @@ struct SemanticEntryView {
 }
 
 impl SemanticEntryView {
+    fn from_context_change(change: &ContextChange) -> Self {
+        match change {
+            ContextChange::SystemAdded { title, statement } => Self {
+                headline: format!("**ADDED** `ael.System` ({title}) — {statement}"),
+                field_lines: Vec::new(),
+            },
+            ContextChange::SystemRemoved { title, statement } => Self {
+                headline: format!("**REMOVED** `ael.System` ({title}) — {statement}"),
+                field_lines: Vec::new(),
+            },
+            ContextChange::SystemAmended { title, fields } => Self {
+                headline: format!("**AMENDED** `ael.System` ({title})"),
+                field_lines: fields.iter().flat_map(format_field_change_lines).collect(),
+            },
+            ContextChange::TermAdded { title, statement } => Self {
+                headline: format!("**ADDED** `ael.Term` `{title}` — {statement}"),
+                field_lines: Vec::new(),
+            },
+            ContextChange::TermRemoved { title, statement } => Self {
+                headline: format!("**REMOVED** `ael.Term` `{title}` — {statement}"),
+                field_lines: Vec::new(),
+            },
+            ContextChange::TermAmended { title, fields } => Self {
+                headline: format!("**AMENDED** `ael.Term` `{title}`"),
+                field_lines: fields.iter().flat_map(format_field_change_lines).collect(),
+            },
+        }
+    }
+
     fn from_change(change: &EntityChange) -> Self {
         match change {
             EntityChange::Added {
