@@ -188,7 +188,7 @@
 
 /*
  * Line heights alone, beside a role, for text on a fixed row: a line of source, and a line in a
- * map or chart box (`line` in `atlas/geometry.ts`).
+ * map or chart box (`line` in `atlas/geometry.ts` and `atlas/systemDrawing.ts`).
  */
 @utility row-code {
   line-height: 20px;

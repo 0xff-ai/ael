@@ -36,16 +36,14 @@ describe('atlas projection', () => {
       expect([...system.standsFor].filter(([, node]) => !shown.has(node))).toEqual([]);
     });
 
-    it(`${ws}: system edges join drawn nodes, uses and forbids between components`, () => {
+    it(`${ws}: system edges join drawn nodes, and uses join components`, () => {
       const drawn = new Set(flat(system.nodes).map((n) => n.key));
       const ends = new Set(system.edges.flatMap((edge) => [edge.src, edge.dst]));
       expect(ends.difference(drawn)).toEqual(new Set());
 
-      const forbids = system.edges.filter((edge) => edge.rel === 'forbids');
       const uses = system.edges.filter((edge) => edge.rel === 'uses');
-      const boundaryEnds = [...uses, ...forbids].flatMap((edge) => [edge.src, edge.dst]);
-      expect(boundaryEnds.filter((key) => !key.startsWith('component.'))).toEqual([]);
-      expect(forbids.filter((edge) => edge.upper !== undefined)).toEqual([]);
+      const users = uses.flatMap((edge) => [edge.src, edge.dst]);
+      expect(users.filter((key) => !key.startsWith('component.'))).toEqual([]);
     });
 
     it(`${ws}: a scope draws its interior, and every edge leaving it ends at a stub`, () => {
@@ -86,13 +84,15 @@ describe('atlas projection', () => {
     expect(system.standsFor.get('operation.run_check')).toBe('component.ael_engine');
   });
 
-  it('draws the use of an interface to the interface, and never to its implementer', () => {
+  it('draws the use of an interface to the interface, and to what implements it with interfaces off', () => {
     const caller: EntityKey = { kind: 'component', id: 'caller' };
     const store: EntityKey = { kind: 'component', id: 'store' };
     const jobs: EntityKey = { kind: 'interface', id: 'jobs' };
     const edges: Edge[] = [
       { src: caller, rel: 'uses', dst: jobs },
       { src: store, rel: 'implements', dst: jobs },
+      // What implements an interface needs no second line for using it.
+      { src: store, rel: 'uses', dst: jobs },
     ];
     const graph = buildGraph({
       view: 'query',
@@ -119,7 +119,51 @@ describe('atlas projection', () => {
       'component.caller uses_interface interface.jobs',
       'component.store implements interface.jobs',
     ]);
-    expect(drawn(false)).toEqual([]);
+    expect(drawn(false)).toEqual(['component.caller uses component.store']);
+  });
+
+  it('routes no use that a longer path implies, unless the use crosses privilege levels', () => {
+    const [app, service, kernel] = ['app', 'service', 'kernel'].map(
+      (id): EntityKey => ({ kind: 'component', id }),
+    );
+    expect.assert(
+      app !== undefined && service !== undefined && kernel !== undefined,
+      'the system has three components',
+    );
+    const edges: Edge[] = [
+      { src: app, rel: 'uses', dst: service },
+      { src: service, rel: 'uses', dst: kernel },
+      { src: app, rel: 'uses', dst: kernel },
+    ];
+    const routed = (kernelPrivilege: 'internal' | 'privileged') => {
+      const graph = buildGraph({
+        view: 'query',
+        query: '',
+        matches: [app, service, kernel].map((key) => ({
+          entity: {
+            key,
+            title: key.id,
+            statement: 'Fixture.',
+            body: { Component: { external: false } },
+          },
+          security_binding: {
+            privilege: key === kernel ? kernelPrivilege : ('internal' as const),
+          },
+          outgoing: edges.filter((e) => e.src === key),
+          incoming: edges.filter((e) => e.dst === key),
+        })),
+      });
+      return project(graph, { kind: 'system' })
+        .edges.filter((edge) => edge.route)
+        .map((edge) => edge.id)
+        .sort();
+    };
+    const chain = [
+      'component.app uses component.service',
+      'component.service uses component.kernel',
+    ];
+    expect(routed('internal')).toEqual(chain);
+    expect(routed('privileged')).toEqual(['component.app uses component.kernel', ...chain]);
   });
 
   it('reads a scope only when it names a component', () => {

@@ -1,15 +1,14 @@
 // What the atlas emphasises on top of a fixed drawing: the entity in focus and what it touches,
-// a flow's steps in order, the Agent Spotlight's scope classes, marks rolled up onto drawn
-// nodes, and which edges the overlays show. Pure, and none of it feeds the layout, so turning
-// any of it on or off never moves a node.
+// a flow's steps in order, the Agent Spotlight's scope classes, and marks rolled up onto drawn
+// nodes. Pure, and none of it feeds the layout, so turning any of it on or off never moves a node.
 
 import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
 import type { ContextScope } from '../ael/schema';
-import type { Overlay } from '../ael/search';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';
+import { crossesPrivilege } from './projection';
 
 /** The drawn node (or rail entry) each of `keys` stands as, deduplicated, in input order. */
 function rollUp(projection: Projection, keys: Iterable<string>): string[] {
@@ -53,43 +52,6 @@ export interface Highlight {
 
 export const NO_HIGHLIGHT: Highlight = { keys: new Set(), edges: new Set(), steps: new Map() };
 
-/** How a card reads when a lit `forbids` edge ends at it. */
-export type ForbidRole = 'forbidden' | 'partial';
-
-/** What a highlight does to the drawn nodes. */
-export interface NodeFocus {
-  litKeys: ReadonlySet<string>;
-  forbids: ReadonlyMap<string, ForbidRole>;
-}
-
-/**
- * The nodes `highlight` keeps lit and the ones it marks forbidden. With an `anchor` (the hovered or
- * selected node), only the ends of the anchor's own `forbids` edges are lit and marked. If the
- * anchor uses a container and forbids a collapsed child inside it, the container is `partial`: it
- * stays a normal used card instead of contradicting its arrow.
- */
-export function nodeFocus(
-  edges: readonly AtlasEdge[],
-  { keys, edges: litEdges }: Highlight,
-  anchor: string | undefined,
-): NodeFocus {
-  if (keys.size === 0) {
-    return { litKeys: keys, forbids: new Map() };
-  }
-  const lit = edges.filter((edge) => litEdges.has(edge.id));
-  const forbidden = lit.filter((edge) => edge.rel === 'forbids');
-  if (anchor === undefined) {
-    return { litKeys: keys, forbids: new Map(forbidden.map((edge) => [edge.dst, 'forbidden'])) };
-  }
-  const allowed = lit.filter((edge) => edge.rel !== 'forbids');
-  const used = new Set(allowed.filter((edge) => edge.src === anchor).map((edge) => edge.dst));
-  const ownForbids = forbidden.filter((edge) => edge.src === anchor).map((edge) => edge.dst);
-  return {
-    litKeys: new Set([anchor, ...allowed.flatMap((edge) => [edge.src, edge.dst]), ...ownForbids]),
-    forbids: new Map(ownForbids.map((key) => [key, used.has(key) ? 'partial' : 'forbidden'])),
-  };
-}
-
 /** Graph neighbours of `key` over every relation, both directions. */
 const neighbours = (graph: Graph, key: string): string[] => [
   ...graph.outgoing(key).map((e) => keyOf(e.dst)),
@@ -99,9 +61,10 @@ const neighbours = (graph: Graph, key: string): string[] => [
 /**
  * What focusing `key` emphasises. A drawn node: itself, its drawn edges and their other ends,
  * and the rail entries related to it. A
- * flow: its steps in order and the drawn edges between consecutive ones. Anything else (an
- * invariant, a decision, an operation rolled into its component): itself and everything it is
- * related to (what it scopes, affects, preserves, or is preserved by), rolled up.
+ * flow: its steps in order and the drawn edges between consecutive ones. A component closed into a
+ * container's card: that card, and the card's edges that carry the component's own relations.
+ * Anything else (an invariant, a decision, an operation rolled into its component): itself and
+ * everything it is related to (what it scopes, affects, preserves, or is preserved by), rolled up.
  */
 export function highlightOf(graph: Graph, projection: Projection, key: string): Highlight {
   const at = projection.standsFor.get(key);
@@ -119,7 +82,16 @@ export function highlightOf(graph: Graph, projection: Projection, key: string): 
       steps: new Map(),
     };
   }
-  const steps = graph.get(key)?.entity.key.kind === 'flow' ? flowSteps(graph, key) : [];
+  const kind = graph.get(key)?.entity.key.kind;
+  if (kind === 'component') {
+    const edges = carriedEdges(graph, projection, { key, at });
+    return {
+      keys: new Set([at, ...edges.flatMap((edge) => [edge.src, edge.dst])]),
+      edges: new Set(edges.map((edge) => edge.id)),
+      steps: new Map(),
+    };
+  }
+  const steps = kind === 'flow' ? flowSteps(graph, key) : [];
   if (steps.length > 0) {
     const numbered = new Map<string, number[]>();
     steps.forEach((stepKey, i) => {
@@ -152,6 +124,38 @@ export function highlightOf(graph: Graph, projection: Projection, key: string): 
     edges: new Set(),
     steps: new Map(),
   };
+}
+
+/** The edges of the card `at` that carry a relation of the component `key`, which is closed into it. */
+function carriedEdges(
+  graph: Graph,
+  projection: Projection,
+  { key, at }: { key: string; at: string },
+): AtlasEdge[] {
+  const ends = (rel: string) =>
+    new Set(
+      rollUp(
+        projection,
+        graph.outgoing(key, rel).map((edge) => keyOf(edge.dst)),
+      ),
+    );
+  const uses = ends('uses');
+  const outgoing: Partial<Record<AtlasRel, ReadonlySet<string>>> = {
+    uses,
+    uses_interface: uses,
+    implements: ends('implements'),
+  };
+  const users = new Set(
+    rollUp(
+      projection,
+      graph.incoming(key, 'uses').map((edge) => keyOf(edge.src)),
+    ),
+  );
+  return projection.edges.filter(
+    ({ src, dst, rel }) =>
+      (src === at && outgoing[rel]?.has(dst) === true) ||
+      (dst === at && rel === 'uses' && users.has(src)),
+  );
 }
 
 const isRail = (projection: Projection, key: string): boolean =>
@@ -272,27 +276,6 @@ export function markWords(nodeMarks: NodeMarks | undefined): string[] {
   return out;
 }
 
-// ---------------------------------------------------------------- overlays
-
-/** The overlay that shows each relation at rest; relations with none are always drawn. */
-const OVERLAY_OF: Partial<Record<AtlasRel, Overlay>> = {
-  forbids: 'boundaries',
-};
-
-/**
- * The edges drawn at rest under `overlays`: forbids only with the boundaries overlay. A lit
- * node's edges show whatever the overlays say.
- */
-export function visibleEdges(
-  edges: readonly AtlasEdge[],
-  overlays: ReadonlySet<Overlay>,
-): AtlasEdge[] {
-  return edges.filter((edge) => {
-    const overlay = OVERLAY_OF[edge.rel];
-    return overlay === undefined || overlays.has(overlay);
-  });
-}
-
 // ---------------------------------------------------------------- trust
 
 export type TrustMark = 'privileged' | 'untrusted' | 'secret';
@@ -322,16 +305,5 @@ export const hasTrust = (graph: Graph): boolean =>
 
 /** Drawn edges joining two ends bound at different privilege levels: trust boundary crossings. */
 export function trustCrossings(graph: Graph, edges: readonly AtlasEdge[]): Set<string> {
-  const privilege = (key: string) => graph.get(key)?.security_binding?.privilege;
-  return new Set(
-    edges
-      .filter((edge) => {
-        const srcPrivilege = privilege(edge.src);
-        const dstPrivilege = privilege(edge.dst);
-        return (
-          srcPrivilege !== undefined && dstPrivilege !== undefined && srcPrivilege !== dstPrivilege
-        );
-      })
-      .map((edge) => edge.id),
-  );
+  return new Set(edges.filter((edge) => crossesPrivilege(graph, edge)).map((edge) => edge.id));
 }

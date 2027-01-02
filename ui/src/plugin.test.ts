@@ -21,14 +21,14 @@ describe('Workbench plugin API', () => {
       expect(findPerspective([query], 'graph')).toBeUndefined();
 
       const next = atPerspective(
-        { ...parsed, scope: 'component.ae', overlays: 'boundaries' },
+        { ...parsed, scope: 'component.ae', overlays: 'trust' },
         query,
         'component.server',
       );
       expect(next.view).toBe('query');
       expect(next.at).toBe('component.server');
       expect(next.scope).toBe('component.ae');
-      expect(next.overlays).toBe('boundaries');
+      expect(next.overlays).toBe('trust');
     } finally {
       registerViews([]);
     }

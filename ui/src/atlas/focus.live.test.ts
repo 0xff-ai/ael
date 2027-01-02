@@ -10,7 +10,6 @@ import {
   spotlightOf,
   trustCrossings,
   trustOf,
-  visibleEdges,
 } from './focus';
 import { project } from './projection';
 
@@ -70,6 +69,14 @@ describe('highlightOf', () => {
     const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'component.aof');
     expect(aof.keys).toContain('invariant.aof_always_durable');
     expect(aof.keys).toContain('invariant.deterministic_propagation');
+  });
+
+  it('lights, for a component closed into a container, only the edges that carry its relations', () => {
+    const projection = system('self');
+    expect(projection.standsFor.get('component.delivery')).toBe('component.cli_and_dist');
+    const h = highlightOf(fixtureGraph('self'), projection, 'component.delivery');
+    expect([...h.edges]).toEqual(['component.cli_and_dist uses component.node_fs']);
+    expect([...h.keys]).toEqual(['component.cli_and_dist', 'component.node_fs']);
   });
 
   it('lights an operation as its component, and nothing for an unknown key', () => {
@@ -151,17 +158,6 @@ describe('rollMarks', () => {
     expect(markWords({ findings: 0, pinned: true })).toEqual(words.slice(2));
     expect(markWords({ findings: 0, pinned: false })).toEqual([]);
     expect(markWords(undefined)).toEqual([]);
-  });
-});
-
-describe('visibleEdges', () => {
-  it('hides forbids without the boundaries overlay, and nothing else', () => {
-    const projection = system('self');
-    const shown = visibleEdges(projection.edges, new Set());
-
-    expect(shown.map((edge) => edge.rel)).not.toContain('forbids');
-    expect(shown.length).toBe(projection.edges.filter((edge) => edge.rel !== 'forbids').length);
-    expect(visibleEdges(projection.edges, new Set(['boundaries']))).toEqual(projection.edges);
   });
 });
 

@@ -31,6 +31,13 @@ export interface Box {
   h: number;
 }
 
+/** Whether two boxes share more than an edge. */
+export const overlaps = (first: Box, second: Box): boolean =>
+  first.x < second.x + second.w &&
+  second.x < first.x + first.w &&
+  first.y < second.y + second.h &&
+  second.y < first.y + first.h;
+
 /** An open polyline, drawn as one 1.5px stroke with square caps and mitred joins. */
 export type Stroke = readonly Point[];
 

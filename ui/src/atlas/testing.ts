@@ -4,7 +4,7 @@
 import type { Graph } from '../ael/graph';
 import type { Box, Point } from '../diagrams/geometry';
 import { adjacentPairs } from '../diagrams/geometry';
-import { boxesOverlap } from '../diagrams/testing';
+import { boxesOverlap } from '../diagrams/measurer';
 import type { AtlasGeometry } from './elk';
 import type { SystemView } from './projection';
 import { containersOf } from './projection';
@@ -31,6 +31,47 @@ const onBorder = (point: Point, box: Box) => {
   const atY = Math.abs(point.y - box.y) < EPS || Math.abs(point.y - (box.y + box.h)) < EPS;
   return (inX && atY) || (inY && atX);
 };
+
+const text = ({ x, y }: Point) => `${x},${y}`;
+
+/** Whether the run from `start` to `end` passes through the inside of `box`, not along its edge. */
+const enters = (start: Point, end: Point, box: Box): boolean =>
+  boxesOverlap(box, {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    w: Math.abs(start.x - end.x),
+    h: Math.abs(start.y - end.y),
+  });
+
+/**
+ * Every violated property of a line between two boxes, described: it runs from the edge of one to
+ * the edge of the other, straight or at right angles, outside every box of `solid`.
+ */
+export function lineProblems(
+  points: readonly Point[],
+  { from, to, solid }: { from: Box; to: Box; solid: readonly Box[] },
+): string[] {
+  const out: string[] = [];
+  const [first, last] = [points[0], points.at(-1)];
+  if (first === undefined || last === undefined) {
+    return ['no points'];
+  }
+  if (!onBorder(first, from)) {
+    out.push(`starts at ${text(first)}, off its box`);
+  }
+  if (!onBorder(last, to)) {
+    out.push(`ends at ${text(last)}, off its box`);
+  }
+  for (const [start, end] of adjacentPairs(points)) {
+    if (start.x !== end.x && start.y !== end.y) {
+      out.push(`diagonal from ${text(start)} to ${text(end)}`);
+    }
+    for (const box of solid.filter((other) => enters(start, end, other))) {
+      out.push(`${text(start)} to ${text(end)} crosses the box at ${text(box)}`);
+    }
+  }
+  return out;
+}
 
 /** Every violated property, described; empty when the drawing is sound. */
 export function geometryProblems(

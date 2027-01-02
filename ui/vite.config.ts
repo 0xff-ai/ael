@@ -98,6 +98,8 @@ export default defineConfig({
     staticDemo && pagesFallback(),
   ],
   build: {
+    // The Workbench ships these packages, and their licenses ask for their text to go along.
+    license: { fileName: 'licenses.md' },
     rolldownOptions: {
       // React Compiler leaves a component it cannot compile unmemoized and only warns, so the build
       // fails instead. A component opts out with a `'use no memo'` directive. The compiler reports

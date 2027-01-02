@@ -1,21 +1,18 @@
-// One node of the atlas: a card, or an open container's title and controls on its frame. The
-// card is the map's link: a click selects its entity, cmd/ctrl-click opens the entity's page, and
-// a double click drills into its interior.
+// What every node of the atlas shares (its link, its state, its handlers, its controls), and the card
+// of a scoped level. The card is the map's link: a click selects its entity, cmd/ctrl-click opens the
+// entity's page, and a double click drills into its interior.
 import {
-  ArrowRightIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
   CaretRightIcon,
   KeyIcon,
-  ProhibitIcon,
   PushPinSimpleIcon,
   ShieldCheckIcon,
   ShieldWarningIcon,
 } from '@phosphor-icons/react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { layerOf } from '../ael/keys';
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { DIFF_LETTER } from '../ael/marks';
 import { atMap, carried } from '../ael/moves';
 import type { ShellSearch } from '../ael/search';
@@ -25,32 +22,15 @@ import { HazardSwatch } from '../atoms/HazardSwatch';
 import { KindIcon } from '../atoms/KindIcon';
 import { layerText } from '../atoms/layer';
 import { useScope } from '../atoms/scope';
+import type { Box } from '../diagrams/geometry';
 import type { CanvasProps } from './Canvas';
 import type { PlacedNode } from './elk';
-import type { ForbidRole, NodeMarks, SpotClass, TrustMark } from './focus';
+import type { NodeMarks, SpotClass, TrustMark } from './focus';
 import { markWords, spotClass } from './focus';
 import type { Card } from './geometry';
-import { partsText } from './geometry';
-import type { Surface } from './nodeStyle';
-import {
-  cardBorder,
-  cardFill,
-  clickBox,
-  dim,
-  frameDim,
-  ICON_TONE,
-  LAYER_BORDER,
-  litState,
-  place,
-  SPOT_FILL,
-} from './nodeStyle';
+import { factsOf } from './geometry';
+import { cardBorder, cardFill, clickBox, dim, ICON_TONE, litState, place } from './nodeStyle';
 import type { AtlasNode } from './projection';
-
-/** The label word of a card that is forbidden, or that contains a forbidden component. */
-const FORBID_WORD: Record<ForbidRole, string> = {
-  forbidden: 'forbidden',
-  partial: 'contains forbidden component',
-};
 
 /** The label word a spotlight class adds to a card; `out` adds none. */
 const SPOT_WORD: Record<SpotClass, string | undefined> = {
@@ -67,7 +47,7 @@ export const TRUST_ICON: Record<TrustMark, ReactNode> = {
 };
 
 /** What the map's overlays, marks and spotlight say about one node. */
-interface NodeState {
+export interface NodeState {
   spot: SpotClass | undefined;
   /** The spotlight reads this entity whatever its scope. */
   essential: boolean;
@@ -76,33 +56,26 @@ interface NodeState {
   /** The flow steps that stand as this node. */
   steps: readonly number[] | undefined;
   selected: boolean;
-  forbidRole: ForbidRole | undefined;
 }
 
-const stateOf = (
-  canvas: CanvasProps,
-  key: string,
-  forbidRole: ForbidRole | undefined,
-): NodeState => ({
+export const stateOf = (canvas: CanvasProps, key: string): NodeState => ({
   spot: canvas.spotlight === undefined ? undefined : spotClass(canvas.spotlight, key),
   essential: canvas.spotlight?.essential.has(key) ?? false,
   marks: canvas.marks.get(key),
   trust: canvas.trust?.glyphs.get(key) ?? [],
   steps: canvas.steps ? canvas.highlight.steps.get(key) : undefined,
   selected: canvas.selected === key,
-  forbidRole,
 });
 
 /** A card's accessible name: its title, its kind, and a word for every state it is drawn in. */
-function nodeLabel(node: AtlasNode, card: Card, state: NodeState): string {
-  const { spot, essential, marks, trust, steps, forbidRole } = state;
-  const title = card.lines.join(' ');
+export function nodeLabel(node: AtlasNode, card: Card, state: NodeState): string {
+  const { spot, essential, marks, trust, steps } = state;
+  const title = card.tile?.title ?? card.lines.join(' ');
   return [
     card.owner === undefined ? title : `${card.owner} / ${title}`,
     node.entity.kind,
     node.stub ? 'outside' : undefined,
-    node.parts === undefined ? undefined : partsText(node.parts),
-    forbidRole === undefined ? undefined : FORBID_WORD[forbidRole],
+    ...factsOf(node),
     spot === undefined ? undefined : SPOT_WORD[spot],
     essential ? 'essential' : undefined,
     ...markWords(marks),
@@ -113,41 +86,15 @@ function nodeLabel(node: AtlasNode, card: Card, state: NodeState): string {
     .join(', ');
 }
 
-/**
- * An open container's notches: its title and its controls, cut into the frame's top edge. Each
- * shows the surface outside above the edge and the body below it, unless Spotlight fills it.
- * A notch stays opaque when the container fades, so no edge shows through its title: its body
- * half takes the faded frame's colour, and only its ink fades.
- */
-function notchOf(
-  { body, outer }: Surface,
-  spot: SpotClass | undefined,
-  { faded, frameFaded }: { faded: boolean; frameFaded: boolean },
-): { className: string; style: CSSProperties | undefined } {
-  const ink = faded && '*:opacity-20';
-  if (spot !== undefined && spot !== 'out') {
-    return { className: clsx(SPOT_FILL[spot], ink), style: undefined };
-  }
-  const below = frameFaded
-    ? `color-mix(in oklab, var(${body}) 35%, var(${outer}))`
-    : `var(${body})`;
-  return {
-    className: clsx('bg-(image:--notch) text-ink', ink),
-    style: { '--notch': `linear-gradient(var(${outer}) 50%, ${below} 50%)` } as CSSProperties,
-  };
-}
-
-/** A node's kind icon, title lines and part counts. */
+/** A card's kind icon and its title's lines, under its kind and owner. */
 function NodeFace({
   node,
   card,
   spot,
-  container,
 }: {
   node: AtlasNode;
   card: Card;
   spot: SpotClass | undefined;
-  container: boolean;
 }) {
   const { kind } = node.entity;
   const inverse = spot === 'root' || spot === 'kept';
@@ -155,7 +102,7 @@ function NodeFace({
   const iconTone = spot === undefined ? undefined : ICON_TONE[spot];
   return (
     <>
-      <KindIcon kind={kind} className={clsx('shrink-0', !container && 'mt-0.5', iconTone)} />
+      <KindIcon kind={kind} className={clsx('mt-0.5 shrink-0', iconTone)} />
       <span className="flex min-w-0 flex-1 flex-col">
         {(card.kind !== undefined || card.owner !== undefined) && (
           <span className="t-note row-map truncate">
@@ -177,67 +124,41 @@ function NodeFace({
             {line}
           </span>
         ))}
-        {node.parts !== undefined && (
-          <span className={clsx('t-mono flex items-center gap-2.5 whitespace-nowrap', textTone)}>
-            <span>{partsText(node.parts)}</span>
-            {(node.rolled?.uses ?? 0) > 0 && (
-              <span className="flex items-center gap-[3px]">
-                <ArrowRightIcon size={12} aria-hidden />
-                {node.rolled?.uses}
-              </span>
-            )}
-            {(node.rolled?.forbids ?? 0) > 0 && (
-              <span className={clsx('flex items-center gap-[3px]', !inverse && 'text-forbid')}>
-                <ProhibitIcon size={12} aria-hidden />
-                {node.rolled?.forbids}
-              </span>
-            )}
-          </span>
-        )}
       </span>
     </>
   );
 }
 
-/** The outlines around a node (essential to the spotlight, selected) and its forbidden badge. */
-function NodeOutlines({ placed, state }: { placed: PlacedNode; state: NodeState }) {
-  const container = placed.label !== undefined;
-  /** From the title's box, which these are positioned in, to the whole container's bottom. */
-  const overhang = clickBox(placed).h - placed.box.h;
+/** What a closed container holds and uses, in words. */
+export function Facts({
+  node,
+  tone,
+  className,
+}: {
+  node: AtlasNode;
+  tone: string;
+  className?: string;
+}) {
   return (
-    <>
-      {state.essential && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
-          style={container ? { bottom: overhang - 5 } : undefined}
-        />
-      )}
-      {state.selected && container && (
-        // Around the whole container, its notched title included.
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-0 outline-[1.5px] outline-accent outline-offset-[3px]"
-          style={{ bottom: overhang }}
-        />
-      )}
-      {state.forbidRole === 'forbidden' && !container && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -top-2 -right-2 z-10 flex size-[18px] items-center justify-center border border-forbid bg-forbid-tint text-forbid"
-        >
-          <ProhibitIcon size={11} weight="bold" aria-hidden />
-        </span>
-      )}
-    </>
+    <span className={clsx('t-note flex shrink-0 gap-2.5 whitespace-nowrap', tone, className)}>
+      {factsOf(node).map((fact) => (
+        <span key={fact}>{fact}</span>
+      ))}
+    </span>
   );
 }
 
-/** The tags on a node's edges: its findings' hazard strip, its flow steps, its glyphs. */
-function NodeTags({ state, container }: { state: NodeState; container: boolean }) {
-  const { marks, steps, trust, forbidRole } = state;
+/** What hangs on a card's edges: essential to the spotlight, findings, flow steps, glyphs. */
+function NodeTags({ state }: { state: NodeState }) {
+  const { essential, marks, steps, trust } = state;
   return (
     <>
+      {essential && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
+        />
+      )}
       {marks !== undefined && marks.findings > 0 && (
         <span aria-hidden className="hazard pointer-events-none absolute inset-y-0 left-0 w-1" />
       )}
@@ -249,37 +170,29 @@ function NodeTags({ state, container }: { state: NodeState; container: boolean }
           {steps.join(', ')}
         </span>
       )}
-      {forbidRole !== 'forbidden' && (
-        <Corner
-          marks={marks}
-          trust={trust}
-          place={container ? 'right-[4.5rem] bg-(image:--notch)' : undefined}
-        />
-      )}
+      <Corner marks={marks} trust={trust} />
     </>
   );
 }
 
 /** Opens or closes a container in place, and drills into an open one. */
-function NodeControls({
+export function NodeControls({
   node,
   title,
-  container,
   onToggle,
   onDrill,
 }: {
   node: AtlasNode;
   title: string;
-  container: boolean;
   onToggle: CanvasProps['onToggle'];
   onDrill: CanvasProps['onDrill'];
 }) {
   const open = node.open === true;
   const button = clsx(
     'touch-hit flex w-7 shrink-0 items-center justify-center',
-    container
-      ? 'hover:bg-selection'
-      : clsx('border-l-[1.5px]', LAYER_BORDER[layerOf(node.entity.kind)], 'hover:bg-selection'),
+    'hover:bg-selection',
+    // On a card a rule parts the button from the name.
+    !open && 'border-resting border-l',
     'focus-visible:outline-2 focus-visible:outline-accent',
   );
   const toggleLabel = `${open ? 'Collapse' : 'Expand'} ${title}`;
@@ -316,23 +229,63 @@ function NodeControls({
   );
 }
 
+/** What a node answers to: the pointer over it, and the keyboard on its link. */
+export interface NodeHandlers {
+  hover: {
+    onPointerEnter: (event: PointerEvent) => void;
+    onPointerLeave: (event: PointerEvent) => void;
+  };
+  link: {
+    onKeyDown: (event: KeyboardEvent) => void;
+    onFocus: () => void;
+    onBlur: () => void;
+  };
+}
+
+export interface NodeEvents {
+  onHover: (key: string | undefined) => void;
+  /** A key pressed on a node: an arrow moves the focus to the nearest one that way. */
+  onMove: (event: KeyboardEvent, from: PlacedNode) => void;
+  /** Pans the node that takes the focus into view. */
+  onReveal: (box: Box) => void;
+}
+
+export function handlersOf(
+  placed: PlacedNode,
+  { onHover, onMove, onReveal }: NodeEvents,
+): NodeHandlers {
+  // Hover is a mouse's: a touch screen focuses by tapping (the selection).
+  const hoverWith = (key: string | undefined) => (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') {
+      onHover(key);
+    }
+  };
+  return {
+    hover: { onPointerEnter: hoverWith(placed.key), onPointerLeave: hoverWith(undefined) },
+    link: {
+      onKeyDown: (event) => onMove(event, placed),
+      onFocus: () => {
+        onReveal(clickBox(placed));
+        onHover(placed.key);
+      },
+      onBlur: () => onHover(undefined),
+    },
+  };
+}
+
 /** The link over a node's face. While a spotlight root is being picked, a click picks instead. */
-function NodeLink({
+export function NodeLink({
   node,
   canvas,
   children,
   ...linkProps
-}: {
+}: NodeHandlers['link'] & {
   node: AtlasNode;
   canvas: CanvasProps;
   children: ReactNode;
   className: string;
   title: string;
   'aria-label': string;
-  'aria-current': 'true' | undefined;
-  onFocus: () => void;
-  onBlur: () => void;
-  onKeyDown: (event: KeyboardEvent) => void;
 }) {
   const { ws } = useScope();
   const navigate = useNavigate();
@@ -359,12 +312,10 @@ function NodeLink({
   return (
     <Link
       {...linkProps}
+      aria-current={canvas.selected === key ? 'true' : undefined}
       to="/w/$ws"
       params={{ ws }}
-      search={(prev: unknown) => ({
-        ...atMap(prev as ShellSearch, key),
-        spec: undefined,
-      })}
+      search={(prev: unknown) => atMap(prev as ShellSearch, key)}
       resetScroll={false}
       onClick={onClick}
       // A card drills into its interior on a double click (the map card has the button).
@@ -383,148 +334,58 @@ function NodeLink({
   );
 }
 
+/** A card of a scoped level. */
 export function NodeCard({
   placed,
-  surface,
   node,
   card,
   canvas,
   highlighting,
-  litKeys,
-  forbidRole,
-  onHover,
-  onKeyDown,
-  onFocus,
+  handlers,
 }: {
   placed: PlacedNode;
-  /** An open container's body and the surface around it, as colour variables. */
-  surface: Surface | undefined;
   node: AtlasNode;
   card: Card;
   canvas: CanvasProps;
   highlighting: boolean;
-  litKeys: ReadonlySet<string>;
-  forbidRole: ForbidRole | undefined;
-  onHover: (key: string | undefined) => void;
-  onKeyDown: (event: KeyboardEvent) => void;
-  onFocus: () => void;
+  handlers: NodeHandlers;
 }) {
   const { key } = node;
-  const { kind } = node.entity;
-  const title = card.lines.join(' ');
-  const container = placed.label !== undefined;
-  const box = clickBox(placed);
-  const state = stateOf(canvas, key, forbidRole);
+  const state = stateOf(canvas, key);
   const { spot, selected } = state;
-  const forbidden = forbidRole === 'forbidden';
-  const faded = dim(canvas, key, highlighting, litKeys);
-  const notch =
-    surface === undefined
-      ? undefined
-      : notchOf(surface, spot, {
-          faded: faded !== '',
-          frameFaded: frameDim(canvas, key, highlighting) !== '',
-        });
-
-  const face = <NodeFace node={node} card={card} spot={spot} container={container} />;
-  const tags = <NodeTags state={state} container={container} />;
-  const controls = (
-    <NodeControls
-      node={node}
-      title={title}
-      container={container}
-      onToggle={canvas.onToggle}
-      onDrill={canvas.onDrill}
-    />
-  );
+  const litKeys = canvas.highlight.keys;
   return (
     <div
       className={clsx(
-        'absolute flex items-stretch',
-        !container && [
-          'border-[1.5px]',
-          cardBorder(kind, forbidden, node.stub, spot),
-          cardFill(spot, forbidden, node.stub),
-          faded,
-          selected && 'outline-[1.5px] outline-accent outline-offset-[3px]',
-        ],
+        'absolute flex items-stretch border-[1.5px]',
+        cardBorder(node.entity.kind, node.stub, spot),
+        cardFill(spot, node.stub),
+        dim(canvas, key, highlighting, litKeys),
+        selected && 'outline-[1.5px] outline-accent outline-offset-[3px]',
       )}
-      style={container ? { ...place(box), ...notch?.style } : place(box)}
+      style={place(placed.box)}
       data-atlas-node
       data-lit={litState(highlighting, highlighting && litKeys.has(key))}
-      data-forbid={forbidRole}
       data-spot={spot}
-      // Hover is a mouse's: a touch screen focuses by tapping (the selection).
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') {
-          onHover(key);
-        }
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== 'touch') {
-          onHover(undefined);
-        }
-      }}
+      {...handlers.hover}
     >
-      <NodeOutlines placed={placed} state={state} />
-      {container ? (
-        // An open container's tags hang on its frame's top edge, not on its title's box, and fade
-        // with it.
-        <span
-          aria-hidden
-          className={clsx('pointer-events-none absolute inset-x-0 bottom-0', faded)}
-          style={{ top: box.h / 2 }}
-        >
-          {tags}
-        </span>
-      ) : (
-        tags
-      )}
+      <NodeTags state={state} />
       <NodeLink
+        {...handlers.link}
         node={node}
         canvas={canvas}
-        title={title}
+        title={card.lines.join(' ')}
         aria-label={nodeLabel(node, card, state)}
-        aria-current={selected ? 'true' : undefined}
-        onFocus={() => {
-          onFocus();
-          onHover(key);
-        }}
-        onBlur={() => onHover(undefined)}
-        onKeyDown={onKeyDown}
-        className={clsx(
-          'flex min-w-0 flex-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent',
-          container ? 'items-center pl-2' : 'items-start gap-1.5 px-2.5 py-[3.5px]',
-        )}
+        className="flex min-w-0 flex-1 items-start gap-1.5 px-2.5 py-[3.5px] outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
       >
-        {container ? (
-          <span className={clsx('flex h-5 min-w-0 items-center gap-1.5 px-1.5', notch?.className)}>
-            {face}
-          </span>
-        ) : (
-          face
-        )}
+        <NodeFace node={node} card={card} spot={spot} />
       </NodeLink>
-      {container ? (
-        <span className={clsx('mr-2 flex h-5 self-center', notch?.className)}>{controls}</span>
-      ) : (
-        controls
-      )}
     </div>
   );
 }
 
 /** A card's mark and trust glyphs, tagged on its top edge so they never take a title's room. */
-function Corner({
-  marks,
-  trust,
-  place: placement = 'right-2 bg-ground',
-}: {
-  marks?: NodeMarks;
-  trust: readonly TrustMark[];
-  /** Where the tag sits on the top edge, and what it is cut from. */
-  place?: string;
-}) {
+function Corner({ marks, trust }: { marks?: NodeMarks; trust: readonly TrustMark[] }) {
   const shown =
     trust.length > 0 ||
     (marks !== undefined && (marks.findings > 0 || marks.diff !== undefined || marks.pinned));
@@ -532,12 +393,7 @@ function Corner({
     return null;
   }
   return (
-    <span
-      className={clsx(
-        'pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink',
-        placement,
-      )}
-    >
+    <span className="pointer-events-none absolute -top-2 right-2 z-10 flex h-4 items-center bg-ground px-0.5 text-ink">
       <Glyphs marks={marks} trust={trust} />
     </span>
   );
