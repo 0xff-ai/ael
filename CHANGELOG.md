@@ -65,6 +65,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `Tradeoff.via` renames to `Tradeoff.through` (`EdgeRel::Through`, JSON
+  field `"through"`, CLI `through:` / `**Through:**`, Workbench `Through` label).
+  `Transition.via` stays `via`.
 - **Breaking:** `Invariant` drops the `category` field and `InvariantCategory` leaves the
   ontology. `lint/unverified-invariant` now checks every `Invariant` that lacks both
   `verifiers` and `gaps` in `impl.Bind`, and `security.Bind.sanitizes` accepts any in-scope

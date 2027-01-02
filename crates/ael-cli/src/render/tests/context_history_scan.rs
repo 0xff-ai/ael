@@ -1166,7 +1166,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
                 title = "Cache versus freshness"
                 statement = "Cache records in memory at the cost of explicit invalidation."
                 rationale = "Hot keys dominate traffic."
-                via = [ref.State("cache")]
+                through = [ref.State("cache")]
                 sides = [
                     ael.TradeoffSide {
                         item = ref.Requirement("fast_reads")
@@ -1286,9 +1286,9 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
     assert_md(
         &trd_compact,
         &[
-            "# Tradeoff `tradeoff.cache_vs_freshness` — Cache versus freshness\n\nCache records in memory at the cost of explicit invalidation.\n\n- rationale: Hot keys dominate traffic.\n- via: `state.cache`\n- side `requirement.fast_reads` [improves]: Avoids disk reads.",
+            "# Tradeoff `tradeoff.cache_vs_freshness` — Cache versus freshness\n\nCache records in memory at the cost of explicit invalidation.\n\n- rationale: Hot keys dominate traffic.\n- through: `state.cache`\n- side `requirement.fast_reads` [improves]: Avoids disk reads.",
         ],
-        &["## Rationale", "`rationale`:", "`via`:", "`side`"],
+        &["## Rationale", "`rationale`:", "`through`:", "`side`"],
     );
 
     // Multi-root inspect keeps `# Context: ...` heading and prefixes each root with its kind and `title:`.
@@ -1402,7 +1402,7 @@ fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_se
                 title = "Speed versus freshness"
                 statement = "Cache warm sessions at the cost of explicit invalidation."
                 rationale = "Cold loads are expensive."
-                via = [ref.State("session")]
+                through = [ref.State("session")]
                 sides = [
                     ael.TradeoffSide { item = ref.Requirement("fast"), direction = "improves", explanation = "Avoids cold loads." }
                     ael.TradeoffSide { item = ref.Requirement("fresh"), direction = "degrades", explanation = "Needs invalidation." }
@@ -1438,7 +1438,7 @@ fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_se
             "- written by: `operation.warm_up`",
             "- mediates: `tradeoff.speed_vs_freshness`",
         ],
-        &["incoming reads", "incoming writes", "incoming via"],
+        &["incoming reads", "incoming writes", "incoming through"],
     );
 
     // >3 matched roots collapse the `# Context:` heading instead of listing every key.
@@ -1452,7 +1452,7 @@ fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_se
         "{many_md}"
     );
 
-    // History on a Tradeoff inlines Via/Sides without repeating Statement/Rationale or empty decisions.
+    // History on a Tradeoff inlines Through/Sides without repeating Statement/Rationale or empty decisions.
     let trd_history = render::history::item(
         &engine.history("tradeoff.speed_vs_freshness", 0).unwrap(),
         false,
@@ -1461,7 +1461,7 @@ fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_se
         &trd_history,
         &[
             "- **Kind:** Tradeoff",
-            "- **Via:** `state.session`",
+            "- **Through:** `state.session`",
             "- **Sides:**",
         ],
         &[

@@ -47,7 +47,7 @@ ael.Tradeoff("in_memory_rebuild_vs_incremental_cache") {
     title = "Session reuse versus rebuild cost"
     statement = "Reusing independent session caches saves repeated work but makes fresh and incremental results harder to keep equivalent."
     rationale = "A changed ignore pattern affects both compilation and file selection. A moving Git ref can invalidate a previously correct comparison."
-    via = [ref.State("engine_session")]
+    through = [ref.State("engine_session")]
     sides = [
         ael.TradeoffSide {
             item = ref.Requirement("interactive_queries")

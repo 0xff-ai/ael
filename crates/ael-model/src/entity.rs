@@ -420,7 +420,7 @@ define_entities! {
         spec: TradeoffSpec,
         accessor: as_tradeoff,
         layer: Reasoning,
-        fields: ["via", "sides", "assumes"],
+        fields: ["through", "sides", "assumes"],
     },
     Assumption {
         name: "assumption",
@@ -1463,7 +1463,7 @@ pub struct DecisionSpec {
 pub struct TradeoffSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub via: Vec<SubjectRef>,
+    pub through: Vec<SubjectRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub sides: Vec<TradeoffSide>,
@@ -1958,7 +1958,7 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Assumes, &d.assumes);
             }
             EntityBody::Tradeoff(t) => {
-                push_keys(&mut refs, EdgeRel::Via, &t.via);
+                push_keys(&mut refs, EdgeRel::Through, &t.through);
                 for side in &t.sides {
                     refs.push((EdgeRel::Sides, side.item.key()));
                 }

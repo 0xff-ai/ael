@@ -13,7 +13,7 @@ export const BEAM_WIDTH = 640;
 
 /** The tradeoff fields the beam draws (`assumes` is not among them). */
 export const TRADEOFF_BEAM_FIELDS = [
-  'via',
+  'through',
   'sides',
 ] as const satisfies readonly (keyof TradeoffSpec)[];
 
@@ -112,8 +112,8 @@ export function layoutTradeoffBeam(
   if (tradeoff.rationale !== undefined) {
     rows.push({ label: 'Rationale', text: tradeoff.rationale });
   }
-  if ((tradeoff.via ?? []).length > 0) {
-    rows.push({ label: 'Via', refs: tradeoff.via ?? [] });
+  if ((tradeoff.through ?? []).length > 0) {
+    rows.push({ label: 'Through', refs: tradeoff.through ?? [] });
   }
   if ((tradeoff.citing_decisions ?? []).length > 0) {
     rows.push({ label: 'Cited by', refs: tradeoff.citing_decisions ?? [] });

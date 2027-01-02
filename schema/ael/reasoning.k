@@ -47,7 +47,7 @@ schema Tradeoff[_id: str](Entity):
     """
     id = _id
     kind: "tradeoff" = "tradeoff"
-    via?: [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef] # Architecture or behavior entities mediating this tension.
+    through?: [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef] # Architecture or behavior entities mediating this tension.
     sides: [TradeoffSide] # At least two distinct commitments with at least one `improves` and one `degrades`.
     assumes?: [AssumptionRef] # Unverified `Assumption`s under which this tradeoff holds.
 

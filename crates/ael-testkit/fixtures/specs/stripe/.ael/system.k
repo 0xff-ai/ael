@@ -330,7 +330,7 @@ ael.Tradeoff("recovery_point_durability_vs_confirm_latency") {
     title = "Recovery point durability vs confirm latency"
     statement = "Persisting synchronous recovery points before and after external card_network RPCs trades critical-path confirmation latency for crash-safe idempotency."
     rationale = "Double-charging or losing ledger consistency on mid-flight crashes is far costlier than additional local DB recovery-point writes."
-    via = [
+    through = [
         ref.Operation("confirm_payment_intent")
         ref.State("idempotency_store")
     ]

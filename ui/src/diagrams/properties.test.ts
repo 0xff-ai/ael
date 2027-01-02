@@ -233,7 +233,7 @@ describe('Hegel properties: diagram layouts', () => {
         sides.push({ direction, item, explanation });
       }
       const hasRationale = tc.draw(gs.booleans());
-      const hasVia = tc.draw(gs.booleans());
+      const hasThrough = tc.draw(gs.booleans());
       const hasCiting = tc.draw(gs.booleans());
       const tradeoff: ParsedTradeoff = {
         key: { kind: 'tradeoff', id: 't0' },
@@ -241,7 +241,7 @@ describe('Hegel properties: diagram layouts', () => {
         statement: 'Statement',
         sides,
         ...(hasRationale && { rationale: tc.draw(shortTextGen) }),
-        ...(hasVia && { via: tc.draw(gs.arrays(compRefGen, { minSize: 1, maxSize: 3 })) }),
+        ...(hasThrough && { through: tc.draw(gs.arrays(compRefGen, { minSize: 1, maxSize: 3 })) }),
         ...(hasCiting && {
           citing_decisions: tc.draw(gs.arrays(decisionRefGen, { minSize: 1, maxSize: 2 })),
         }),

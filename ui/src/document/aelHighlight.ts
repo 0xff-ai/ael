@@ -292,6 +292,7 @@ export function tokenizeAel(code: string): ThemedToken[][] {
 const STRUCTURAL_WRAP_MIN = 88;
 const CLAUSE_FIELDS = new Set([
   'via',
+  'through',
   'condition',
   'purpose',
   'per',
