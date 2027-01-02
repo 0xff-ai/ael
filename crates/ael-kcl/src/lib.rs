@@ -8,6 +8,7 @@ mod discovery;
 mod edge_args;
 mod isolation;
 mod layout;
+mod migration_hints;
 mod phases;
 mod references;
 mod schema_doc;

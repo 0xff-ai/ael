@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use crate::KclError;
 use crate::anchors::{add_missing_blocks, instrument_program};
-use crate::binds::{BindIndex, DecodedBinds, EvaluatedBind};
+use crate::binds::{BindIndex, DecodedBinds, EvaluatedBind, unused_bind_variables};
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
     ContextKind, DiscoveredChange, DiscoveredContext, RegimeField, SchemaHierarchy,
@@ -411,6 +411,15 @@ impl WorkspaceLayout {
         // Pass 2: Evaluate live entity directories (excluding `.gen/**`, `ext/**`, `changes/**`).
         let mut bundle =
             prepared.evaluate_live(&entity_by_loc, &mut failed_live_dirs, &mut diagnostics)?;
+
+        diagnostics.extend(unused_bind_variables(
+            &live_and_ext.modules,
+            &prepared.layout.ael_dir,
+            &prepared.layout.ext_files,
+            &failed_files,
+            &failed_live_dirs,
+            &hierarchy,
+        ));
 
         let unknown_loc = SourceLoc {
             file: prepared.layout.ael_dir.clone(),
@@ -1335,23 +1344,26 @@ fn extract_kcl_diag_loc(
 }
 
 fn extract_kcl_diag_message(kcl_diag: &KclDiagnostic, fallback_msg: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
     for msg in &kcl_diag.messages {
         let trimmed = msg.message.trim();
-        if trimmed.is_empty() || parts.contains(&trimmed) {
+        if trimmed.is_empty() {
             continue;
         }
-        parts.push(trimmed);
+        let rewritten = crate::migration_hints::apply(&name_private_blocks(trimmed));
+        if !parts.contains(&rewritten) {
+            parts.push(rewritten);
+        }
     }
     if parts.len() > 1 {
-        parts.retain(|p| *p != "Instance check failed");
+        parts.retain(|p| p != "Instance check failed");
     }
-    let message = if parts.is_empty() {
-        clean_fallback_kcl_message(fallback_msg)
+    if parts.is_empty() {
+        let cleaned = clean_fallback_kcl_message(fallback_msg);
+        crate::migration_hints::apply(&name_private_blocks(&cleaned))
     } else {
         parts.join(": ")
-    };
-    name_private_blocks(&message)
+    }
 }
 
 /// Replaces the name of a private block schema with the field that authors write.
