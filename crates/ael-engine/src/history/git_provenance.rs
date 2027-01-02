@@ -76,7 +76,7 @@ impl Snapshot {
             };
             // Older revisions bind an entity in a block of its own: `impl.Bind(<ref>) {...}`.
             let binding = schema == "impl.Bind";
-            let class = schema.rsplit('.').next().unwrap();
+            let class = schema.rsplit_once('.').map_or(schema, |(_, tail)| tail);
             if !binding
                 && EntityKind::from_schema_name(schema) != Some(kind)
                 && !subtype.is_some_and(|s| class.eq_ignore_ascii_case(s))

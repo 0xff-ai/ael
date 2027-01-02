@@ -361,7 +361,7 @@ fn match_symbol_precision(
     }
     let (mention, precise) = if decl.kind() == SymbolKind::Method {
         let (parent, _) = decl.qualified.rsplit_once("::")?;
-        let leaf = parent.rsplit("::").next().unwrap();
+        let leaf = parent.rsplit_once("::").map_or(parent, |(_, tail)| tail);
         let mention = names.map_or_else(
             || imp.import_mentions(leaf),
             |names| ImportMention {

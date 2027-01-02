@@ -19,7 +19,10 @@ use crate::state_dir::{create_dir, delete_unused_files, state_dir, unused_for};
 const DAY: Duration = Duration::from_hours(24);
 
 /// Return the workspace stored for `spec`, or compile it and store the result.
-pub(crate) fn load(spec: &SpecTree) -> Result<Workspace> {
+pub(crate) fn load(spec: &SpecTree, use_cache: bool) -> Result<Workspace> {
+    if !use_cache {
+        return spec.compile();
+    }
     let path = entry_path(spec.compile_id()?).ok();
     if let Some(workspace) = path.as_deref().and_then(read) {
         return Ok(workspace);
@@ -31,7 +34,7 @@ pub(crate) fn load(spec: &SpecTree) -> Result<Workspace> {
     Ok(workspace)
 }
 
-fn entry_path(id: ObjectId) -> Result<PathBuf> {
+pub(crate) fn entry_path(id: ObjectId) -> Result<PathBuf> {
     Ok(state_dir()?.join(format!("cache/{}-{id}", ael_kcl::COMPILER_HASH)))
 }
 

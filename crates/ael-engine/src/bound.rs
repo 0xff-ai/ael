@@ -1267,7 +1267,9 @@ impl<'a> BoundWorkspace<'a> {
                 continue;
             }
             for pattern in self.graph.owned_globs(key) {
-                let literal = pattern.split(['*', '?', '[', '{', '\\']).next().unwrap();
+                let literal = pattern
+                    .split_once(['*', '?', '[', '{', '\\'])
+                    .map_or(pattern, |(lit, _)| lit);
                 if literal.starts_with(&prefix)
                     || (literal != pattern && prefix.starts_with(literal))
                 {

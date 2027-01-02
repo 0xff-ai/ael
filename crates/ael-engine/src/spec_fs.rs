@@ -34,8 +34,12 @@ pub(crate) struct UnmigratedLegacyLock;
 #[error(
     "unsupported pinfile scheme {scheme} in `{PINS_REL_PATH}` (this version of ael supports schemes 1..=2); upgrade ael or migrate the pinfile"
 )]
-pub(crate) struct UnsupportedPinScheme {
+struct UnsupportedPinScheme {
     scheme: u32,
+}
+
+pub(crate) fn is_unsupported_pin_scheme(err: &anyhow::Error) -> bool {
+    err.is::<UnsupportedPinScheme>()
 }
 
 /// Only syntactically corrupt JSON is recoverable. A well-formed document

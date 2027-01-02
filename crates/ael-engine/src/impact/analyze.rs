@@ -695,8 +695,11 @@ impl RawFileChange {
                 .zip(after_used)
                 .filter_map(|(span, used)| (!used).then_some(span))
                 .collect();
-            if before_rem.len() == 1 && after_rem.len() == 1 {
-                pairs.push((before_rem.pop().unwrap(), after_rem.pop().unwrap()));
+            if before_rem.len() == 1
+                && after_rem.len() == 1
+                && let (Some(old), Some(new)) = (before_rem.pop(), after_rem.pop())
+            {
+                pairs.push((old, new));
             }
             let ambiguous = !before_rem.is_empty() && !after_rem.is_empty();
             for (old, new) in pairs {

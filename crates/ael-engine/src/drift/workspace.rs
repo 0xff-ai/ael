@@ -724,7 +724,7 @@ impl<'a> BoundWorkspace<'a> {
             if self.repo_root().is_some()
                 && !pins
                     .as_ref()
-                    .is_err_and(anyhow::Error::is::<crate::spec_fs::UnsupportedPinScheme>)
+                    .is_err_and(crate::spec_fs::is_unsupported_pin_scheme)
             {
                 match self.check_base_code_drift(
                     base,

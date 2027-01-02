@@ -59,7 +59,7 @@ impl GitRev {
 
     #[must_use]
     pub fn head() -> Self {
-        Self::parse("HEAD").unwrap()
+        Self::parse("HEAD").expect("HEAD is a valid revision")
     }
 
     #[must_use]
@@ -68,7 +68,7 @@ impl GitRev {
     }
 
     pub(crate) fn from_resolved_oid(oid: String) -> Self {
-        Self(RevisionName::try_new(oid).unwrap())
+        Self(RevisionName::try_new(oid).expect("hex OID is a valid revision"))
     }
 }
 
@@ -1518,7 +1518,7 @@ impl<'a> GitRepo<'a> {
     }
 
     /// Compile the `.ael/` committed at `rev`.
-    pub(crate) fn compile_revision_str(&self, rev: &str) -> Result<Workspace> {
+    pub(crate) fn compile_revision_str(&self, rev: &str, compile_cache: bool) -> Result<Workspace> {
         let repo = self.open_repo()?;
         let Some(ael_tree) = self.ael_tree(&repo, rev)? else {
             return Ok(Workspace::default());
@@ -1527,7 +1527,7 @@ impl<'a> GitRepo<'a> {
         let spec = SpecTree::read_commit(&repo, &ael_tree)?;
 
         // An `.ael/` with no authored `.k` file has no model, the same as no `.ael/` at all.
-        match compile_cache::load(&spec) {
+        match compile_cache::load(&spec, compile_cache) {
             Err(err) if is_empty_workspace(&err) => Ok(Workspace::default()),
             Err(err) => Err(anyhow::Error::new(RevisionCompileError(err))),
             Ok(workspace) => Ok(workspace),
