@@ -10,7 +10,7 @@ use serde_with::{DefaultOnNull, DeserializeFromStr, DisplayFromStr, SerializeDis
 
 use crate::context::WorkspaceContext;
 use crate::diagnostics::{Diagnostic, Severity, SourceLoc};
-use crate::entity::{EntityKey, PackId};
+use crate::entity::{ChangeMotivation, DeprecateTarget, EntityKey, PackId};
 use crate::graph::Graph;
 use crate::rule::Rule;
 
@@ -117,10 +117,10 @@ pub struct Change {
     pub base: String,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub motivated_by: Vec<EntityKey>,
+    pub motivated_by: Vec<ChangeMotivation>,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub deprecates: Vec<EntityKey>,
+    pub deprecates: Vec<DeprecateTarget>,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub waivers: Vec<Waiver>,

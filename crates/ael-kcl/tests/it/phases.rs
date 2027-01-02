@@ -181,7 +181,9 @@ fn a_phase_reference_is_not_an_entity_reference() {
     let errors = schema_errors(&workspace);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
-        errors[0].1.contains("expected [Ref], got [PhaseRef]"),
+        errors[0].1.contains(
+            "expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef], got [PhaseRef]"
+        ),
         "{errors:?}"
     );
 }

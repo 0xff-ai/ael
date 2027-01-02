@@ -48,9 +48,19 @@ impl Change {
         let mut diagnostics = Vec::new();
         let declaration = &self.locs.declaration;
 
+        let motivated: Vec<EntityKey> = self
+            .motivated_by
+            .iter()
+            .map(crate::entity::ChangeMotivation::key)
+            .collect();
+        let deprecated: Vec<EntityKey> = self
+            .deprecates
+            .iter()
+            .map(crate::entity::DeprecateTarget::key)
+            .collect();
         for (field, targets, locs) in [
-            ("motivated_by", &self.motivated_by, &self.locs.motivated_by),
-            ("deprecates", &self.deprecates, &self.locs.deprecates),
+            ("motivated_by", &motivated, &self.locs.motivated_by),
+            ("deprecates", &deprecated, &self.locs.deprecates),
         ] {
             for target in targets {
                 if !graph.entities.contains_key(target) {
@@ -123,9 +133,10 @@ impl Change {
         let mut diagnostics = Vec::new();
 
         let renames = live.renames_to(base);
-        for deprecated_key in &self.deprecates {
-            let base_dst = renames.get(deprecated_key).unwrap_or(deprecated_key);
-            for edge in live.incoming(deprecated_key) {
+        for deprecated in &self.deprecates {
+            let deprecated_key = deprecated.key();
+            let base_dst = renames.get(&deprecated_key).unwrap_or(&deprecated_key);
+            for edge in live.incoming(&deprecated_key) {
                 // Negative prohibitions and governance/scoping annotations are not callers.
                 if matches!(
                     edge.rel,
@@ -148,7 +159,7 @@ impl Change {
                         .entities
                         .get(&edge.src)
                         .and_then(|e| e.loc.clone())
-                        .or_else(|| self.locs.deprecates.get(deprecated_key).cloned())
+                        .or_else(|| self.locs.deprecates.get(&deprecated_key).cloned())
                         .or_else(|| self.locs.declaration.clone());
                     diagnostics.push(
                         Diagnostic::new(

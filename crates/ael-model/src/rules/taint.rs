@@ -366,19 +366,6 @@ impl<'a> TaintSolver<'a> {
                     Taint::Clean
                 }
             }
-            StepTarget::Component(cmp_ref) => {
-                let cmp_key = cmp_ref.key();
-                if !self.graph.entities.contains_key(&cmp_key) {
-                    return in_taint;
-                }
-                if in_taint.is_tainted()
-                    || self.graph.component_privilege(&cmp_key) == Privilege::Untrusted
-                {
-                    Taint::Tainted
-                } else {
-                    Taint::Clean
-                }
-            }
             StepTarget::Extern(ext_ref) => {
                 let ext_key = ext_ref.key();
                 if !self.graph.entities.contains_key(&ext_key) {
@@ -420,14 +407,6 @@ impl<'a> TaintSolver<'a> {
                         integrity,
                     },
                 )
-            }
-            StepTarget::Component(cmp_ref) => {
-                let cmp_key = cmp_ref.key();
-                if !self.graph.entities.contains_key(&cmp_key) {
-                    return None;
-                }
-                (self.graph.component_privilege(&cmp_key) == Privilege::Privileged)
-                    .then_some(FlowViolation::PrivilegedSink(cmp_key))
             }
             StepTarget::Extern(ext_ref) => {
                 let ext_key = ext_ref.key();

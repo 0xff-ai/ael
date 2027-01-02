@@ -89,7 +89,7 @@ ael.Extern("kafka") { title = "Kafka", statement = "Streams events." }
 ext.Vendor("gcs") { title = "GCS", statement = "Stores blobs.", replaced_by = ref.Extern("s3") }
 ael.Flow("sync") {
     title = "Sync", statement = "Copies objects."
-    steps = [ael.Step {run = ref.Component("api")}, ael.Step {run = ref.Extern("etcd")}, ael.Step { run = ref.Extern("s3"), action = "Stores the copy." }]
+    steps = [ael.Step {action = "Handles incoming sync."}, ael.Step {run = ref.Extern("etcd")}, ael.Step { run = ref.Extern("s3"), action = "Stores the copy." }]
 }
 ael.Invariant("stored") {
     title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Extern("etcd"), ref.Component("api")]

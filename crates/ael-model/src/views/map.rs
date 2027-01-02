@@ -215,7 +215,8 @@ impl MapReport {
                 EntityBody::Invariant(spec) => {
                     if !(spec.scope.is_empty()
                         || spec.scope.len() >= 2
-                        || (roots.len() == 1 && spec.scope.contains(&roots[0].key)))
+                        || (roots.len() == 1
+                            && spec.scope.iter().any(|target| target == &roots[0].key)))
                     {
                         map.local_invariants += 1;
                     } else {
@@ -262,7 +263,7 @@ impl MapComponent {
 }
 
 impl MapRule {
-    fn from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
+    fn from_entity(entity: &Entity, category: &str, scope: &[crate::SubjectRef]) -> Self {
         Self {
             entity: entity.key.to_string(),
             category: category.to_owned(),
@@ -275,12 +276,9 @@ impl MapRule {
                 .unwrap_or_default(),
             scope: scope
                 .iter()
-                .map(|key| {
-                    if key.kind == EntityKind::Component {
-                        key.id.to_string()
-                    } else {
-                        key.to_string()
-                    }
+                .map(|target| match target {
+                    crate::SubjectRef::Component(cmp) => cmp.key().id.to_string(),
+                    other => other.to_string(),
                 })
                 .collect(),
         }
@@ -305,8 +303,12 @@ fn order_components(components: &mut [MapComponent]) {
     });
 }
 
-fn compact_scope<'a>(scope: &'a [EntityKey], roots: &[&Entity]) -> &'a [EntityKey] {
-    if scope.len() == roots.len() && roots.iter().all(|root| scope.contains(&root.key)) {
+fn compact_scope<'a>(scope: &'a [crate::SubjectRef], roots: &[&Entity]) -> &'a [crate::SubjectRef] {
+    if scope.len() == roots.len()
+        && roots
+            .iter()
+            .all(|root| scope.iter().any(|target| target == &root.key))
+    {
         &[]
     } else {
         scope

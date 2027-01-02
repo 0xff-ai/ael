@@ -12,7 +12,7 @@ mod transition;
 use std::collections::BTreeSet;
 
 use crate::diagnostics::Diagnostic;
-use crate::entity::{Entity, EntityBody, EntityKey, EntityKind, InvariantSpec, PackId};
+use crate::entity::{Entity, EntityBody, EntityKey, EntityKind, InvariantSpec, PackId, SubjectRef};
 use crate::graph::{EdgeRel, Graph};
 use crate::rule::Rule;
 
@@ -50,7 +50,7 @@ impl FlowTraversal {
             .flatten()
             {
                 match target.kind {
-                    EntityKind::Operation | EntityKind::Component | EntityKind::Extern => {
+                    EntityKind::Operation | EntityKind::Extern => {
                         self.targets.push(target);
                     }
                     EntityKind::Flow => self.visit(graph, &target),
@@ -117,7 +117,7 @@ impl<'a> RuleRunner<'a> {
 /// Precomputed scope membership index for a single `Invariant`, avoiding repeated component
 /// subtree collection across multiple enforcers or expanded `Flow` steps.
 pub(crate) struct InvariantScope<'a> {
-    scope_targets: &'a [EntityKey],
+    scope_targets: &'a [SubjectRef],
     scoped_component_subtrees: BTreeSet<EntityKey>,
 }
 
@@ -129,14 +129,21 @@ impl<'a> InvariantScope<'a> {
         }
         let mut scoped_component_subtrees = BTreeSet::new();
         for target in &inv.scope {
-            if target.kind == EntityKind::Component && graph.entities.contains_key(target) {
-                scoped_component_subtrees.extend(graph.component_subtree(target));
+            if let SubjectRef::Component(cmp) = target {
+                let key = cmp.key();
+                if graph.entities.contains_key(&key) {
+                    scoped_component_subtrees.extend(graph.component_subtree(&key));
+                }
             }
         }
         Some(Self {
             scope_targets: &inv.scope,
             scoped_component_subtrees,
         })
+    }
+
+    fn contains_target(&self, key: &EntityKey) -> bool {
+        self.scope_targets.iter().any(|target| target == key)
     }
 
     /// True iff `enforcer` counts as in scope for `arch/invariant-coverage` and `security/taint`.
@@ -149,10 +156,10 @@ impl<'a> InvariantScope<'a> {
     /// - an interface implemented by a component in a scoped subtree, or exposing an operation
     ///   that is a scope target, belongs to a scoped subtree, or reads or writes a scoped state;
     /// - an operation that reads or writes a scoped state, or is exposed on a scoped interface;
-    /// - a flow with an in-scope operation or component among its expanded steps.
+    /// - a flow with an in-scope operation or extern among its expanded steps.
     #[must_use]
     pub(crate) fn contains_enforcer(&self, graph: &Graph, enforcer: &EntityKey) -> bool {
-        if self.scope_targets.contains(enforcer) {
+        if self.contains_target(enforcer) {
             return true;
         }
 
@@ -172,22 +179,21 @@ impl<'a> InvariantScope<'a> {
                 if cmp
                     .implements
                     .iter()
-                    .any(|iface| self.scope_targets.contains(&iface.key()))
+                    .any(|iface| self.contains_target(&iface.key()))
                 {
                     return true;
                 }
-                let has_owned_scope_target = self
-                    .scope_targets
-                    .iter()
-                    .any(|target| matches!(target.kind, EntityKind::State | EntityKind::Operation));
+                let has_owned_scope_target = self.scope_targets.iter().any(|target| {
+                    matches!(target, SubjectRef::State(_) | SubjectRef::Operation(_))
+                });
                 if !has_owned_scope_target {
                     return false;
                 }
                 let enforcer_subtree = graph.component_subtree(enforcer);
                 self.scope_targets.iter().any(|target| {
-                    matches!(target.kind, EntityKind::State | EntityKind::Operation)
+                    matches!(target, SubjectRef::State(_) | SubjectRef::Operation(_))
                         && graph
-                            .owning_component(target)
+                            .owning_component(&target.key())
                             .is_some_and(|owner| enforcer_subtree.contains(&owner))
                 })
             }
@@ -196,14 +202,14 @@ impl<'a> InvariantScope<'a> {
                     e.rel == EdgeRel::Implements
                         && ((e.src.kind == EntityKind::Component
                             && self.scoped_component_subtrees.contains(&e.src))
-                            || self.scope_targets.contains(&e.src))
+                            || self.contains_target(&e.src))
                 }) {
                     return true;
                 }
                 graph.incoming(enforcer).iter().any(|e| {
                     e.rel == EdgeRel::ExposedOn
                         && e.src.kind == EntityKind::Operation
-                        && (self.scope_targets.contains(&e.src)
+                        && (self.contains_target(&e.src)
                             || graph
                                 .owning_component(&e.src)
                                 .is_some_and(|cmp| self.scoped_component_subtrees.contains(&cmp))
@@ -215,7 +221,7 @@ impl<'a> InvariantScope<'a> {
                                     op.reads
                                         .iter()
                                         .chain(op.writes.iter())
-                                        .any(|st| self.scope_targets.contains(&st.key()))
+                                        .any(|st| self.contains_target(&st.key()))
                                 }))
                 })
             }
@@ -223,11 +229,11 @@ impl<'a> InvariantScope<'a> {
                 op.reads
                     .iter()
                     .chain(op.writes.iter())
-                    .any(|st| self.scope_targets.contains(&st.key()))
+                    .any(|st| self.contains_target(&st.key()))
                     || op
                         .exposed_on
                         .as_ref()
-                        .is_some_and(|iface| self.scope_targets.contains(&iface.key()))
+                        .is_some_and(|iface| self.contains_target(&iface.key()))
             }
             EntityBody::Flow(_) => FlowTraversal::from_flow(graph, enforcer)
                 .targets

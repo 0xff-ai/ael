@@ -314,10 +314,10 @@ impl HistoryScope<'_> {
         let is_target = |key: &EntityKey| self.targets().any(|target| target == key);
         for chg in &self.workspace.active_changes {
             let mut relations = BTreeSet::new();
-            if chg.deprecates.iter().any(is_target) {
+            if chg.deprecates.iter().any(|k| is_target(&k.key())) {
                 relations.insert(ChangeRelation::Deprecated);
             }
-            if chg.motivated_by.iter().any(is_target) {
+            if chg.motivated_by.iter().any(|k| is_target(&k.key())) {
                 relations.insert(ChangeRelation::MotivatedBy);
             }
             if chg.waivers.iter().any(|w| w.scope.iter().any(is_target)) {

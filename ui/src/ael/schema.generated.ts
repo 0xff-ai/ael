@@ -513,6 +513,51 @@ export const BuildUnit = z.strictObject({
 });
 export type BuildUnit = z.infer<typeof BuildUnit>;
 
+export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
+export type ComponentRef = z.infer<typeof ComponentRef>;
+
+export const ExternRef = z.strictObject({ id: EntityId, kind: z.literal('extern') });
+export type ExternRef = z.infer<typeof ExternRef>;
+
+export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('interface') });
+export type InterfaceRef = z.infer<typeof InterfaceRef>;
+
+export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
+export type StateRef = z.infer<typeof StateRef>;
+
+export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
+export type OperationRef = z.infer<typeof OperationRef>;
+
+export const DeprecateTarget = z.union([
+  ComponentRef,
+  ExternRef,
+  InterfaceRef,
+  StateRef,
+  OperationRef,
+]);
+export type DeprecateTarget = z.infer<typeof DeprecateTarget>;
+
+export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
+export type RequirementRef = z.infer<typeof RequirementRef>;
+
+export const InvariantRef = z.strictObject({ id: EntityId, kind: z.literal('invariant') });
+export type InvariantRef = z.infer<typeof InvariantRef>;
+
+export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decision') });
+export type DecisionRef = z.infer<typeof DecisionRef>;
+
+export const TradeoffRef = z.strictObject({ id: EntityId, kind: z.literal('tradeoff') });
+export type TradeoffRef = z.infer<typeof TradeoffRef>;
+
+export const ChangeMotivation = z.union([
+  RequirementRef,
+  InvariantRef,
+  DecisionRef,
+  TradeoffRef,
+  AssumptionRef,
+]);
+export type ChangeMotivation = z.infer<typeof ChangeMotivation>;
+
 export const WaiverRule = z.string();
 export type WaiverRule = z.infer<typeof WaiverRule>;
 
@@ -525,10 +570,10 @@ export type Waiver = z.infer<typeof Waiver>;
 
 export const Change = z.strictObject({
   base: z.string(),
-  deprecates: z.array(EntityKey),
+  deprecates: z.array(DeprecateTarget),
   description: z.string().optional(),
   id: z.string(),
-  motivated_by: z.array(EntityKey),
+  motivated_by: z.array(ChangeMotivation),
   rationale: z.string(),
   statement: z.string(),
   title: z.string(),
@@ -781,15 +826,6 @@ export const ComponentCycle = z.strictObject({
 });
 export type ComponentCycle = z.infer<typeof ComponentCycle>;
 
-export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
-export type RequirementRef = z.infer<typeof RequirementRef>;
-
-export const InvariantRef = z.strictObject({ id: EntityId, kind: z.literal('invariant') });
-export type InvariantRef = z.infer<typeof InvariantRef>;
-
-export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decision') });
-export type DecisionRef = z.infer<typeof DecisionRef>;
-
 export const ComponentForbid = z.union([
   z.strictObject({
     id: EntityId,
@@ -825,12 +861,6 @@ export const ComponentLocation = z.strictObject({
 });
 export type ComponentLocation = z.infer<typeof ComponentLocation>;
 
-export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
-export type ComponentRef = z.infer<typeof ComponentRef>;
-
-export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('interface') });
-export type InterfaceRef = z.infer<typeof InterfaceRef>;
-
 export const ComponentSpec = z.strictObject({
   forbids: z.array(ComponentForbid).optional(),
   implements: z.array(InterfaceRef).optional(),
@@ -863,11 +893,24 @@ export type InvariantCategory = z.infer<typeof InvariantCategory>;
 export const Regime = safeRecord(z.array(z.string()).refine(uniqueItems, 'Expected unique items'));
 export type Regime = z.infer<typeof Regime>;
 
+export const FlowRef = z.strictObject({ id: EntityId, kind: z.literal('flow') });
+export type FlowRef = z.infer<typeof FlowRef>;
+
+export const SubjectRef = z.union([
+  ComponentRef,
+  ExternRef,
+  InterfaceRef,
+  StateRef,
+  OperationRef,
+  FlowRef,
+]);
+export type SubjectRef = z.infer<typeof SubjectRef>;
+
 export const InvariantSpec = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
   category: InvariantCategory,
   holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
-  scope: z.array(EntityKey).optional(),
+  scope: z.array(SubjectRef).optional(),
 });
 export type InvariantSpec = z.infer<typeof InvariantSpec>;
 
@@ -887,6 +930,9 @@ export type InterfaceSpec = z.infer<typeof InterfaceSpec>;
 export const StateAccess = z.enum(['owner_only', 'shared_read', 'shared_write']);
 export type StateAccess = z.infer<typeof StateAccess>;
 
+export const DerivedFromTarget = z.union([StateRef, ExternRef]);
+export type DerivedFromTarget = z.infer<typeof DerivedFromTarget>;
+
 export const StateGuarantees = z.strictObject({
   durability: z.string(),
   freshness: z.string().optional(),
@@ -900,9 +946,6 @@ export type Phase = z.infer<typeof Phase>;
 export const PhaseRef = z.strictObject({ name: z.string() });
 export type PhaseRef = z.infer<typeof PhaseRef>;
 
-export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
-export type OperationRef = z.infer<typeof OperationRef>;
-
 export const Transition = z.strictObject({
   condition: z.string().optional(),
   from: PhaseRef,
@@ -913,7 +956,7 @@ export type Transition = z.infer<typeof Transition>;
 
 export const StateSpec = z.strictObject({
   access: StateAccess,
-  derived_from: z.strictObject({ id: EntityId, kind: z.literal('state') }).optional(),
+  derived_from: z.array(DerivedFromTarget).optional(),
   guarantees: StateGuarantees,
   owner: ComponentRef,
   phases: z.array(Phase).optional(),
@@ -921,9 +964,6 @@ export const StateSpec = z.strictObject({
   transitions: z.array(Transition).optional(),
 });
 export type StateSpec = z.infer<typeof StateSpec>;
-
-export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
-export type StateRef = z.infer<typeof StateRef>;
 
 export const OperationSpec = z.strictObject({
   calls: z.array(OperationRef).optional(),
@@ -939,16 +979,13 @@ export const OperationSpec = z.strictObject({
 });
 export type OperationSpec = z.infer<typeof OperationSpec>;
 
-export const FlowRef = z.strictObject({ id: EntityId, kind: z.literal('flow') });
-export type FlowRef = z.infer<typeof FlowRef>;
-
-export const ExternRef = z.strictObject({ id: EntityId, kind: z.literal('extern') });
-export type ExternRef = z.infer<typeof ExternRef>;
+export const RecoveryTarget = z.union([StateRef, ComponentRef]);
+export type RecoveryTarget = z.infer<typeof RecoveryTarget>;
 
 export const Step = z.strictObject({
   action: z.string().optional(),
   on_error: z.union([OperationRef, FlowRef]).optional(),
-  run: z.union([OperationRef, FlowRef, ComponentRef, ExternRef]).optional(),
+  run: z.union([OperationRef, FlowRef, ExternRef]).optional(),
 });
 export type Step = z.infer<typeof Step>;
 
@@ -961,17 +998,20 @@ export type FlowTrigger = z.infer<typeof FlowTrigger>;
 
 export const FlowSpec = z.strictObject({
   preserves: z.array(InvariantRef).optional(),
-  recovers: z.array(EntityKey).optional(),
+  recovers: z.array(RecoveryTarget).optional(),
   satisfies: z.array(RequirementRef).optional(),
   steps: z.array(Step).optional(),
   triggered_by: z.array(FlowTrigger).optional(),
 });
 export type FlowSpec = z.infer<typeof FlowSpec>;
 
+export const DecisionMotivation = z.union([RequirementRef, InvariantRef, TradeoffRef]);
+export type DecisionMotivation = z.infer<typeof DecisionMotivation>;
+
 export const DecisionSpec = z.strictObject({
-  affects: z.array(EntityKey).optional(),
+  affects: z.array(SubjectRef).optional(),
   assumes: z.array(AssumptionRef).optional(),
-  motivated_by: z.array(EntityKey).optional(),
+  motivated_by: z.array(DecisionMotivation).optional(),
   rejected_alternatives: safeRecord(z.string()).optional(),
 });
 export type DecisionSpec = z.infer<typeof DecisionSpec>;
@@ -992,7 +1032,7 @@ export type TradeoffSide = z.infer<typeof TradeoffSide>;
 export const TradeoffSpec = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
   sides: z.array(TradeoffSide).optional(),
-  via: z.array(EntityKey).optional(),
+  via: z.array(SubjectRef).optional(),
 });
 export type TradeoffSpec = z.infer<typeof TradeoffSpec>;
 
@@ -1111,7 +1151,7 @@ export const ParsedTradeoff = z.strictObject({
   sides: z.array(TradeoffSide).optional(),
   statement: z.string(),
   title: z.string(),
-  via: z.array(EntityKey).optional(),
+  via: z.array(SubjectRef).optional(),
 });
 export type ParsedTradeoff = z.infer<typeof ParsedTradeoff>;
 

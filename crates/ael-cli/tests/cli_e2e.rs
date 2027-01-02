@@ -5981,7 +5981,8 @@ fn vet_scopes_claims_before_grouping_and_handles_componentless_entities() {
                     }
                 ]
             }
-            ael.Invariant("i") { title = "I", statement = "I.", scope = [ref.Requirement("r")] }
+            ael.Extern("ext") { title = "Ext", statement = "Ext." }
+            ael.Invariant("i") { title = "I", statement = "I.", scope = [ref.Extern("ext")] }
         "#,
     );
     let draft = report(&["vet", "--json"]);
@@ -6038,7 +6039,7 @@ ael.State("source") { owner = ref.Component("fixture"), title = "Source", statem
 ael.State("derived") {
     owner = ref.Component("fixture")
     title = "Derived", statement = "Derived."
-    derived_from = ref.State("source")
+    derived_from = [ref.State("source")]
     guarantees = {
         durability = "None. Lost when the process exits."
         isolation = "Readers see only complete updates."

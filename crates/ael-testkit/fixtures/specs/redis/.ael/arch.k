@@ -177,7 +177,7 @@ ael.State("aof_buf") {
 ael.State("repl_backlog") {
     owner = ref.Component("replication")
     access = "shared_write"
-    derived_from = ref.State("keyspace")
+    derived_from = [ref.State("keyspace")]
     title = "Repl backlog"
     statement = "Fixed-size circular buffer of recent replication stream bytes for partial resync."
     guarantees = {

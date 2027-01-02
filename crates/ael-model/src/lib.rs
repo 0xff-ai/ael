@@ -29,13 +29,16 @@ pub use diagnostics::{
 };
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{
-    AnchorLocs, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,
-    Confidentiality, DataIntegrity, Entity, EntityBody, EntityId, EntityKey, EntityKind, ExternRef,
-    ExternSpec, FileRef, FlowRef, ForbidRule, ForbidTarget, GlobRef, ImplBinding,
-    InvariantCategory, InvariantRef, Mechanism, MergedImplBinding, MergedSecurityBinding,
-    OperationRef, PackId, PackageRef, Phase, PhaseRef, Privilege, Regime, SecurityBinding,
-    SourceAnchor, StateAccess, StateGuarantees, Step, StepTarget, SymbolRef, TradeoffDirection,
-    TradeoffSide, Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
+    AnchorLocs, AssumptionRef, ChangeMotivation, CodeRef, ComponentForbid, ComponentRef,
+    ComponentSpec, ComponentUse, Confidentiality, DataIntegrity, DecisionMotivation, DecisionRef,
+    DeprecateTarget, DerivedFromTarget, Entity, EntityBody, EntityId, EntityKey, EntityKind,
+    ExternRef, ExternSpec, FileRef, FlowRef, ForbidRule, ForbidTarget, GlobRef, ImplBinding,
+    InterfaceRef, InvariantCategory, InvariantRef, Mechanism, MergedImplBinding,
+    MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase, PhaseRef, Privilege,
+    RecoveryTarget, Regime, RequirementRef, SecurityBinding, SourceAnchor, StateAccess,
+    StateGuarantees, StateRef, Step, StepTarget, SubjectRef, SymbolRef, TradeoffDirection,
+    TradeoffRef, TradeoffSide, Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef,
+    entity_key_map,
 };
 pub use graph::{
     AuthoredLocs, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff,
