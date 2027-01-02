@@ -1620,10 +1620,15 @@ fn an_anchor_built_from_a_variable_or_helper_reports_the_line_of_its_schema() {
 
 #[test]
 fn lowercase_anchor_functions_fail_where_they_are_written() {
-    for function in ["symbol", "glob", "file", "package"] {
+    for (function, replacement) in [
+        ("symbol", "Symbol"),
+        ("glob", "Glob"),
+        ("file", "File"),
+        ("package", "Package"),
+    ] {
         let errors = anchor_errors(&format!("impl.File(\"src/ok.rs\")\nimpl.{function}(\"a\")"));
         assert!(
-            matches!(errors.as_slice(), [(8, _)]),
+            matches!(errors.as_slice(), [(8, msg)] if msg.contains(&format!("use `impl.{replacement}(...)` instead"))),
             "{function}: {errors:?}"
         );
     }
@@ -2961,5 +2966,238 @@ fn unrelated_live_dir_still_evaluates_when_ext_fails() {
         !ws.graph
             .entities
             .contains_key(&EntityKey::new(EntityKind::Component, "uses_ext"))
+    );
+}
+
+#[rstest]
+#[case::bind_unverified(
+    r#"
+        //- .ael/system.k
+        ael.Invariant("i") {
+            **_doc, scope = [ref.Component("c")]
+            binds = [impl.Bind { unverified = [] }] # error: spec/schema use `gaps = [impl.Gap { reason = "..." }]` instead
+        }
+    "#
+)]
+#[case::bind_packages(
+    r#"
+        //- .ael/system.k
+        ael.Extern("e") {
+            **_doc
+            binds = [impl.Bind { packages = [] }] # error: spec/schema use `code = [impl.Package("...")]` instead
+        }
+    "#
+)]
+#[case::bind_owns(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            binds = [impl.Bind { owns = [] }] # error: spec/schema use `code = [impl.Glob("...")]` instead
+        }
+    "#
+)]
+#[case::bind_target(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            binds = [impl.Bind { target = ref.Component("c") }] # error: spec/schema move this `Bind` into the entity's `binds = [...]` list
+        }
+    "#
+)]
+#[case::verified_by(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r") {
+            **_doc
+            verified_by = [] # error: spec/schema use `binds = [impl.Bind { verifiers = [...] }]` instead
+        }
+    "#
+)]
+#[case::decision_governs(
+    r#"
+        //- .ael/system.k
+        ael.Decision("d") {
+            **_doc, rationale = "R.", affects = [ref.Component("c")]
+            governs = [ref.Component("c")] # error: spec/schema use `affects` instead
+        }
+    "#
+)]
+#[case::invariant_category(
+    r#"
+        //- .ael/system.k
+        ael.Invariant("i") {
+            **_doc, scope = [ref.Component("c")]
+            category = "safety" # error: spec/schema remove `category`; `lint/unverified-invariant` checks every `Invariant`
+        }
+    "#
+)]
+#[case::tradeoff_via(
+    r#"
+        //- .ael/system.k
+        ael.Tradeoff("t") {
+            **_doc, rationale = "R."
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r"), direction = "improves", explanation = "A." }
+                ael.TradeoffSide { item = ref.Invariant("i"), direction = "degrades", explanation = "B." }
+            ]
+            via = [ref.Component("c")] # error: spec/schema use `through` instead
+        }
+    "#
+)]
+#[case::component_external(
+    r#"
+        //- .ael/system.k
+        ael.Component("e") {
+            **_doc
+            external = True # error: spec/schema declare external dependencies with `ael.Extern("<id>")` instead
+        }
+    "#
+)]
+#[case::component_visibility(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            visibility = "internal" # error: spec/schema remove `visibility` and declare boundaries with `forbids` instead
+        }
+    "#
+)]
+#[case::component_consumes(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            consumes = [ref.Interface("api")] # error: spec/schema move interface references into `uses` instead
+        }
+    "#
+)]
+#[case::flow_trigger(
+    r#"
+        //- .ael/system.k
+        ael.Flow("f") {
+            **_doc, steps = [ael.Step { action = "Runs." }]
+            trigger = "cron" # error: spec/schema use `triggered_by` instead
+        }
+    "#
+)]
+#[case::operation_interface(
+    r#"
+        //- .ael/system.k
+        ael.Operation("op") {
+            **_doc, owner = ref.Component("c")
+            interface = ref.Interface("api") # error: spec/schema use `exposed_on` instead
+        }
+    "#
+)]
+#[case::change_base_rev(
+    r#"
+        //- .ael/changes/c.k
+        import ael.change
+        change.Change("c") {
+            title = "C", statement = "C.", rationale = "R."
+            base_rev = "main" # error: spec/schema use `base` instead
+        }
+    "#
+)]
+#[case::impl_lowercase(
+    r#"
+        //- .ael/system.k
+        _x = impl.symbol("foo") # error: spec/schema use `impl.Symbol(...)` instead
+    "#
+)]
+#[case::impl_label(
+    r#"
+        //- .ael/system.k
+        _x = impl.label("foo") # error: spec/schema remove `impl.label`; bind a test or function in `verifiers` instead
+    "#
+)]
+#[case::ael_constraint(
+    r#"
+        //- .ael/system.k
+        ael.Constraint("c") { **_doc } # error: spec/schema use `ael.Invariant` (for runtime properties) or `ael.Requirement`
+    "#
+)]
+#[case::ael_config(
+    r#"
+        //- .ael/system.k
+        ael.Config("cfg") { **_doc } # error: spec/schema extend `ael.Regime` in `.ael/ext/` and use `holds_in`
+    "#
+)]
+#[case::ael_forbid(
+    r#"
+        //- .ael/system.k
+        _x = ael.Forbid(ref.Component("c")) # error: spec/schema pass `per` or `reason` directly on `ref.Component(..., per = ..., reason = ...)` in `forbids`
+    "#
+)]
+#[case::security_label(
+    r#"
+        //- .ael/kcl.mod
+        [package]
+        name = "fixture"
+        edition = "v0.11.2"
+        version = "0.0.1"
+        [dependencies]
+        ael = { path = ".gen/ael" }
+        packs = { path = ".gen/packs" }
+        [ael]
+        packs = ["security"]
+        //- .ael/system.k
+        import ael.ref
+        import packs.security as security
+        _x = security.Label(ref.Component("c")) # error: spec/schema use `security.Bind` inside the entity's `binds = [...]` list instead
+    "#
+)]
+#[case::component_ref_operation(
+    r#"
+        //- .ael/system.k
+        _x = ref.Component("c").operation("op") # error: spec/schema use `ref.Operation("<id>")` instead
+    "#
+)]
+fn removed_names_report_migration_hints(#[case] fixture: &str) {
+    check(fixture);
+}
+
+#[test]
+fn removed_name_hints_replace_fuzzy_kcl_guesses_without_affecting_real_typos() {
+    // `via` on `Tradeoff` gets our exact hint and drops any KCL `, did you mean ...` guess.
+    let removed = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Tradeoff("t") {
+                **_doc, rationale = "R."
+                sides = [
+                    ael.TradeoffSide { item = ref.Requirement("r"), direction = "improves", explanation = "A." }
+                    ael.TradeoffSide { item = ref.Invariant("i"), direction = "degrades", explanation = "B." }
+                ]
+                via = [ref.Component("c")]
+            }
+        "#,
+    );
+    let ws = load_workspace(removed.root()).unwrap();
+    let msg = &ws.graph.diagnostics[0].message;
+    assert!(msg.contains("use `through` instead"), "{msg}");
+    assert!(!msg.contains("did you mean"), "{msg}");
+
+    // A genuine typo keeps KCL's fuzzy suggestion intact.
+    let typo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("c") {
+                title = "C", statement = "Runs."
+                forbid = []
+            }
+        "#,
+    );
+    let ws_typo = load_workspace(typo.root()).unwrap();
+    assert!(
+        ws_typo
+            .graph
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("did you mean")),
+        "{:?}",
+        ws_typo.graph.diagnostics
     );
 }

@@ -547,3 +547,134 @@ fn duplicate_impl_bind_does_not_pollute_anchor_locs() {
     };
     assert_eq!((loc("src/**"), loc("lib/**")), (9, 8));
 }
+
+#[test]
+fn unused_top_level_bind_variables_fail_at_their_line() {
+    let workspace = compile(
+        r#"ael.Component("core") { title = "Core", statement = "Runs." }
+_orphan_impl = impl.Bind { code = [impl.Glob("src/**")] }
+orphan_public = security.Bind { privilege = "privileged" }
+_orphan_core = ael.Bind {}
+_orphan_unif: impl.Bind { code = [impl.Glob("lib/**")] }
+_dead_leaf = impl.Bind { code = [impl.Glob("dead/**")] }
+_dead_list = [_dead_leaf]
+_shadowed = impl.Bind { code = [impl.Glob("shadow/**")] }
+_items = [ael.Component(_shadowed) { title = "S", statement = "S." } for _shadowed in ["a"]]
+code = impl.Bind { code = [impl.Glob("key/**")] }
+ael.Component("other") {
+    title = "Other", statement = "Also runs."
+    binds = [impl.Bind { code = [impl.Glob("other/**")] }]
+}
+"#,
+    );
+    let found: Vec<_> = errors(&workspace)
+        .into_iter()
+        .map(|d| (d.rule, line(d), d.message.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                Rule::SpecInvalidBind,
+                6,
+                "top-level variable `_orphan_impl` defines `impl.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+            (
+                Rule::SpecInvalidBind,
+                7,
+                "top-level variable `orphan_public` defines `security.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+            (
+                Rule::SpecInvalidBind,
+                8,
+                "top-level variable `_orphan_core` defines `ael.Bind`, which no entity lists in `binds`; move a pack's `Bind`, such as `impl.Bind`, into an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+            (
+                Rule::SpecInvalidBind,
+                9,
+                "top-level variable `_orphan_unif` defines `impl.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+            (
+                Rule::SpecInvalidBind,
+                10,
+                "top-level variable `_dead_leaf` defines `impl.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+            (
+                Rule::SpecInvalidBind,
+                12,
+                "top-level variable `_shadowed` defines `impl.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+            (
+                Rule::SpecInvalidBind,
+                14,
+                "top-level variable `code` defines `impl.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it".to_owned(),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn used_top_level_bind_variables_pass_across_files_helpers_and_ext() {
+    let workspace = load(
+        &[
+            (
+                "ext/helpers.k",
+                r#"import ael
+import ael.impl
+exported_bind = impl.Bind { verifiers = [impl.File("proof.txt")] }
+_exported_base = impl.Bind { verifiers = [impl.File("base.txt")] }
+exported_list = [_exported_base]
+make_comp = lambda id: str, binds: [ael.Bind] -> ael.Component {
+    ael.Component(id) { title = id, statement = "Built via helper.", binds = binds }
+}
+"#,
+            ),
+            (
+                "common.k",
+                r#"import ael.impl
+shared_public = impl.Bind { code = [impl.Glob("shared/**")] }
+_private_collision = impl.Bind { code = [impl.Glob("unused/**")] }
+"#,
+            ),
+            (
+                "system.k",
+                r#"import ael
+import ael.impl
+import ext
+
+_direct = impl.Bind { code = [impl.Glob("direct/**")] }
+_trans_leaf = impl.Bind { code = [impl.Glob("trans/**")] }
+_trans_list = [_trans_leaf]
+_trans_cfg = { binds = _trans_list }
+_local_fn_bind = impl.Bind { code = [impl.Glob("localfn/**")] }
+_ext_fn_bind = impl.Bind { code = [impl.Glob("extfn/**")] }
+_private_collision = impl.Bind { code = [impl.Glob("used/**")] }
+
+_mk = lambda id: str, b: ael.Bind -> ael.Component {
+    ael.Component(id) { title = id, statement = "Built locally.", binds = [b] }
+}
+
+ael.Component("c_direct") { title = "Direct", statement = "Runs.", binds = [_direct] }
+ael.Component("c_trans") { title = "Trans", statement = "Runs.", **_trans_cfg }
+ael.Component("c_shared") { title = "Shared", statement = "Runs.", binds = [shared_public] }
+ael.Component("c_private") { title = "Priv", statement = "Runs.", binds = [_private_collision] }
+_c_local = _mk("c_local", _local_fn_bind)
+_c_ext = ext.make_comp("c_ext", [_ext_fn_bind])
+"#,
+            ),
+        ],
+        false,
+    );
+    let found = errors(&workspace);
+    let [only] = found.as_slice() else {
+        panic!("expected only common.k's unused _private_collision, got {found:#?}");
+    };
+    assert_eq!(only.rule, Rule::SpecInvalidBind);
+    assert_eq!(
+        only.loc
+            .as_ref()
+            .map(|l| (l.file.to_str().unwrap(), l.line)),
+        Some((".ael/common.k", 3))
+    );
+    assert!(only.message.contains("`_private_collision`"), "{only:?}");
+}

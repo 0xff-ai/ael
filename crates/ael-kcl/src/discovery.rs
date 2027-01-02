@@ -11,7 +11,9 @@ use kcl_ast::ast::{
 };
 use kcl_ast::walker::MutSelfWalker;
 
-use crate::binds::{BindIndex, ModuleScope, detached_binds, disabled_pack_imports};
+use crate::binds::{
+    BindIndex, ModuleScope, detached_binds, disabled_pack_imports, lowercase_impl_anchors,
+};
 use crate::edge_args::{callee_name, config_key, visit_config_key};
 use crate::isolation::KclImportPath;
 use crate::layout::ParsedModule;
@@ -497,6 +499,7 @@ impl SchemaHierarchy {
         let mut files = BTreeSet::new();
         for parsed in modules {
             let mut found = disabled_pack_imports(parsed, packs_path, enabled);
+            found.extend(lowercase_impl_anchors(parsed));
             let ref_vars = ref_variables(parsed);
             found.extend(detached_binds(parsed, &ModuleScope::new(parsed), |expr| {
                 extract_ref_entity_key(expr, &ref_vars)
@@ -576,6 +579,14 @@ impl SchemaHierarchy {
             })
             .map(|parsed| parsed.path.clone())
             .collect()
+    }
+
+    /// True when `alias` in `file` resolves to a local `.ael/` directory or file import.
+    pub(crate) fn is_local_import(&self, file: &Path, alias: &str) -> bool {
+        matches!(
+            self.imports.get(file).and_then(|map| map.get(alias)),
+            Some(ImportTarget::LocalDir(_) | ImportTarget::LocalFile(_))
+        )
     }
 }
 

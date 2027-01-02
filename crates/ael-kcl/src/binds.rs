@@ -5,8 +5,8 @@
 //! KCL locates a `check` on `Entity` at the first line of the declaration. So the compiler splits
 //! `binds` off the evaluated entity, checks it here, and takes the lines from the parsed source.
 
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use std::path::{Path, PathBuf};
 
 use ael_model::{
     AnchorLocs, Diagnostic, EntityKey, EntityKind, ImplBinding, PackId, Rule, SecurityBinding,
@@ -14,12 +14,14 @@ use ael_model::{
 };
 use anyhow::{Result, anyhow};
 use kcl_ast::ast::{
-    CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, Identifier, NodeRef, SchemaExpr,
-    Stmt,
+    CallExpr, CompClause, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, DictComp, Expr, Identifier,
+    Keyword, LambdaExpr, ListComp, NodeRef, QuantExpr, SchemaAttr, SchemaExpr, SchemaStmt, Stmt,
+    UnificationStmt,
 };
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::{Map, Value, json};
 
+use crate::discovery::SchemaHierarchy;
 use crate::edge_args::{callee_name, keyword, module_member, string_literal};
 use crate::layout::ParsedModule;
 
@@ -528,6 +530,82 @@ pub(crate) fn disabled_pack_imports(
         .collect()
 }
 
+/// Report removed lowercase anchor calls (`impl.symbol`, `impl.file`, `impl.glob`, `impl.package`).
+///
+/// Because `Glob[glob: str]` et al. declare non-underscored schema arguments, KCL resolves
+/// `impl.symbol` to a `str` rather than reporting a missing attribute, producing an unhelpful
+/// `'str' object is not callable` error unless caught statically here.
+pub(crate) fn lowercase_impl_anchors(parsed: &ParsedModule) -> Vec<Diagnostic> {
+    let impl_aliases = parsed.names_of_import("ael.impl");
+    if impl_aliases.is_empty() {
+        return Vec::new();
+    }
+
+    struct LowercaseAnchorWalker<'a> {
+        file: &'a Path,
+        impl_aliases: &'a [String],
+        diagnostics: Vec<Diagnostic>,
+    }
+
+    impl LowercaseAnchorWalker<'_> {
+        fn check_ident(&mut self, ident: &Identifier, line: u64) {
+            let Some(member) = module_member(ident, self.impl_aliases) else {
+                return;
+            };
+            let replacement = match member {
+                "symbol" => "Symbol",
+                "file" => "File",
+                "glob" => "Glob",
+                "package" => "Package",
+                _ => return,
+            };
+            self.diagnostics.push(
+                Diagnostic::new(
+                    Rule::SpecSchema,
+                    format!("`impl.{member}` was removed; use `impl.{replacement}(...)` instead"),
+                )
+                .with_loc(Some(SourceLoc {
+                    file: self.file.to_path_buf(),
+                    line,
+                })),
+            );
+        }
+    }
+
+    impl MutSelfWalker for LowercaseAnchorWalker<'_> {
+        fn walk_call_expr(&mut self, call: &CallExpr) {
+            if let Expr::Identifier(ident) = &call.func.node {
+                self.check_ident(ident, call.func.line);
+            }
+            for arg in &call.args {
+                self.walk_expr(&arg.node);
+            }
+            for kw in &call.keywords {
+                self.walk_keyword(&kw.node);
+            }
+        }
+
+        fn walk_schema_expr(&mut self, schema: &SchemaExpr) {
+            self.check_ident(&schema.name.node, schema.name.line);
+            for arg in &schema.args {
+                self.walk_expr(&arg.node);
+            }
+            for kw in &schema.kwargs {
+                self.walk_keyword(&kw.node);
+            }
+            self.walk_expr(&schema.config.node);
+        }
+    }
+
+    let mut walker = LowercaseAnchorWalker {
+        file: &parsed.path,
+        impl_aliases: &impl_aliases,
+        diagnostics: Vec::new(),
+    };
+    walker.walk_module(&parsed.module);
+    walker.diagnostics
+}
+
 /// Kind of the anchor that `impl.<schema>` builds. It is also the name of the only parameter.
 fn anchor_kind(schema: &str) -> Option<&'static str> {
     match schema {
@@ -644,6 +722,652 @@ impl MutSelfWalker for BindWalker<'_, '_> {
         {
             self.walk_expr(value);
             self.expanding.remove(&name.node);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum BindKind {
+    Pack(String),
+    Core,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum VarKey {
+    /// File-private `_`-prefixed variable in `group[file_idx]`.
+    Private(usize, String),
+    /// Package-visible variable shared across files in one directory.
+    Public(String),
+}
+
+impl VarKey {
+    fn for_name(file_idx: usize, name: &str) -> Self {
+        if name.starts_with('_') {
+            Self::Private(file_idx, name.to_owned())
+        } else {
+            Self::Public(name.to_owned())
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Private(_, name) | Self::Public(name) => name,
+        }
+    }
+}
+
+#[derive(Default)]
+struct VarNode {
+    /// True when this variable instantiates an entity, calls an imported local helper, or is an
+    /// exported public symbol of `.ael/ext/`.
+    is_root: bool,
+    /// Top-level variables referenced in this variable's RHS.
+    refs: BTreeSet<VarKey>,
+    /// Calls to local top-level variables `(callee, argument refs)` made in this variable's RHS.
+    local_calls: Vec<(VarKey, BTreeSet<VarKey>)>,
+    /// First standalone `Bind` directly defined by this variable outside any entity `SchemaExpr`.
+    bind_site: Option<(BindKind, SourceLoc)>,
+}
+
+/// Report top-level variables that define a `Bind` (`impl.Bind`, `security.Bind`, or `ael.Bind`)
+/// without reaching any entity declaration in the same file (for `_`-prefixed variables) or
+/// directory (for public variables).
+///
+/// Runs after Pass 2 on files whose directory compiled cleanly, so schema errors such as a
+/// removed positional argument on `impl.Bind(...)` keep their `spec/schema` diagnostic.
+pub(crate) fn unused_bind_variables(
+    modules: &[ParsedModule],
+    ael_dir: &Path,
+    ext_files: &[PathBuf],
+    failed_files: &BTreeSet<PathBuf>,
+    failed_live_dirs: &BTreeSet<PathBuf>,
+    hierarchy: &SchemaHierarchy,
+) -> Vec<Diagnostic> {
+    let ext_set: BTreeSet<&Path> = ext_files.iter().map(PathBuf::as_path).collect();
+    let mut groups: BTreeMap<(bool, PathBuf), Vec<&ParsedModule>> = BTreeMap::new();
+    for parsed in modules {
+        if failed_files.contains(&parsed.path) {
+            continue;
+        }
+        let is_ext = ext_set.contains(parsed.path.as_path());
+        let dir = parsed.path.parent().unwrap_or(ael_dir).to_path_buf();
+        if !is_ext && failed_live_dirs.contains(&dir) {
+            continue;
+        }
+        groups.entry((is_ext, dir)).or_default().push(parsed);
+    }
+
+    let mut diagnostics = Vec::new();
+    for ((is_ext, _), group) in groups {
+        diagnostics.extend(check_group_unused_binds(&group, is_ext, hierarchy));
+    }
+    diagnostics.sort_by(|a, b| {
+        let a_loc = a.loc.as_ref();
+        let b_loc = b.loc.as_ref();
+        (
+            a_loc.map(|l| l.file.as_path()),
+            a_loc.map(|l| l.line),
+            a.message.as_str(),
+        )
+            .cmp(&(
+                b_loc.map(|l| l.file.as_path()),
+                b_loc.map(|l| l.line),
+                b.message.as_str(),
+            ))
+    });
+    diagnostics
+}
+
+fn check_group_unused_binds(
+    group: &[&ParsedModule],
+    is_ext: bool,
+    hierarchy: &SchemaHierarchy,
+) -> Vec<Diagnostic> {
+    let mut nodes: BTreeMap<VarKey, VarNode> = BTreeMap::new();
+    let mut root_refs: BTreeSet<VarKey> = BTreeSet::new();
+    let mut top_local_calls: Vec<(VarKey, BTreeSet<VarKey>)> = Vec::new();
+
+    for (file_idx, parsed) in group.iter().enumerate() {
+        let scope = ModuleScope::new(parsed);
+        collect_group_stmts(
+            &parsed.module.body,
+            file_idx,
+            parsed,
+            &scope,
+            is_ext,
+            hierarchy,
+            &mut nodes,
+            &mut root_refs,
+            &mut top_local_calls,
+        );
+    }
+
+    // BFS from every root node and top-level root statement.
+    let mut reachable: BTreeSet<VarKey> = BTreeSet::new();
+    let mut queue: VecDeque<VarKey> = VecDeque::new();
+    let mark = |key: VarKey, reachable: &mut BTreeSet<VarKey>, queue: &mut VecDeque<VarKey>| {
+        if reachable.insert(key.clone()) {
+            queue.push_back(key);
+        }
+    };
+
+    for (key, node) in &nodes {
+        if node.is_root {
+            mark(key.clone(), &mut reachable, &mut queue);
+        }
+    }
+    for key in root_refs {
+        mark(key, &mut reachable, &mut queue);
+    }
+
+    // Expand `refs` and local calls into entity-building lambdas to a fixed point.
+    loop {
+        let before = reachable.len();
+        while let Some(key) = queue.pop_front() {
+            if let Some(node) = nodes.get(&key) {
+                for next in &node.refs {
+                    mark(next.clone(), &mut reachable, &mut queue);
+                }
+            }
+        }
+        // Any call whose callee is already reachable as an entity-building root (or reaches one)
+        // passes its arguments into that root.
+        for (callee, arg_refs) in &top_local_calls {
+            if reachable.contains(callee) {
+                for arg in arg_refs {
+                    mark(arg.clone(), &mut reachable, &mut queue);
+                }
+            }
+        }
+        let nested_calls: Vec<(VarKey, Vec<VarKey>)> = nodes
+            .values()
+            .flat_map(|node| node.local_calls.iter())
+            .filter(|(callee, _)| reachable.contains(callee))
+            .map(|(callee, args)| (callee.clone(), args.iter().cloned().collect()))
+            .collect();
+        for (_, args) in nested_calls {
+            for arg in args {
+                mark(arg, &mut reachable, &mut queue);
+            }
+        }
+        if reachable.len() == before {
+            break;
+        }
+    }
+
+    nodes
+        .into_iter()
+        .filter_map(|(key, node)| {
+            if reachable.contains(&key) {
+                return None;
+            }
+            let (kind, loc) = node.bind_site?;
+            let var = key.name();
+            let message = match kind {
+                BindKind::Pack(pack) => format!(
+                    "top-level variable `{var}` defines `{pack}.Bind`, which no entity lists in `binds`; attach it in an entity's `binds = [...]` or remove it"
+                ),
+                BindKind::Core => format!(
+                    "top-level variable `{var}` defines `ael.Bind`, which no entity lists in `binds`; move a pack's `Bind`, such as `impl.Bind`, into an entity's `binds = [...]` or remove it"
+                ),
+            };
+            Some(Diagnostic::new(Rule::SpecInvalidBind, message).with_loc(Some(loc)))
+        })
+        .collect()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal AST collector threading per-group graph builders"
+)]
+fn collect_group_stmts(
+    stmts: &[NodeRef<Stmt>],
+    file_idx: usize,
+    parsed: &ParsedModule,
+    scope: &ModuleScope<'_>,
+    is_ext: bool,
+    hierarchy: &SchemaHierarchy,
+    nodes: &mut BTreeMap<VarKey, VarNode>,
+    root_refs: &mut BTreeSet<VarKey>,
+    top_local_calls: &mut Vec<(VarKey, BTreeSet<VarKey>)>,
+) {
+    for stmt in stmts {
+        match &stmt.node {
+            Stmt::Assign(assign) => {
+                let analysis = analyze_expr(&assign.value.node, file_idx, parsed, scope, hierarchy);
+                for target in &assign.targets {
+                    let name = target.node.get_name();
+                    let key = VarKey::for_name(file_idx, name);
+                    let node = nodes.entry(key).or_default();
+                    node.is_root |= analysis.is_root || (is_ext && !name.starts_with('_'));
+                    node.refs.extend(analysis.refs.iter().cloned());
+                    node.local_calls
+                        .extend(analysis.local_calls.iter().cloned());
+                    if node.bind_site.is_none()
+                        && let Some((kind, line)) = &analysis.standalone_bind
+                    {
+                        node.bind_site = Some((
+                            kind.clone(),
+                            SourceLoc {
+                                file: parsed.path.clone(),
+                                line: *line,
+                            },
+                        ));
+                    }
+                }
+            }
+            Stmt::Unification(unif) => {
+                let Some(name) = unif.target.node.names.first().map(|n| n.node.as_str()) else {
+                    continue;
+                };
+                let analysis =
+                    analyze_schema_expr(&unif.value.node, file_idx, parsed, scope, hierarchy);
+                let key = VarKey::for_name(file_idx, name);
+                let node = nodes.entry(key).or_default();
+                node.is_root |= analysis.is_root || (is_ext && !name.starts_with('_'));
+                node.refs.extend(analysis.refs);
+                node.local_calls.extend(analysis.local_calls);
+                if node.bind_site.is_none()
+                    && let Some((kind, line)) = analysis.standalone_bind
+                {
+                    node.bind_site = Some((
+                        kind,
+                        SourceLoc {
+                            file: parsed.path.clone(),
+                            line,
+                        },
+                    ));
+                }
+            }
+            Stmt::AugAssign(aug) => {
+                let name = aug.target.node.get_name();
+                let analysis = analyze_expr(&aug.value.node, file_idx, parsed, scope, hierarchy);
+                let key = VarKey::for_name(file_idx, name);
+                let node = nodes.entry(key).or_default();
+                node.is_root |= analysis.is_root || (is_ext && !name.starts_with('_'));
+                node.refs.extend(analysis.refs);
+                node.local_calls.extend(analysis.local_calls);
+                if node.bind_site.is_none()
+                    && let Some((kind, line)) = analysis.standalone_bind
+                {
+                    node.bind_site = Some((
+                        kind,
+                        SourceLoc {
+                            file: parsed.path.clone(),
+                            line,
+                        },
+                    ));
+                }
+            }
+            Stmt::Schema(schema_stmt) => {
+                let mut analyzer = ExprAnalyzer::new(file_idx, parsed, scope, hierarchy);
+                analyzer.walk_schema_stmt(schema_stmt);
+                root_refs.extend(analyzer.refs);
+                top_local_calls.extend(analyzer.local_calls);
+            }
+            Stmt::Expr(expr_stmt) => {
+                for expr in &expr_stmt.exprs {
+                    let analysis = analyze_expr(&expr.node, file_idx, parsed, scope, hierarchy);
+                    if analysis.is_root {
+                        root_refs.extend(analysis.refs);
+                    }
+                    top_local_calls.extend(analysis.local_calls);
+                }
+            }
+            Stmt::If(if_stmt) => {
+                collect_group_stmts(
+                    &if_stmt.body,
+                    file_idx,
+                    parsed,
+                    scope,
+                    is_ext,
+                    hierarchy,
+                    nodes,
+                    root_refs,
+                    top_local_calls,
+                );
+                collect_group_stmts(
+                    &if_stmt.orelse,
+                    file_idx,
+                    parsed,
+                    scope,
+                    is_ext,
+                    hierarchy,
+                    nodes,
+                    root_refs,
+                    top_local_calls,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+struct ExprAnalysis {
+    is_root: bool,
+    refs: BTreeSet<VarKey>,
+    local_calls: Vec<(VarKey, BTreeSet<VarKey>)>,
+    standalone_bind: Option<(BindKind, u64)>,
+}
+
+fn analyze_expr(
+    expr: &Expr,
+    file_idx: usize,
+    parsed: &ParsedModule,
+    scope: &ModuleScope<'_>,
+    hierarchy: &SchemaHierarchy,
+) -> ExprAnalysis {
+    let mut analyzer = ExprAnalyzer::new(file_idx, parsed, scope, hierarchy);
+    analyzer.walk_expr(expr);
+    analyzer.finish()
+}
+
+fn analyze_schema_expr(
+    schema: &SchemaExpr,
+    file_idx: usize,
+    parsed: &ParsedModule,
+    scope: &ModuleScope<'_>,
+    hierarchy: &SchemaHierarchy,
+) -> ExprAnalysis {
+    let mut analyzer = ExprAnalyzer::new(file_idx, parsed, scope, hierarchy);
+    analyzer.walk_schema_expr(schema);
+    analyzer.finish()
+}
+
+struct ExprAnalyzer<'a> {
+    file_idx: usize,
+    parsed: &'a ParsedModule,
+    scope: &'a ModuleScope<'a>,
+    hierarchy: &'a SchemaHierarchy,
+    /// Depth inside an entity `SchemaExpr` or `LambdaExpr`, where a `Bind` is not a standalone
+    /// top-level bind value.
+    suppress_bind_depth: usize,
+    /// Depth inside a `LambdaExpr` or `SchemaStmt` body, where calls do not run eagerly.
+    deferred_depth: usize,
+    /// Stack of locally shadowed names (lambda parameters and comprehension loop variables).
+    shadowed: Vec<BTreeSet<String>>,
+    is_root: bool,
+    refs: BTreeSet<VarKey>,
+    local_calls: Vec<(VarKey, BTreeSet<VarKey>)>,
+    standalone_bind: Option<(BindKind, u64)>,
+}
+
+impl<'a> ExprAnalyzer<'a> {
+    fn new(
+        file_idx: usize,
+        parsed: &'a ParsedModule,
+        scope: &'a ModuleScope<'a>,
+        hierarchy: &'a SchemaHierarchy,
+    ) -> Self {
+        Self {
+            file_idx,
+            parsed,
+            scope,
+            hierarchy,
+            suppress_bind_depth: 0,
+            deferred_depth: 0,
+            shadowed: Vec::new(),
+            is_root: false,
+            refs: BTreeSet::new(),
+            local_calls: Vec::new(),
+            standalone_bind: None,
+        }
+    }
+
+    fn finish(self) -> ExprAnalysis {
+        ExprAnalysis {
+            is_root: self.is_root,
+            refs: self.refs,
+            local_calls: self.local_calls,
+            standalone_bind: self.standalone_bind,
+        }
+    }
+
+    fn is_shadowed(&self, name: &str) -> bool {
+        self.shadowed.iter().any(|frame| frame.contains(name))
+    }
+
+    fn record_bind(&mut self, ident: &Identifier, line: u64) -> bool {
+        if let Some(pack) = self.scope.bind_pack(ident) {
+            if self.suppress_bind_depth == 0 && self.standalone_bind.is_none() {
+                self.standalone_bind = Some((BindKind::Pack(pack.to_owned()), line));
+            }
+            return true;
+        }
+        if self.scope.is_core_bind(ident) {
+            if self.suppress_bind_depth == 0 && self.standalone_bind.is_none() {
+                self.standalone_bind = Some((BindKind::Core, line));
+            }
+            return true;
+        }
+        false
+    }
+
+    fn record_var_ref(&mut self, name: &str) {
+        if !self.is_shadowed(name) {
+            self.refs.insert(VarKey::for_name(self.file_idx, name));
+        }
+    }
+
+    fn walk_comp_clauses_and<F: FnOnce(&mut Self)>(
+        &mut self,
+        generators: &[NodeRef<CompClause>],
+        body: F,
+    ) {
+        let mut frame = BTreeSet::new();
+        for clause in generators {
+            self.walk_expr(&clause.node.iter.node);
+            for target in &clause.node.targets {
+                if let Some(first) = target.node.names.first() {
+                    frame.insert(first.node.clone());
+                }
+            }
+            self.shadowed.push(frame.clone());
+            for cond in &clause.node.ifs {
+                self.walk_expr(&cond.node);
+            }
+            self.shadowed.pop();
+        }
+        self.shadowed.push(frame);
+        body(self);
+        self.shadowed.pop();
+    }
+
+    fn visit_config_entry(&mut self, entry: &ConfigEntry) {
+        // Plain identifier keys (`{ code = ... }`) name schema attributes, not variables.
+        if let Some(key) = &entry.key
+            && !matches!(key.node, Expr::Identifier(_) | Expr::StringLit(_))
+        {
+            self.walk_expr(&key.node);
+        }
+        self.walk_expr(&entry.value.node);
+    }
+}
+
+impl MutSelfWalker for ExprAnalyzer<'_> {
+    fn walk_schema_stmt(&mut self, schema_stmt: &SchemaStmt) {
+        let mut frame = BTreeSet::new();
+        if let Some(args) = &schema_stmt.args {
+            for arg in &args.node.args {
+                if let Some(first) = arg.node.names.first() {
+                    frame.insert(first.node.clone());
+                }
+            }
+        }
+        self.shadowed.push(frame);
+        self.suppress_bind_depth += 1;
+        self.deferred_depth += 1;
+        for stmt in &schema_stmt.body {
+            self.walk_stmt(&stmt.node);
+        }
+        for check in &schema_stmt.checks {
+            self.walk_check_expr(&check.node);
+        }
+        self.deferred_depth -= 1;
+        self.suppress_bind_depth -= 1;
+        self.shadowed.pop();
+    }
+
+    fn walk_unification_stmt(&mut self, unif: &UnificationStmt) {
+        self.walk_schema_expr(&unif.value.node);
+    }
+
+    fn walk_schema_attr(&mut self, attr: &SchemaAttr) {
+        if let Some(value) = &attr.value {
+            self.walk_expr(&value.node);
+        }
+    }
+
+    fn walk_schema_expr(&mut self, schema: &SchemaExpr) {
+        let is_bind = self.record_bind(&schema.name.node, schema.name.line);
+        let is_entity = !is_bind
+            && self
+                .hierarchy
+                .resolve_in(&self.parsed.path, &schema.name.node.get_name())
+                .is_some();
+        if is_entity {
+            self.is_root = true;
+            self.suppress_bind_depth += 1;
+        }
+        for arg in &schema.args {
+            self.walk_expr(&arg.node);
+        }
+        for kw in &schema.kwargs {
+            self.walk_keyword(&kw.node);
+        }
+        self.walk_expr(&schema.config.node);
+        if is_entity {
+            self.suppress_bind_depth -= 1;
+        }
+    }
+
+    fn walk_call_expr(&mut self, call: &CallExpr) {
+        let mut local_callee: Option<VarKey> = None;
+        if let Expr::Identifier(ident) = &call.func.node {
+            let is_bind = self.record_bind(ident, call.func.line);
+            if !is_bind {
+                match ident.names.as_slice() {
+                    [module, ..]
+                        if ident.names.len() >= 2
+                            && self
+                                .hierarchy
+                                .is_local_import(&self.parsed.path, &module.node) =>
+                    {
+                        self.is_root = true;
+                    }
+                    [single] if !self.is_shadowed(&single.node) => {
+                        let callee = VarKey::for_name(self.file_idx, &single.node);
+                        self.refs.insert(callee.clone());
+                        local_callee = Some(callee);
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            self.walk_expr(&call.func.node);
+        }
+
+        if let Some(callee) = local_callee
+            && self.deferred_depth == 0
+        {
+            let saved = std::mem::take(&mut self.refs);
+            for arg in &call.args {
+                self.walk_expr(&arg.node);
+            }
+            for kw in &call.keywords {
+                self.walk_keyword(&kw.node);
+            }
+            let arg_refs = std::mem::replace(&mut self.refs, saved);
+            self.refs.extend(arg_refs.iter().cloned());
+            if !arg_refs.is_empty() {
+                self.local_calls.push((callee, arg_refs));
+            }
+        } else {
+            for arg in &call.args {
+                self.walk_expr(&arg.node);
+            }
+            for kw in &call.keywords {
+                self.walk_keyword(&kw.node);
+            }
+        }
+    }
+
+    fn walk_config_expr(&mut self, config: &ConfigExpr) {
+        for item in &config.items {
+            self.visit_config_entry(&item.node);
+        }
+    }
+
+    fn walk_config_if_entry_expr(&mut self, config: &ConfigIfEntryExpr) {
+        self.walk_expr(&config.if_cond.node);
+        for item in &config.items {
+            self.visit_config_entry(&item.node);
+        }
+        if let Some(orelse) = &config.orelse {
+            self.walk_expr(&orelse.node);
+        }
+    }
+
+    fn walk_keyword(&mut self, kw: &Keyword) {
+        if let Some(value) = &kw.value {
+            self.walk_expr(&value.node);
+        }
+    }
+
+    fn walk_lambda_expr(&mut self, lambda: &LambdaExpr) {
+        let mut frame = BTreeSet::new();
+        if let Some(args) = &lambda.args {
+            for default in args.node.defaults.iter().flatten() {
+                self.walk_expr(&default.node);
+            }
+            for arg in &args.node.args {
+                if let Some(first) = arg.node.names.first() {
+                    frame.insert(first.node.clone());
+                }
+            }
+        }
+        self.shadowed.push(frame);
+        self.suppress_bind_depth += 1;
+        self.deferred_depth += 1;
+        for stmt in &lambda.body {
+            self.walk_stmt(&stmt.node);
+        }
+        self.deferred_depth -= 1;
+        self.suppress_bind_depth -= 1;
+        self.shadowed.pop();
+    }
+
+    fn walk_list_comp(&mut self, comp: &ListComp) {
+        self.walk_comp_clauses_and(&comp.generators, |this| {
+            this.walk_expr(&comp.elt.node);
+        });
+    }
+
+    fn walk_dict_comp(&mut self, comp: &DictComp) {
+        self.walk_comp_clauses_and(&comp.generators, |this| {
+            this.visit_config_entry(&comp.entry);
+        });
+    }
+
+    fn walk_quant_expr(&mut self, quant: &QuantExpr) {
+        self.walk_expr(&quant.target.node);
+        let mut frame = BTreeSet::new();
+        for var in &quant.variables {
+            if let Some(first) = var.node.names.first() {
+                frame.insert(first.node.clone());
+            }
+        }
+        self.shadowed.push(frame);
+        if let Some(if_cond) = &quant.if_cond {
+            self.walk_expr(&if_cond.node);
+        }
+        self.walk_expr(&quant.test.node);
+        self.shadowed.pop();
+    }
+
+    fn walk_identifier(&mut self, ident: &Identifier) {
+        if let Some(first) = ident.names.first() {
+            self.record_var_ref(&first.node);
         }
     }
 }

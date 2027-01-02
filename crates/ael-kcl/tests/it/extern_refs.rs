@@ -253,17 +253,17 @@ fn an_extern_does_not_fit_where_a_component_is_required() {
 
 #[test]
 fn lowercase_constructors_are_gone() {
-    for constructor in [
-        "requirement",
-        "invariant",
-        "component",
-        "extern",
-        "interface",
-        "flow",
-        "decision",
-        "tradeoff",
-        "assumption",
-        "phase",
+    for (constructor, replacement) in [
+        ("requirement", "Requirement"),
+        ("invariant", "Invariant"),
+        ("component", "Component"),
+        ("extern", "Extern"),
+        ("interface", "Interface"),
+        ("flow", "Flow"),
+        ("decision", "Decision"),
+        ("tradeoff", "Tradeoff"),
+        ("assumption", "Assumption"),
+        ("phase", "Phase"),
     ] {
         let errors = schema_errors(&compile(
             &format!("\ntarget = ref.{constructor}(\"wal\")\n"),
@@ -273,7 +273,9 @@ fn lowercase_constructors_are_gone() {
             errors,
             [(
                 2,
-                format!("attribute '{constructor}' not found in 'module 'ael.ref''")
+                format!(
+                    "attribute '{constructor}' not found in 'module 'ael.ref''; use `ref.{replacement}(...)` instead"
+                )
             )],
         );
     }

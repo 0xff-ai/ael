@@ -336,6 +336,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- KCL schema diagnostics now append migration hints for removed field, schema, and
+  constructor names (replacing fuzzy KCL guesses on matches), and `spec/invalid-bind`
+  rejects top-level variables that define a `Bind` without reaching any entity's `binds`.
 - `ael diff` now compares `ael.System` and `ael.Term` context declarations (reporting
   additions, amendments, and removals under `context_changes` and in Markdown output),
   routes `Extern.statement` and `Interface.statement` rewordings to review-required
