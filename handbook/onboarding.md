@@ -16,7 +16,7 @@ Look for reasoning in architecture decision records (ADRs), pull request discuss
 
 `ael doc authoring` has the questions that separate a requirement from an invariant.
 
-Set `scope = [ref.Component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
+Set `scope = [ref.Component("<id>")]` on subsystem-local invariants so `ael map <component>` lists them and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
 
 ## Map ownership with `ael vet`
 
@@ -85,7 +85,7 @@ Add the three files from `ael doc authoring`. Trace the write through the ledger
 
 ```sh
 ael vet --component ledger
-ael map
+ael map journal write entry
 ael contract --full src/ledger/posting.rs
 ael inspect operation.post_entry
 ```

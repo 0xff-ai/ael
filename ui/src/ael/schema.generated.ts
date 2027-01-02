@@ -685,6 +685,12 @@ export const CodeBindingDto = z.strictObject({
 });
 export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
 
+export const CodeLocation = z.strictObject({
+  anchors: z.array(z.string()).optional(),
+  path: z.string().nullable().optional(),
+});
+export type CodeLocation = z.infer<typeof CodeLocation>;
+
 export const CodeOwnerRule = z.strictObject({ owners: z.array(z.string()), pattern: z.string() });
 export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
 
@@ -802,6 +808,12 @@ export const ComponentDeps = z.strictObject({
   uses: z.array(ComponentUse).optional(),
 });
 export type ComponentDeps = z.infer<typeof ComponentDeps>;
+
+export const ComponentLocation = z.strictObject({
+  id: z.string(),
+  owns: z.array(z.string()).optional(),
+});
+export type ComponentLocation = z.infer<typeof ComponentLocation>;
 
 export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
 export type ComponentRef = z.infer<typeof ComponentRef>;
@@ -2337,15 +2349,57 @@ export const MapFacets = z.strictObject({
 });
 export type MapFacets = z.infer<typeof MapFacets>;
 
-export const MapMatchedEntity = z.strictObject({
+export const MapMatch = z.strictObject({
+  code: z.array(CodeLocation).optional(),
+  components: z.array(ComponentLocation).optional(),
   entity: z.string(),
-  kind: EntityKind,
-  loc: z.string().nullable().optional(),
-  owner: z.string().nullable().optional(),
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
+  statement: z.string(),
+});
+export type MapMatch = z.infer<typeof MapMatch>;
+
+export const Term = z.strictObject({
+  avoid: z.array(z.string()).optional(),
+  loc: z.union([SourceLoc, z.null()]).optional(),
   statement: z.string(),
   title: z.string(),
 });
-export type MapMatchedEntity = z.infer<typeof MapMatchedEntity>;
+export type Term = z.infer<typeof Term>;
+
+export const MapLookup = z.discriminatedUnion('view', [
+  z.strictObject({
+    contains: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    corpus_status: CorpusStatus,
+    decisions: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    flows: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    forbids: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    id: z.string(),
+    invariants: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    operations: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    owns: z.array(z.string()).optional(),
+    parent: z.string().nullable().optional(),
+    statement: z.string(),
+    states: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    title: z.string(),
+    used_by: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    uses: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+    view: z.literal('component'),
+  }),
+  z.strictObject({
+    corpus_status: CorpusStatus,
+    keywords: z.array(z.string()),
+    matches: z.array(MapMatch),
+    omitted: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+    terms: z.array(Term).optional(),
+    unmatched: z.array(z.string()).optional(),
+    view: z.literal('search'),
+  }),
+]);
+export type MapLookup = z.infer<typeof MapLookup>;
 
 export const MapPinStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapPinStatus = z.infer<typeof MapPinStatus>;
@@ -2358,14 +2412,6 @@ export const SystemContext = z.strictObject({
   title: z.string(),
 });
 export type SystemContext = z.infer<typeof SystemContext>;
-
-export const Term = z.strictObject({
-  avoid: z.array(z.string()).optional(),
-  loc: z.union([SourceLoc, z.null()]).optional(),
-  statement: z.string(),
-  title: z.string(),
-});
-export type Term = z.infer<typeof Term>;
 
 export const WorkspaceContext = z.strictObject({
   system: z.union([SystemContext, z.null()]).optional(),
@@ -2396,9 +2442,7 @@ export const MapReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  matched_entities: z.array(MapMatchedEntity).optional(),
   pin_status: MapPinStatus,
-  query: z.string().nullable().optional(),
   system: z.string(),
   total_entities: z
     .number()

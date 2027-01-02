@@ -39,8 +39,9 @@ use serde_json::Value;
 use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffImpactRequest,
-    CliDiffRequest, CliHistoryRequest, CliMapRequest, CliPinRequest, CliRefsScanRequest, CliRpc,
-    CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo, ScanPath,
+    CliDiffRequest, CliHistoryRequest, CliMapLookupRequest, CliMapRequest, CliPinRequest,
+    CliRefsScanRequest, CliRpc, CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo,
+    ScanPath,
 };
 use crate::daemon::{
     DEFAULT_IDLE_SECS, DaemonRunConfig, ExposeMode, NamedWorkspace, ServerMode, UiMode, block_on,
@@ -262,7 +263,7 @@ enum HookClient {
         /// A blocked stop continued the run, so this stop does not block again.
         #[arg(long)]
         stop_hook_active: bool,
-        /// Include the full system map in the session-start response.
+        /// Include the output of `ael map` in the session-start response.
         #[arg(long)]
         include_map: bool,
         /// Base revision for checks [default: HEAD].
@@ -353,16 +354,25 @@ enum Commands {
     /// Read agent workflows or manage project skills.
     #[command(subcommand)]
     Skill(skill::Command),
-    /// Print the system map: workspace Context (`ael.System` and `ael.Term`), each component's
-    /// ownership, forbids and statement, then the rules that apply across the system.
+    /// Find where something lives in the spec, by keyword or component ID.
     ///
-    /// Pass optional keyword(s) to filter the map to matching components, rules, context, and
-    /// entities.
-    /// The header says whether `.ael/ael.pins` is present; the map does not check it. The map
-    /// ends with the commands to run next. It reads the spec only, never the code.
+    /// Passing a component ID (such as `ael map wal` or `ael map component.wal`) prints that
+    /// component's neighborhood: what it does, its files, what it uses, what uses it, what it
+    /// must not import, and the IDs of its operations, states, flows, invariants and decisions.
+    ///
+    /// Passing multiple keywords (or any query that is not a component ID) searches across all
+    /// entity kinds (components, operations, states, invariants, decisions and every other kind),
+    /// ranking matches by the words in their ID, title, statement and remaining text and printing
+    /// up to ten with the code bound to them. Pass several keywords, not a question: include
+    /// synonyms and likely identifiers, as in `ael map write busy lock timeout`. A keyword that
+    /// matches nothing is reported and does not affect the others.
+    ///
+    /// Without arguments, the map says what the system is and lists its top-level components;
+    /// `--json` then prints the whole map. It reads the spec and `.ael/ael.pins`, never the code,
+    /// so run `ael contract <file>` instead when you already know the file.
     Map {
-        /// Optional keyword(s) filtering components, rules, context, and entities in the map.
-        #[arg(value_name = "QUERY")]
+        /// Keywords to search across all entity kinds, or one component ID for its neighborhood.
+        #[arg(value_name = "KEYWORD")]
         query: Vec<String>,
         #[command(flatten)]
         output: OutputArgs,
@@ -1145,12 +1155,18 @@ fn dispatch(
             Ok(ExitCode::SUCCESS)
         }
         Commands::Map { query, output } => {
-            let joined = query.join(" ");
-            let filter = (!joined.trim().is_empty()).then_some(joined);
-            let report = system_map(root, filter, use_daemon)?;
-            write_report(out, output.json, output.pretty, &report, || {
-                render::map(&report)
-            })?;
+            let query = query.join(" ");
+            if query.trim().is_empty() {
+                let report = system_map(root, use_daemon)?;
+                write_report(out, output.json, output.pretty, &report, || {
+                    render::map(&report)
+                })?;
+            } else {
+                let lookup = call_or_local(root, use_daemon, &CliMapLookupRequest { query })?;
+                write_report(out, output.json, output.pretty, &lookup, || {
+                    render::map_lookup(&lookup)
+                })?;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Commands::Contract(args) => contract(root, args, use_daemon, out),
@@ -1707,12 +1723,8 @@ fn open_engine(root: &Path) -> Result<Engine> {
     Ok(Engine::new(EngineConfig::new(root))?)
 }
 
-pub(crate) fn system_map(
-    root: &Path,
-    query: Option<String>,
-    use_daemon: bool,
-) -> Result<MapReport> {
-    call_or_local(root, use_daemon, &CliMapRequest { query })
+pub(crate) fn system_map(root: &Path, use_daemon: bool) -> Result<MapReport> {
+    call_or_local(root, use_daemon, &CliMapRequest {})
 }
 
 /// List the `.ael/` files that differ from the base and ask on the terminal whether to accept them.

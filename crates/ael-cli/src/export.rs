@@ -341,7 +341,7 @@ fn export_workspace(
 
     let mut save = |chunk: &str, value: Value| records.push(&format!("w/{name}/{chunk}"), value);
     save("graph", serde_json::to_value(&graph)?)?;
-    save("map", serde_json::to_value(&engine.map(None)?)?)?;
+    save("map", serde_json::to_value(&engine.map()?)?)?;
     save(
         "check",
         serde_json::to_value(&engine.check(&CheckOptions::default())?)?,

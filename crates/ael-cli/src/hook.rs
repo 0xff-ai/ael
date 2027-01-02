@@ -303,7 +303,7 @@ pub fn seed_session_start(check: &HookCheck, state: &mut HookSessionState) -> Op
     }
     let (count, noun, _) = error_count(state.open_errors.values().sum());
     Some(Response::Context(format!(
-        "AEL protects this repository ({count} pre-existing {noun}; run `ael check` to inspect). Use `ael map` or `ael contract <file>` when exploring."
+        "AEL protects this repository ({count} pre-existing {noun}; run `ael check` to inspect). Before editing a file, run `ael contract <file>`. To find where something lives, run `ael map <keyword>...`."
     )))
 }
 
@@ -591,7 +591,7 @@ fn run_agent_hook_inner(
                         }
                     ) || crate::env_flag("AEL_HOOK_MAP");
                     if wants_map {
-                        let map = crate::system_map(root, None, use_daemon)?;
+                        let map = crate::system_map(root, use_daemon)?;
                         return Ok(Some(
                             request.encode(event, Response::Context(crate::render::map(&map))),
                         ));
@@ -603,7 +603,7 @@ fn run_agent_hook_inner(
                         return Ok(Some(request.encode(
                             event,
                             Response::Context(
-                                "AEL protects this repository. Use `ael map` or `ael contract <file>` when exploring; edits are checked automatically."
+                                "AEL protects this repository. Before editing a file, run `ael contract <file>`. To find where something lives, run `ael map <keyword>...`. Edits are checked automatically."
                                     .into(),
                             ),
                         )));
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(
             response,
             Response::Context(
-                "AEL protects this repository (1 pre-existing error; run `ael check` to inspect). Use `ael map` or `ael contract <file>` when exploring."
+                "AEL protects this repository (1 pre-existing error; run `ael check` to inspect). Before editing a file, run `ael contract <file>`. To find where something lives, run `ael map <keyword>...`."
                     .into()
             )
         );

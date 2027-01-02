@@ -399,7 +399,7 @@ fn handbook_ledger_walkthrough() {
         "## Declared unverified gaps (1)",
         "## Absences (1)",
         "ledger → accounts",
-        "# System map",
+        "# Matches: journal write entry",
         "# Edit contract",
         "# Operation `operation.post_entry` — Post entry",
         "JournalIoError",

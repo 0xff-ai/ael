@@ -292,20 +292,20 @@ fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     let full = render(&["contract", "--full", "src/api.rs"]);
     let inherited = render(&["contract", "src/storage.rs"]);
     let inspect = render(&["inspect", "operation.handle"]);
-    let map = render(&["map"]);
-    for view in [&map, &inherited] {
-        let rule = view.split_once("invariant.local_storage").unwrap().1;
-        assert!(
-            rule.contains("Except during migration.")
-                && rule.contains("only when `mode` is `sync`")
-        );
-    }
+    let map = render(&["map", "storage", "location"]);
+    let rule = |view: &str| {
+        let (_, rule) = view.split_once("invariant.local_storage").unwrap();
+        assert!(rule.contains("only when `mode` is `sync`"), "{rule}");
+        rule.to_owned()
+    };
+    rule(&map);
+    assert!(rule(&inherited).contains("Except during migration."));
     assert!(!inherited.contains("Network partitions interrupt writes."));
     assert!(
         render(&["contract", "--full", "src/storage.rs"])
             .contains("Network partitions interrupt writes.")
     );
-    for view in [&compact, &full, &inherited, &inspect, &map] {
+    for view in [&compact, &full, &inherited, &inspect] {
         assert_contains_all(view, SHARED_FACTS);
     }
     assert!(

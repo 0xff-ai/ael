@@ -111,7 +111,7 @@ pub use crate::impact::{
     UnmodeledChangeKind, UnmodeledChangeRow, render_diff_impact_markdown,
 };
 pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
-pub use crate::map::MapReport;
+pub use crate::map::{MapLookup, MapReport};
 pub use crate::reference::{
     CompactTemplateState, DepthAdvisoryDoc, DocReport, DocSection, FieldDoc, FieldRequirement,
     FunctionDoc, InheritedFieldDoc, ModuleDoc, OntologyReference, RulesReference, SchemaDoc,

@@ -1,41 +1,108 @@
 use crate::render::{code_list, md_cell};
 use ael_model::Term;
-use ael_model::views::{CorpusStatus, MapComponent, MapReport};
+use ael_model::views::{
+    CodeLocation, ComponentLocation, ComponentNeighborhood, CorpusStatus, MapLookup, MapMatch,
+    MapReport, MapSearch,
+};
 use askama::Template;
+use itertools::Itertools as _;
 
 use super::filters;
 
-/// Render the map as Markdown. Its last lines tell an agent what to run next.
+/// Files or components named in one location line before the rest is counted.
+const MAX_LOCATIONS: usize = 3;
+
+/// Render a few lines that say what the system is and how to search it.
 #[must_use]
 pub fn map(report: &MapReport) -> String {
-    let invariants_heading = if report.query.is_some() {
-        "Invariants"
-    } else {
-        "System invariants"
-    };
     super::render_with_newline(MapTemplate {
         map: report,
-        invariants_heading,
+        top_level: top_level(report),
     })
 }
 
-fn ownership(component: &MapComponent) -> String {
-    code_list(component.owns.iter().map(|glob| md_cell(glob)))
+/// Render the neighborhood of a component or the matches of a search as Markdown.
+#[must_use]
+pub fn map_lookup(lookup: &MapLookup) -> String {
+    match lookup {
+        MapLookup::Component(component) => {
+            super::render_with_newline(ComponentTemplate { c: component })
+        }
+        MapLookup::Search(search) => super::render_with_newline(SearchTemplate { search }),
+    }
+}
+
+/// IDs of the components without a parent, or the children of a single root.
+fn top_level(map: &MapReport) -> Vec<&str> {
+    let children = |parent: Option<&str>| -> Vec<&str> {
+        map.components
+            .iter()
+            .filter(|component| component.parent.as_deref() == parent)
+            .map(|component| component.id.as_str())
+            .collect()
+    };
+    let roots = children(None);
+    match roots.as_slice() {
+        [root] => {
+            let parts = children(Some(root));
+            if parts.is_empty() { roots } else { parts }
+        }
+        _ => roots,
+    }
 }
 
 fn avoid_list(term: &Term) -> String {
-    term.avoid
-        .iter()
-        .map(|entry| md_cell(entry))
-        .collect::<Vec<_>>()
-        .join(", ")
+    term.avoid.iter().map(|entry| md_cell(entry)).join(", ")
+}
+
+/// Where to look for a match: its own code, and the components it applies to when no file is known.
+fn location(found: &MapMatch) -> Option<String> {
+    let code = found.code.iter().map(code_location);
+    let components = found.components.iter().map(component_location);
+    let mut shown: Vec<String> = code.chain(components).collect();
+    let more = shown.len().saturating_sub(MAX_LOCATIONS);
+    shown.truncate(MAX_LOCATIONS);
+    match (shown.is_empty(), more) {
+        (true, _) => None,
+        (false, 0) => Some(shown.join(", ")),
+        (false, more) => Some(format!("{} (+{more} more)", shown.join(", "))),
+    }
+}
+
+fn code_location(code: &CodeLocation) -> String {
+    let anchors = code_list(code.anchors.iter());
+    match &code.path {
+        Some(path) if code.anchors.is_empty() => format!("`{path}`"),
+        Some(path) => format!("`{path}` ({anchors})"),
+        None => anchors,
+    }
+}
+
+fn component_location(component: &ComponentLocation) -> String {
+    match component.owns.as_slice() {
+        [] => format!("in {}", component.id),
+        [glob] => format!("in {} (`{glob}`)", component.id),
+        [glob, rest @ ..] => format!("in {} (`{glob}` +{} more)", component.id, rest.len()),
+    }
 }
 
 #[derive(Template)]
 #[template(path = "map.md", escape = "none")]
 struct MapTemplate<'a> {
     map: &'a MapReport,
-    invariants_heading: &'static str,
+    top_level: Vec<&'a str>,
+}
+
+#[derive(Template)]
+#[template(path = "map_component.md", escape = "none")]
+struct ComponentTemplate<'a> {
+    c: &'a ComponentNeighborhood,
+}
+
+#[derive(Template)]
+#[template(path = "map_search.md", escape = "none")]
+struct SearchTemplate<'a> {
+    search: &'a MapSearch,
 }
 
 #[cfg(test)]
@@ -43,8 +110,7 @@ mod tests {
     use ael_model::Workspace;
     use ael_model::views::MapPinStatus;
     use ael_model::{
-        CodeRef, Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule, SourceLoc, Term,
-        WorkspaceContext,
+        CodeRef, Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule, SymbolRef, Term,
     };
     use serde_json::{Value, json};
 
@@ -184,74 +250,89 @@ mod tests {
         }
     }
 
-    #[test]
-    fn map_filtered_template_renders_header_sections_and_zero_matches() {
-        let mut ws = hono_workspace();
-        let mut op = entity(json!({
-            "kind": "operation",
-            "id": "authenticate",
-            "owner": component_ref("auth_middleware"),
-            "statement": "Authenticate incoming requests."
-        }));
-        op.loc = Some(SourceLoc {
-            file: ".ael/behavior.k".into(),
-            line: 42,
-        });
-        ws.graph.entities.insert(op.key.clone(), op);
-        ws.context = WorkspaceContext {
-            system: None,
-            terms: vec![Term {
-                title: "Auth".into(),
-                statement: "Authenticate incoming requests.".into(),
-                avoid: vec![],
-                loc: None,
-            }],
-        };
-
-        let filtered =
-            MapReport::from_workspace_filtered(&ws, MapPinStatus::Present, Some("authenticate"));
-        let md = super::map(&filtered);
-        assert!(
-            md.starts_with("# System map: hono (filter: authenticate)\n"),
-            "{md}"
-        );
-        assert!(md.contains("## Context\n\n### Terms\n"), "{md}");
-        assert!(md.contains("**Auth**"), "{md}");
-        assert!(md.contains("## Components"), "{md}");
-        assert!(!md.contains("## System invariants"), "{md}");
-        assert!(!md.contains("Requirements:"), "{md}");
-        assert!(
-            md.contains(
-                "## Matching entities\n- `operation.authenticate` (`.ael/behavior.k:42`) [auth_middleware] — Authenticate incoming requests."
-            ),
-            "{md}"
-        );
-
-        let zero =
-            MapReport::from_workspace_filtered(&ws, MapPinStatus::Present, Some("nothingmatches"));
-        let zero_md = super::map(&zero);
-        assert!(
-            zero_md.starts_with("# System map: hono (filter: nothingmatches)\n"),
-            "{zero_md}"
-        );
-        assert!(
-            zero_md.contains("No modeled entities matched `nothingmatches`."),
-            "{zero_md}"
-        );
-        assert!(!zero_md.contains("## Components"), "{zero_md}");
-        assert!(!zero_md.contains("## Matching entities"), "{zero_md}");
+    fn lookup(ws: &Workspace, query: &str) -> String {
+        super::map_lookup(&MapLookup::from_workspace(ws, None, query))
     }
 
     #[test]
-    fn map_keeps_child_forbids_and_requirement_ids_in_both_formats() {
+    fn search_lists_matches_with_their_condition_and_location() {
+        let mut ws = hono_workspace();
+        let mut expiry = entity(json!({
+            "kind": "invariant",
+            "id": "token_expiry",
+            "scope": [component_ref("auth_middleware"), component_ref("cors")],
+            "statement": "Reject an expired | token.",
+            "holds_in": [{"mode": ["strict"]}]
+        }));
+        expiry.title = "Token expiry".into();
+        ws.graph = Graph::build_with_overlays(
+            ws.graph.entities.into_values().chain([expiry]).collect(),
+            vec![ImplBinding {
+                target: "operation.match_route".parse().unwrap(),
+                code: vec![CodeRef::Symbol(SymbolRef::new("Router::match"))],
+                verifiers: Vec::new(),
+                gaps: Vec::new(),
+                loc: None,
+            }],
+            vec![],
+            Default::default(),
+            vec![],
+        );
+        ws.context.terms = vec![Term {
+            title: "Token".into(),
+            statement: "Proof of identity.".into(),
+            avoid: vec!["cookie".into()],
+            loc: None,
+        }];
+        assert_eq!(
+            lookup(&ws, "token stall"),
+            "# Matches: token stall\n\n\
+             No match: stall\n\n\
+             - **Token**: Proof of identity. (avoid: cookie)\n\n\
+             - `invariant.token_expiry` — Reject an expired \\| token.\n  \
+             - Holds only when `mode` is `strict`\n  \
+             - in auth_middleware, in cors\n\n\
+             Expand an ID with `ael inspect <id>`, or a component with `ael map <id>`. \
+             Before you edit a file, run `ael contract <file>`.\n"
+        );
+        assert!(lookup(&ws, "match_route").contains("\n  - `Router::match`, in router\n"));
+
+        let nothing = lookup(&ws, "nothingmatches");
+        assert!(
+            nothing.contains("No match: nothingmatches\n\nNothing in the spec matches."),
+            "{nothing}"
+        );
+    }
+
+    #[test]
+    fn component_id_lists_its_neighbors_by_id() {
+        let markdown = lookup(&hono_workspace(), "auth_middleware");
+        assert_eq!(
+            markdown,
+            "# auth_middleware: Fixture (in middleware)\n\n\
+             Authenticate requests.\n\n\
+             Files: src/middleware/basic-auth/**\n\
+             Must not import: jsx\n\
+             Invariants: app_dispatch, auth_middleware, middleware\n\n\
+             Expand an ID with `ael inspect <kind>.<id>`. \
+             To search across all entity kinds instead, pass multiple keywords: `ael map <keywords...>`. \
+             Before you edit a file, run `ael contract <file>`.\n"
+        );
+    }
+
+    #[test]
+    fn overview_names_the_top_level_and_leaves_descriptions_out() {
         let map = MapReport::from_workspace(&hono_workspace(), MapPinStatus::Present);
         let markdown = super::map(&map);
         assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
         assert!(
-            markdown.contains("!jsx — Authenticate requests."),
-            "{markdown}"
+            markdown.contains(
+                "Top-level components: adapters, client, context, helper, jsx, middleware, request, router, utils, validator\n"
+            ),
+            "a single root is replaced by its children: {markdown}"
         );
-        assert!(!markdown.contains("Authentication runs independently of rendering."));
+        assert!(!markdown.contains("Authenticate requests."), "{markdown}");
+        assert!(markdown.len() < 800, "{} bytes", markdown.len());
 
         let wire = serde_json::to_value(&map).unwrap();
         let auth = wire["components"]
@@ -274,13 +355,12 @@ mod tests {
             wire["facets"]["requirements"]["ids"],
             json!(["routing", "web_api"])
         );
-        assert!(wire.get("role").is_none(), "{wire}");
         let decoded: MapReport = serde_json::from_value(wire).unwrap();
         assert_eq!(super::map(&decoded), markdown);
     }
 
     #[test]
-    fn map_lists_every_requirement_decision_and_flow_in_both_formats() {
+    fn map_json_lists_every_requirement_decision_and_flow() {
         let ids: Vec<String> = (0..30).map(|n| format!("entry_{n:02}")).collect();
         let entities = ids
             .iter()
@@ -298,16 +378,9 @@ mod tests {
             ..Workspace::default()
         };
         let map = MapReport::from_workspace(&ws, MapPinStatus::Present);
-        let markdown = super::map(&map);
         let wire = serde_json::to_value(&map).unwrap();
-        for (field, label) in [
-            ("requirements", "Requirements"),
-            ("decisions", "Decisions"),
-            ("flows", "Flows"),
-        ] {
+        for field in ["requirements", "decisions", "flows"] {
             assert_eq!(wire["facets"][field], json!({"ids": ids}));
-            let line = format!("{label}: {}", ids.join(", "));
-            assert!(markdown.lines().any(|l| l == line), "{markdown}");
         }
     }
 
@@ -327,7 +400,6 @@ mod tests {
             ws.graph.entities.insert(component.key.clone(), component);
         }
         let map = MapReport::from_workspace(&ws, MapPinStatus::Missing);
-        assert!(super::map(&map).contains("First line. Second \\| line."));
         let wire = serde_json::to_value(map).unwrap();
         let components = wire["components"].as_array().unwrap();
         for expected in [
@@ -351,7 +423,10 @@ mod tests {
         assert_eq!(map.corpus_status, CorpusStatus::Partial);
         let markdown = super::map(&map);
         assert!(markdown.contains("> **Warning:**"), "{markdown}");
-        assert!(markdown.contains("auth_middleware"), "{markdown}");
+        assert!(
+            markdown.contains("Top-level components: adapters"),
+            "{markdown}"
+        );
     }
 
     #[test]
@@ -363,8 +438,8 @@ mod tests {
         let tail = markdown.trim_end().lines().last().unwrap();
         for command in [
             "`ael contract <file>`",
-            "`ael inspect --kind <kind>`",
-            "`ael inspect <id>`",
+            "`ael map write busy lock timeout`",
+            "`ael map <id>`",
             "`ael check`",
         ] {
             assert!(tail.contains(command), "missing {command} in: {tail}");
@@ -375,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn map_is_compact_at_hono_scale() {
+    fn map_json_is_compact_at_hono_scale() {
         let ws = hono_workspace();
         let map = MapReport::from_workspace(&ws, MapPinStatus::Present);
         assert_eq!(map.total_entities, ws.graph.entities.len());
@@ -406,14 +481,6 @@ mod tests {
         );
         assert_eq!(map.local_invariants, 22);
         let json_bytes = serde_json::to_vec(&map).unwrap().len();
-        let markdown = super::map(&map);
-        assert!(
-            markdown.contains("+22 component-local invariants"),
-            "{markdown}"
-        );
-        assert!(!markdown.contains("scope:"));
-        assert!(markdown.contains("Flows: dispatch"));
-        assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
         assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
     }
 
@@ -467,9 +534,43 @@ mod tests {
             ["invariant.cross_cutting_rule", "invariant.global_rule"]
         );
         assert_eq!(map.local_invariants, 1);
-        let md = super::map(&map);
-        assert!(md.contains("scope server,acl"), "{md}");
-        assert!(md.contains("+1 component-local invariant\n"));
-        assert!(!md.contains("acl_only_rule"));
+    }
+
+    #[test]
+    fn map_and_search_pluralize_singular_counts() {
+        let single_ws = Workspace {
+            graph: Graph::build_with_overlays(
+                vec![entity(json!({"kind": "component", "id": "solo"}))],
+                vec![],
+                vec![],
+                Default::default(),
+                vec![],
+            ),
+            ..Workspace::default()
+        };
+        let single_md = super::map(&MapReport::from_workspace(
+            &single_ws,
+            MapPinStatus::Present,
+        ));
+        assert!(single_md.contains("\n1 entity |"), "{single_md}");
+
+        let eleven: Vec<Entity> = (0..11)
+            .map(|n| {
+                entity(json!({
+                    "kind": "requirement",
+                    "id": format!("lock_{n:02}"),
+                    "statement": "Lock rule."
+                }))
+            })
+            .collect();
+        let eleven_ws = Workspace {
+            graph: Graph::build_with_overlays(eleven, vec![], vec![], Default::default(), vec![]),
+            ..Workspace::default()
+        };
+        let search_md = lookup(&eleven_ws, "lock");
+        assert!(
+            search_md.contains("1 weaker match left out."),
+            "{search_md}"
+        );
     }
 }

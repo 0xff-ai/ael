@@ -1,4 +1,3 @@
-//! The system map: every component's boundaries and the rules that apply across them, read from
-//! the compiled spec alone.
+//! The system map and lookups in it, read from the compiled spec and its pins, never the code.
 
-pub use ael_model::views::{CorpusStatus, MapPinStatus, MapReport};
+pub use ael_model::views::{CorpusStatus, MapLookup, MapPinStatus, MapReport};

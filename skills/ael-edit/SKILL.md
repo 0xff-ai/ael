@@ -7,7 +7,7 @@ description: Audit an AEL spec, propose a revision, or prepare authorized change
 
 For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only scaffold files without `.k` specs.
 
-From the repository root, check for entities with `ael map` or read `.ael/*.k`. If `.ael/` is absent or has no `.k` spec yet, report that. Stop there for an audit. Follow `ael skill show init` only if asked to design or create a first spec.
+From the repository root, run `ael map` to see whether the spec has entities. Find the ones a revision touches with `ael map <keyword>...`, or read `.ael/*.k`. If `.ael/` is absent or has no `.k` spec yet, report that. Stop there for an audit. Follow `ael skill show init` only if asked to design or create a first spec.
 
 ## 1. Diagnose the disagreement
 

@@ -136,6 +136,11 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<crate::HistoryReport>(),
     },
     SchemaEntry {
+        name: "MapLookup",
+        cli_command: "ael map KEYWORD --json",
+        generate: || json_schema_for::<crate::MapLookup>(),
+    },
+    SchemaEntry {
         name: "MapReport",
         cli_command: "ael map --json",
         generate: || json_schema_for::<crate::MapReport>(),
@@ -370,6 +375,7 @@ mod tests {
                 "GitState",
                 "HistoryBatch",
                 "HistoryReport",
+                "MapLookup",
                 "MapReport",
                 "RefsScanReport",
                 "RenderedContext",
@@ -436,7 +442,10 @@ mod tests {
                 })
                 .unwrap(),
         );
-        assert_report_schema("MapReport", engine.map(None).unwrap());
+        assert_report_schema("MapReport", engine.map().unwrap());
+        for query in ["core", "store"] {
+            assert_report_schema("MapLookup", engine.map_lookup(query).unwrap());
+        }
         assert_report_schema(
             "VetReport",
             engine

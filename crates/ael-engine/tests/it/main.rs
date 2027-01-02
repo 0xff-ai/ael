@@ -10,6 +10,7 @@ mod continuation_commands;
 mod drift_change_diff;
 mod external_forbids;
 mod index_config;
+mod map_lookup;
 mod mixed_file_imports;
 mod owner;
 mod ownership;

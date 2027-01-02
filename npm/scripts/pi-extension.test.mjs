@@ -326,7 +326,7 @@ ael.Term {
 
   const pi = await session('compact', { cwd: ctxRepo, install: { bin: flaky, noMap: false } });
   const beforeCompaction = (await start(pi)).ael_system_map;
-  assert.match(beforeCompaction, /^# System map: Gorilla Mux\n\n## Context\n/);
+  assert.match(beforeCompaction, /^# System map: Gorilla Mux\n\nHTTP request router/);
   assert.match(beforeCompaction, /Reverse routing/);
   assert.equal(pi.calls.length, 1);
 

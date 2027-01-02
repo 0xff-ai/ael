@@ -335,7 +335,9 @@ ael.Operation("tock") {
         &["**ADDED** `operation.tock` in `component.fixture`"],
     );
 
-    // The owner is a search term, as it was while the ID held it.
-    let map = run(&repo, &["map", "fixture"]);
-    assert_contains(&map, &["`operation.tick`", "`operation.tock`"]);
+    // The component ID shows its operations, and the owner is also a search term.
+    let neighborhood = run(&repo, &["map", "fixture"]);
+    assert_contains(&neighborhood, &["Operations: tick, tock"]);
+    let search = run(&repo, &["map", "fixture", "after"]);
+    assert_contains(&search, &["`operation.tock`"]);
 }
