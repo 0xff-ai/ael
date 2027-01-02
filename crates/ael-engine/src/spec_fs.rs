@@ -259,10 +259,6 @@ impl<'a> SpecDir<'a> {
     }
 }
 
-#[cfg(windows)]
-#[path = "windows.rs"]
-pub mod windows;
-
 fn ensure_flat_ael_filename(filename: &str) -> Result<()> {
     ensure!(
         !filename.is_empty()

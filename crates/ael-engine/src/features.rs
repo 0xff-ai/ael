@@ -141,7 +141,10 @@ pub(crate) fn build_base_index_config(
 }
 
 pub(crate) fn manifest_settings(dir: &Path) -> EngineResult<Workspace> {
-    let invalid = |e: anyhow::Error| EngineError::InvalidInput(format!("{e:#}"));
+    let root = dir.parent().unwrap_or(dir);
+    let invalid = |e: anyhow::Error| {
+        EngineError::InvalidInput(crate::error::relativize_message(&format!("{e:#}"), root))
+    };
     let mut manifest = ael_kcl::KclManifest::load(dir).map_err(invalid)?;
     Ok(Workspace {
         packs: manifest.enabled_packs().map_err(invalid)?,

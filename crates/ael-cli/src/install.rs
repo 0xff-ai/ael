@@ -406,7 +406,7 @@ fn remove_empty_dir(parent: &Path, name: &str) -> bool {
 }
 
 #[cfg(windows)]
-use ael_engine::spec_fs::windows::{open_file, pin_directory};
+use crate::windows::{open_file, pin_directory};
 
 #[cfg(windows)]
 pub(crate) fn directory_lock(dir: &Path) -> Result<File> {

@@ -649,9 +649,7 @@ fn scan_makes_each_nested_go_module_and_python_project_a_build_unit() {
         .write("libs/tools/run.py", "def run():\n    return 2\n");
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let scan = engine
-        .scan_report(&ael_engine::ScanOptions::default())
-        .unwrap();
+    let scan = engine.scan(&ael_engine::ScanOptions::default()).unwrap();
     let units: Vec<(&str, &str, &str)> = scan
         .build_units
         .items
@@ -733,7 +731,7 @@ fn scan_counts_go_and_python_importers_per_package_level_name() {
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let scan = engine
-        .scan_report(&ael_engine::ScanOptions {
+        .scan(&ael_engine::ScanOptions {
             symbols: true,
             ..Default::default()
         })
@@ -782,7 +780,7 @@ fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let scan = engine
-        .scan_report(&ael_engine::ScanOptions {
+        .scan(&ael_engine::ScanOptions {
             symbols: true,
             ..Default::default()
         })

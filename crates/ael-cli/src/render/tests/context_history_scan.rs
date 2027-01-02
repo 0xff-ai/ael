@@ -879,7 +879,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     // A bare scan stays compact: no raw test dump and no reversed "candidate forbids" table.
-    let bare = engine.scan().unwrap();
+    let bare = engine.scan(&ScanOptions::default()).unwrap();
     assert!(bare.tests.is_none(), "default scan must omit test dump");
     assert_md(&render::scan(&bare), &[], &["Candidate forbids"]);
     assert_eq!(bare.cycles.len(), 1);
@@ -897,7 +897,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
 
     // `--path` scopes every section, `--symbols --internal --tests` widen the inventory.
     let scoped = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             path: Some("crates/journal".to_owned()),
             symbols: true,
             internal: true,
@@ -993,7 +993,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
         .count();
     assert_eq!(imports, 1, "{jsonl}");
     let disabled = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             git_window: 0,
             ..Default::default()
         })
@@ -1008,7 +1008,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     ] {
         let rules: String = (0..count).map(|n| format!("/dir{n}/ @team\n")).collect();
         repo.write("CODEOWNERS", &rules);
-        let md = render::scan(&engine.scan().unwrap());
+        let md = render::scan(&engine.scan(&ScanOptions::default()).unwrap());
         let line = md
             .split_inclusive('\n')
             .find(|line| line.starts_with("**CODEOWNERS**"))
@@ -1019,7 +1019,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     // A broken `.ael/` must NOT fail `scan` — owners fall back cleanly to empty.
     repo.spec("system.k", "not valid kcl {{{");
     let broken = engine
-        .scan()
+        .scan(&ScanOptions::default())
         .expect("scan must succeed even with broken .ael/");
     assert!(broken.groups.items.iter().all(|g| g.owners.is_empty()));
 }
@@ -1037,12 +1037,12 @@ fn scan_shows_declarations_only_with_symbols() {
     }
     let mut engine =
         ael_engine::Engine::new(ael_engine::EngineConfig::new(anchor_repo.root())).unwrap();
-    let default_scan = engine.scan().unwrap();
+    let default_scan = engine.scan(&ScanOptions::default()).unwrap();
     assert!(default_scan.symbols.is_none());
     assert!(!render::scan(&default_scan).contains("## Public declarations"));
 
     let sym_scan = engine
-        .scan_report(&ael_engine::ScanOptions {
+        .scan(&ael_engine::ScanOptions {
             symbols: true,
             ..Default::default()
         })
@@ -1340,18 +1340,14 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
         &[],
     );
 
-    let map_md = render::map(&engine.map().unwrap());
+    let map_md = render::map(&engine.map(None).unwrap());
     assert_md(
         &map_md,
         &["## Components\n\n! marks forbidden imports"],
         &[],
     );
 
-    let scan_md = render::scan(
-        &engine
-            .scan_report(&ael_engine::ScanOptions::default())
-            .unwrap(),
-    );
+    let scan_md = render::scan(&engine.scan(&ael_engine::ScanOptions::default()).unwrap());
     assert_md(
         &scan_md,
         &[
@@ -1515,7 +1511,7 @@ fn scan_and_vet_render_path_missing_and_past_end_notices_cleanly() {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     let missing_scan = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             path: Some("does/not/exist".to_owned()),
             ..Default::default()
         })
@@ -1528,7 +1524,7 @@ fn scan_and_vet_render_path_missing_and_past_end_notices_cleanly() {
     );
 
     let docs_scan = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             path: Some("docs".to_owned()),
             ..Default::default()
         })

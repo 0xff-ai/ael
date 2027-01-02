@@ -22,7 +22,7 @@ fn scan_files_section_and_planning_skip_git_when_not_needed() {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     let files = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             section: Some("files".into()),
             ..Default::default()
         })
@@ -41,7 +41,7 @@ fn scan_files_section_and_planning_skip_git_when_not_needed() {
 
     for section in ["symbols", "tests", "fidelity", "units"] {
         let report = engine
-            .scan_report(&ScanOptions {
+            .scan(&ScanOptions {
                 section: Some(section.into()),
                 ..Default::default()
             })
@@ -73,14 +73,14 @@ fn scan_returns_complete_results_without_pagination() {
     }
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let files = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             section: Some("files".into()),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(files.files.unwrap().items.len(), 25);
     let symbols = engine
-        .scan_report(&ScanOptions {
+        .scan(&ScanOptions {
             symbols: true,
             ..Default::default()
         })

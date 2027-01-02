@@ -32,6 +32,49 @@ pub enum Question {
     SoleFileEvidence { file: String, obligations: usize },
 }
 
+impl Question {
+    /// Slug and one-sentence statement of every `vet/*` advisory, matching
+    /// [`super::DepthAdvisory::TABLE`]. `ael doc` reads this table.
+    pub const TABLE: [(&'static str, &'static str); 9] = [
+        (
+            "vet/missing-file-purpose",
+            "A whole-file verifier lacks a purpose. Identify the assertion that supports the claim.",
+        ),
+        (
+            "vet/missing-symbol-purpose",
+            "A symbol anchor lacks a purpose. Explain which part of the claim the symbol supports.",
+        ),
+        (
+            "vet/unverified-entity",
+            "The entity has no bound verifier. Check for a declared gap with `ael vet --section gaps`.",
+        ),
+        (
+            "vet/unconnected-state",
+            "The component has operations but no reads, writes, transitions or derivations connect this state.",
+        ),
+        (
+            "vet/invariant-without-evidence",
+            "The invariant has neither a bound verifier nor a declared verification gap.",
+        ),
+        (
+            "vet/unresolved-verifier",
+            "A bound verifier does not resolve. Run `ael check` to locate the broken binding.",
+        ),
+        (
+            "vet/non-public-code",
+            "A code binding names a non-public declaration. Renaming it breaks the binding. Keep it only if it represents the component boundary.",
+        ),
+        (
+            "vet/whole-file-tests",
+            "A verifier binds a file with indexed tests. Adding a test changes the whole-file pin. Use `ael scan --anchors --path <file>` to bind the relevant tests by name.",
+        ),
+        (
+            "vet/sole-file-evidence",
+            "One whole file supplies all evidence for a claim where symbol anchors exist, or without a stated purpose. Compare its assertions with `ael vet --section evidence`.",
+        ),
+    ];
+}
+
 /// The guarantee an author associates with a file. Resolution cannot establish entailment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FileClaim {

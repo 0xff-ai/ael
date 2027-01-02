@@ -145,7 +145,7 @@ fn session_file(path: &Path, lock: bool) -> std::io::Result<File> {
 }
 
 #[cfg(windows)]
-use ael_engine::spec_fs::windows::open_file as session_file;
+use crate::windows::open_file as session_file;
 
 /// Starting a session deletes the files of sessions idle for longer than this.
 const SESSION_LIMIT: Duration = Duration::from_hours(30 * 24);

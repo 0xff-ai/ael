@@ -88,7 +88,7 @@ contract Vault is IVault {
     let verifier = "VaultTest::test_Deposit";
     assert!(spans.iter().any(|s| s.qualified == verifier));
     for internal in [false, true] {
-        let scan = e.scan_report(&ScanOptions {
+        let scan = e.scan(&ScanOptions {
             symbols: true,
             internal,
             ..Default::default()
@@ -316,7 +316,7 @@ fn discovery() -> anyhow::Result<()> {
     r.write("lib/math.ts", "export const x=1;")
         .write("vault/foundry.toml", PROFILE)
         .write("vault/src/V.sol", "contract V {}");
-    let scan = open_engine(&r).scan_report(&Default::default())?;
+    let scan = open_engine(&r).scan(&Default::default())?;
     assert_eq!(scan.build_units.items.len(), 1);
     let unit = &scan.build_units.items[0];
     assert_eq!(unit.kind, "foundry");

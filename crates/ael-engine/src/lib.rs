@@ -138,7 +138,9 @@ pub use crate::vet::{
     VetOptions, VetReport,
 };
 pub use ael_ast::{IgnoreFilter, RepoPath};
-pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};
+pub use ael_kcl::{
+    InitReport, KclError, has_authored_files, init_workspace_with_ignores, relativize_message,
+};
 pub use target::{ResolvedTarget, TargetSpec, lexical_path_key};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]

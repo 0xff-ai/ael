@@ -58,7 +58,6 @@ pub(crate) enum ApiErrorCode {
     NotFound,
     UnknownWorkspace,
     EngineError,
-    SerializationError,
 }
 
 impl From<ael_engine::ErrorCode> for ApiErrorCode {
@@ -151,7 +150,7 @@ impl CliRpc for CliMapRequest {
     type Response = MapReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapReport> {
-        engine.map_filtered(self.query.as_deref())
+        engine.map(self.query.as_deref())
     }
 }
 
@@ -311,7 +310,7 @@ impl CliRpc for CliScanRequest {
     type Response = RepoScan;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<RepoScan> {
-        engine.scan_report(&self.options)
+        engine.scan(&self.options)
     }
 }
 

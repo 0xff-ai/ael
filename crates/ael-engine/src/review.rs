@@ -70,13 +70,16 @@ pub(crate) fn build_check_review(
         (Some(_), Some(paths)) => (paths, None),
         (Some(base), None) => match git.changed_files(base, &DiffTarget::Worktree) {
             Ok(paths) => (paths, None),
-            Err(err) => (
-                Vec::new(),
-                Some(format!(
-                    "worktree diff unavailable: {}",
-                    truncate(&one_line(&err.to_string()), 160)
-                )),
-            ),
+            Err(err) => {
+                let sanitized = crate::error::relativize_message(&err.to_string(), repo_root);
+                (
+                    Vec::new(),
+                    Some(format!(
+                        "worktree diff unavailable: {}",
+                        truncate(&one_line(&sanitized), 160)
+                    )),
+                )
+            }
         },
         (None, _) => (
             Vec::new(),

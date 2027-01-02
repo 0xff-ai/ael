@@ -21,7 +21,7 @@ use tokio::time::{sleep, timeout};
 
 #[cfg(windows)]
 use super::pipe::connect;
-use super::protocol::{ApiErrorEnvelope, DaemonInfo};
+use super::protocol::{ApiErrorEnvelope, CliRpc, DaemonInfo};
 
 const STARTUP_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -189,6 +189,13 @@ impl DaemonClient {
         body: &B,
     ) -> std::result::Result<R, ClientError> {
         self.post_json_with_timeout(path, body, RPC_TIMEOUT).await
+    }
+
+    pub(crate) async fn post_cli_rpc<R: CliRpc>(
+        &self,
+        body: &R,
+    ) -> std::result::Result<R::Response, ClientError> {
+        self.post_json_rpc(R::PATH, body).await
     }
 
     async fn post_json_with_timeout<B: Serialize, R: DeserializeOwned>(

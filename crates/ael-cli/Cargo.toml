@@ -50,7 +50,7 @@ rustix.workspace = true
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4"
 mimalloc = { workspace = true, features = ["v2"] }
-windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [dev-dependencies]
 ael-testkit.workspace = true

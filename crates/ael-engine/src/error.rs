@@ -1,6 +1,6 @@
 //! Typed error hierarchy for [`crate::Engine`] and engine subsystems.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ael_model::ResolveEntityError;
 use serde::{Deserialize, Serialize};
@@ -106,6 +106,20 @@ pub enum EngineError {
     /// Filesystem or dirfd-contained spec I/O failed.
     #[error(transparent)]
     Io(anyhow::Error),
+}
+
+pub use ael_kcl::relativize_message;
+
+/// Relativize a host path out of an error's rendered chain, preserving the original error when
+/// no host path matched so typed downcasts remain intact.
+pub(crate) fn relativize_error(err: anyhow::Error, root: &Path) -> anyhow::Error {
+    let message = format!("{err:#}");
+    let sanitized = relativize_message(&message, root);
+    if sanitized == message {
+        err
+    } else {
+        anyhow::anyhow!("{sanitized}")
+    }
 }
 
 impl EngineError {

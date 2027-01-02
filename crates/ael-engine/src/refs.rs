@@ -248,9 +248,9 @@ fn file_precision(
     }
 }
 
-fn type_only_flag(index: &SymbolIndex, imp: &SymbolSpan) -> Option<bool> {
+fn type_only_flag(resolution: &ael_ast::model::ImportResolution) -> Option<bool> {
     matches!(
-        index.import_type_only_origin(imp),
+        resolution.type_only_origin,
         TypeOnlyOrigin::ExplicitTypeDeclaration | TypeOnlyOrigin::ProvenTypingGuard
     )
     .then_some(true)
@@ -276,7 +276,7 @@ fn import_outcome(
     file: &str,
     imp: &SymbolSpan,
 ) -> ael_ast::resolve::ResolutionOutcome {
-    let outcome = index.resolve_import_for_scan_outcome(imp);
+    let outcome = index.resolve_import_outcome(imp);
     if counted.insert((file.to_owned(), imp.start_line(), imp.bytes.start)) {
         counts.record_outcome(imp, &outcome);
     }
@@ -469,7 +469,7 @@ fn visit_resolved_imports<'a>(
             let outcome = match counted.as_deref_mut() {
                 Some(set) => import_outcome(index, counts, set, source_file, imp),
                 None => {
-                    let outcome = index.resolve_import_for_scan_outcome(imp);
+                    let outcome = index.resolve_import_outcome(imp);
                     counts.record_outcome(imp, &outcome);
                     outcome
                 }
@@ -808,7 +808,7 @@ pub(crate) fn build_refs_report(
                 local_alias: alias_for_import(site.imp, &imported),
                 imported_name: imported,
                 first_hop: first_hop(site.dest),
-                type_only: type_only_flag(index, site.imp),
+                type_only: type_only_flag(&site.outcome.resolution),
                 route_kind: site.route.into(),
                 precision,
                 owners,
@@ -851,7 +851,7 @@ pub(crate) fn build_refs_report(
                     local_alias: alias_for_import(imp, &imported),
                     imported_name: imported.clone(),
                     first_hop: first_hop(dest),
-                    type_only: type_only_flag(index, imp),
+                    type_only: type_only_flag(&outcome.resolution),
                     route_kind: route.into(),
                     precision,
                     owners: owners_for(bound, &dest.file, None),

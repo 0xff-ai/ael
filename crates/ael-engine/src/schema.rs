@@ -436,7 +436,7 @@ mod tests {
                 })
                 .unwrap(),
         );
-        assert_report_schema("MapReport", engine.map().unwrap());
+        assert_report_schema("MapReport", engine.map(None).unwrap());
         assert_report_schema(
             "VetReport",
             engine

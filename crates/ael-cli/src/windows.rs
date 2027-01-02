@@ -11,7 +11,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 /// Hold each ancestor without FILE_SHARE_DELETE so a rename cannot redirect a write.
 /// The path must be absolute. Junctions and other reparse points are refused.
-pub fn pin_directory(path: &Path, create: bool) -> io::Result<Vec<File>> {
+pub(crate) fn pin_directory(path: &Path, create: bool) -> io::Result<Vec<File>> {
     let mut handles = Vec::new();
     let mut current = PathBuf::new();
     for component in path.components() {
@@ -48,7 +48,7 @@ pub fn pin_directory(path: &Path, create: bool) -> io::Result<Vec<File>> {
 }
 
 /// Open an ordinary file without following redirects, optionally creating a lock file.
-pub fn open_file(path: &Path, lock: bool) -> io::Result<File> {
+pub(crate) fn open_file(path: &Path, lock: bool) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .write(lock)

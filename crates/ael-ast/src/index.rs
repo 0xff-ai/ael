@@ -1523,16 +1523,6 @@ impl SymbolIndex {
             })
     }
 
-    /// Resolve a scan edge with full resolution issues preserved.
-    pub fn resolve_import_for_scan_outcome(&self, span: &SymbolSpan) -> ResolutionOutcome {
-        self.resolve_import_outcome(span)
-    }
-
-    /// Resolve a scan edge without counting uses of local bindings as external dependencies.
-    pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
-        self.resolve_import_for_scan_outcome(span).resolution
-    }
-
     pub fn resolve_import_targets(&self, span: &SymbolSpan) -> Vec<String> {
         self.resolve_import(span)
             .files

@@ -6,7 +6,7 @@
         "crates::ael-engine::tests::it::context_history_scan::context_projection_preserves_roots_and_invariants": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "8e6d41bee7d50e074e8a5f189e16ace4806d82745559e5fbe2f0eadc3605b43b",
-          "body_hash": "84b9ffcd0e77ce53ecacb1adc891679549e377a49733d6c7ecf83a9d31b98fae"
+          "body_hash": "de75aaeff1b20c35f6195a5a89797bc55c451a2399718ab6bd8c9ac29c388e46"
         }
       }
     },
@@ -15,12 +15,12 @@
         "crates::ael-wasm::src::snapshot::tests::file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "6daa2bfcef82de0e61efae660a1b3c030876ca47018cdee212f77c3622a86639",
-          "body_hash": "53467d8973641f2b2dc0cea9bb75dee87a9a25f0514b38bf40fa5e15e20e4e71"
+          "body_hash": "27e42a1e21613dfbda642e83e947c367366a09920093d38d0deed557c0a5b9c4"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_matches_every_registered_workbench_schema": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "551dfd0b8a9ebd186cead6621fb707f1dcef5ce7927377ecdd3a46f48592dc9b",
-          "body_hash": "70547ac5911d31420619a6af208c84d20623dae34fb67efc77c636190105580b"
+          "body_hash": "872bdf7ae243290d4d7283d04d81ee68cea09014ec8e275b4469e8cf9069a4f4"
         }
       }
     },
@@ -186,7 +186,7 @@
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_compiles_repo_self_model_cleanly": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "ede88005698af5d510617c29932c6c7393264fdb8a0e1d4c3f12d68d00e9186f",
-          "body_hash": "f1a08eacc38a497ca8519bdaec3ab231ec11a3cec4032b205acaff9044f51575"
+          "body_hash": "d464100f81ec368a9ea5080b2e7b93c276afe4b8e1ede1b3623f4b91a29ba0f6"
         },
         "crates::ael-wasm::tests::owner_scope::parity_unrelated_owners_contribute_both_dependencies": {
           "file": "crates/ael-wasm/tests/owner_scope.rs",
@@ -225,9 +225,9 @@
     },
     "operation.edit_contracts": {
       "signatures": {
-        "crates::ael-engine::src::contract::EditContractBatch::for_paths": {
+        "crates::ael-engine::src::contract::ContractWorkspace::for_paths": {
           "file": "crates/ael-engine/src/contract.rs",
-          "signature_hash": "14c039fa8d044006cf2dcffddbfcd4ae5de3e66e2cb13f5bbac87000b3b356af"
+          "signature_hash": "15a1c0bdaae645d2fdb797258ed94e85a465fead581175cbcdc59a0b74cd3b56"
         },
         "crates::ael-engine::src::session::Engine::edit_contracts": {
           "file": "crates/ael-engine/src/session/mod.rs",
@@ -238,12 +238,12 @@
         "crates::ael-engine::src::contract::tests::contract_batch_keeps_prospective_files_and_isolates_escapes": {
           "file": "crates/ael-engine/src/contract/tests.rs",
           "signature_hash": "eb8d60d64f3dae5da54ac560652d6642b41cebbc53373171d06b7c49130ea9aa",
-          "body_hash": "ff626ddb446532a0bf7a1f2e7816302904e1f16c7faf6f2135e219d7814b5e2a"
+          "body_hash": "73f5a28560b0fa563fd4272dba2cf54948dbdc879bd850e9ba5f2fb0333f4d1e"
         },
         "crates::ael-engine::src::contract::tests::contract_keeps_only_file_local_operations_and_verifiers": {
           "file": "crates/ael-engine/src/contract/tests.rs",
           "signature_hash": "b4d0b73b4315cc4e6ae7775db27197aa42c36c03c0ef8d30b24d4808d208bd9d",
-          "body_hash": "8540f9430efa6347c88a73ee0e2244e85b6458abc989d3b4067705dd8224f8f7"
+          "body_hash": "5b390c6da7c5f606881abd0afd5098fc4874585b74a252a41cf58822d9e3c402"
         },
         "crates::ael-engine::src::contract::tests::contract_partial_batch_warns_and_keeps_available_items": {
           "file": "crates/ael-engine/src/contract/tests.rs",
@@ -293,9 +293,9 @@
     },
     "operation.explain_history": {
       "signatures": {
-        "crates::ael-engine::src::history::HistoryReport::build": {
+        "crates::ael-engine::src::history::build_history_report": {
           "file": "crates/ael-engine/src/history/mod.rs",
-          "signature_hash": "f7d58ce225fa850ec6e88dbced6f4e94fd0b3b4cca0c8bec8f3551829688cbf4"
+          "signature_hash": "a3b0cd6da16d6245060a94ef81e22096a99f98598f3fe605e55c0017e3a634ff"
         },
         "crates::ael-engine::src::history::git_provenance::EntityProvenanceTracer::collect": {
           "file": "crates/ael-engine/src/history/git_provenance.rs",
@@ -315,7 +315,7 @@
         "crates::ael-cli::src::render::tests::context_history_scan::history_walks_renames_decisions_assumptions_and_spec_filenames": {
           "file": "crates/ael-cli/src/render/tests/context_history_scan.rs",
           "signature_hash": "f4584efd2b9313176551b34fab54362e2ffb8f316675ee362163f81356c559f9",
-          "body_hash": "1f71bcc4ba099eed7d3bed3846d29d54984ed345d8f8d5a7e6ecd528c88b96ca"
+          "body_hash": "f9adefd862ca79fceaaaab12e35996778c9752e0e2c05fd369954c4ec1d47827"
         },
         "crates::ael-cli::tests::cli_e2e::history_batch_reports_partial_failure": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
@@ -412,18 +412,18 @@
       "signatures": {
         "crates::ael-engine::src::context::ContextBuilder::build": {
           "file": "crates/ael-engine/src/context/mod.rs",
-          "signature_hash": "129df6645a3cc7e3a85d6de864425eb96fd16b6ea150c5807173e655ff09aa85"
+          "signature_hash": "8ce1e9f5ab36616b172fe8f748152497c17ac779019d8707bf88fa0a0ddc2ac8"
         },
         "crates::ael-engine::src::session::Engine::context": {
           "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "44230af43b8d7a7c5dd88b37c5971d9fe6d4700141d448c56a66d399185e31a5"
+          "signature_hash": "879268be38e26de0fdaae3785e1da4fa9a5106d7e292c7f4e63d4ae4edd2aaa3"
         }
       },
       "verifier_symbols": {
         "crates::ael-engine::tests::it::context_history_scan::context_builds_transitive_footprints_snippets": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "f6634fd2f5e22101d7fc1d3340b2ac54b47a7426891d500ea2c4983b4cd99b3a",
-          "body_hash": "55fe05433fe4e018e6f18f28f2f386a4ba1958ebdcf18a5587a1b6217d5f22fc"
+          "body_hash": "c3dc2f32af3620d356a5f80aaabd28d8117010295d8559bc5daa4ec274d8fd43"
         }
       }
     },
@@ -602,13 +602,13 @@
     },
     "operation.survey_repository": {
       "signatures": {
+        "crates::ael-engine::src::session::Engine::scan": {
+          "file": "crates/ael-engine/src/session/mod.rs",
+          "signature_hash": "56f25759f322155b66571b9666db0db8af2a46dcbc51e1fad1530ca13fa49d0b"
+        },
         "crates::ael-engine::src::session::Engine::scan_anchors_report": {
           "file": "crates/ael-engine/src/session/mod.rs",
           "signature_hash": "250bb339e53cabcf0f8694a4c47ba2b157a7d44acdb7344dc20c8465d853c6c5"
-        },
-        "crates::ael-engine::src::session::Engine::scan_report": {
-          "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "842f6b46e2f7fc3c81cbc612ebce1c61c296c1b997805390bc925aa613e409c3"
         }
       },
       "verifier_symbols": {
