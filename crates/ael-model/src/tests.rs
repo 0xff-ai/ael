@@ -626,7 +626,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
     // Key maps serialize as `kind.id` strings.
     #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     struct ByEntity {
-        #[serde(with = "entity_key_map")]
+        #[serde(with = "crate::entity::entity_key_map")]
         entries: std::collections::BTreeMap<EntityKey, u8>,
     }
     let value = ByEntity {

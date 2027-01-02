@@ -15,16 +15,14 @@ impl RuleRunner<'_> {
                         let target = entry.key();
                         if let Some(origin) = self.graph.forbidden_component_origin(key, &target) {
                             let detail = origin.format_detail(key);
-                            self.emit(
+                            let diag = self.emit(
                                 Rule::ArchForbiddenDep,
                                 format!(
                                     "{key} declares `uses` on forbidden component {target}{detail}"
                                 ),
                                 entity,
-                            )
-                            .detail = Some(DiagnosticDetail::ForbiddenComponent {
-                                target: target.clone(),
-                            });
+                            );
+                            diag.detail = Some(DiagnosticDetail::ForbiddenComponent { target });
                         }
                     }
                 }
@@ -47,16 +45,15 @@ impl RuleRunner<'_> {
                             .forbidden_component_origin(&owner_cmp, &target_cmp)
                         {
                             let detail = origin.format_detail(&owner_cmp);
-                            self.emit(
+                            let diag = self.emit(
                                 Rule::ArchForbiddenDep,
                                 format!(
                                     "{key} (owned by {owner_cmp}) directly `{rel}` {dst} in forbidden component {target_cmp}{detail}"
                                 ),
                                 entity,
-                            )
-                            .detail = Some(DiagnosticDetail::ForbiddenComponent {
-                                target: target_cmp.clone(),
-                            });
+                            );
+                            diag.detail =
+                                Some(DiagnosticDetail::ForbiddenComponent { target: target_cmp });
                         }
                     }
                 }

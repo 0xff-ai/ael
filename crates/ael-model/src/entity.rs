@@ -484,6 +484,20 @@ impl EntityKey {
     pub const fn from_id(kind: EntityKind, id: EntityId) -> Self {
         Self { kind, id }
     }
+
+    /// Parse a bare `{"kind": ..., "id": ...}` JSON object reference without cloning.
+    #[must_use]
+    pub(crate) fn from_json_ref(map: &Map<String, Value>) -> Option<Self> {
+        if map.len() != 2 {
+            return None;
+        }
+        let kind_str = map.get("kind")?.as_str()?;
+        let id = map.get("id")?.as_str()?;
+        let kind = EntityKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == kind_str)?;
+        Self::try_new(kind, id).ok()
+    }
 }
 
 impl FromStr for EntityKey {
@@ -521,12 +535,12 @@ impl FromStr for EntityKey {
             });
         }
         let kind = EntityKind::from_str(prefix)?;
-        Ok(Self::new(kind, id))
+        Self::try_new(kind, id)
     }
 }
 
 /// Serde helper for `BTreeMap<EntityKey, V>` using canonical `"<kind>.<id>"` JSON object keys.
-pub mod entity_key_map {
+pub(crate) mod entity_key_map {
     use std::collections::BTreeMap;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -854,12 +868,6 @@ define_ref_union! {
 }
 
 impl OnErrorTarget {
-    /// Convert to a dynamic [`EntityKey`].
-    #[must_use]
-    pub fn entity_key(&self) -> EntityKey {
-        self.key()
-    }
-
     /// Convert to the corresponding [`StepTarget`].
     #[must_use]
     pub fn to_step_target(&self) -> StepTarget {
@@ -1836,7 +1844,7 @@ impl Entity {
                         refs.push((EdgeRel::Steps, target.key()));
                     }
                     if let Some(err_target) = &step.on_error {
-                        refs.push((EdgeRel::Steps, err_target.entity_key()));
+                        refs.push((EdgeRel::Steps, err_target.key()));
                     }
                 }
                 push_typed(&mut refs, EdgeRel::Satisfies, &f.satisfies);
@@ -1871,18 +1879,10 @@ impl Entity {
     }
 }
 
-fn parse_ref(value: &Value) -> Option<EntityKey> {
-    let map = value.as_object()?;
-    if !map.keys().all(|k| matches!(k.as_str(), "kind" | "id")) {
-        return None;
-    }
-    serde_json::from_value(value.clone()).ok()
-}
-
 pub(crate) fn collect_refs(value: &Value, out: &mut Vec<EntityKey>) {
     match value {
         Value::Object(map) => {
-            if let Some(key) = parse_ref(value) {
+            if let Some(key) = EntityKey::from_json_ref(map) {
                 out.push(key);
                 return;
             }

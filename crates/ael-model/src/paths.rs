@@ -76,7 +76,7 @@ pub struct OwnerGlob {
 
 impl OwnerGlob {
     /// Compile one ownership glob, returning a diagnostic-ready error on malformed syntax.
-    pub fn compile(pattern: &str) -> Result<Self, globset::Error> {
+    pub(crate) fn compile(pattern: &str) -> Result<Self, globset::Error> {
         let trimmed = ownership_path(pattern);
         let literal_prefix = trimmed.find(['*', '?', '[', '{']).unwrap_or(trimmed.len());
         let glob = GlobBuilder::new(&trimmed)

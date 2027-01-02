@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::scope::ScopedRules;
 use super::{
     AnchoredSymbolDto, BoundVerifierDto, ContractNoteDto, DecisionRefDto, EditContract,
     FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef, OwnerScope,
-    OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
+    OwnershipOutcome, ScopedRuleDto, SymbolOwnerDto, UnverifiedGap,
 };
 use crate::entity::{ComponentForbid, EntityKey, EntityKind};
 use crate::graph::Graph;
@@ -44,13 +45,13 @@ pub struct ContractObligations<'a> {
     graph: &'a Graph,
     local: FileBindings<'a>,
     pub scope: OwnerScope<'a>,
-    pub rules: ScopedRules<'a>,
-    pub forbids: Vec<ForbidRuleDto>,
-    pub uses: Vec<String>,
-    pub dependencies: Vec<DependencyDto>,
-    pub operations: BTreeMap<String, OperationContractDto>,
+    rules: ScopedRules<'a>,
+    forbids: Vec<ForbidRuleDto>,
+    uses: Vec<String>,
+    dependencies: Vec<DependencyDto>,
+    operations: BTreeMap<String, OperationContractDto>,
     pub decisions: Vec<DecisionRefDto>,
-    pub unverified_gaps: Vec<UnverifiedGap>,
+    unverified_gaps: Vec<UnverifiedGap>,
 }
 
 /// Caller-supplied file-level metadata combined with [`ContractObligations`] to build an [`EditContract`].

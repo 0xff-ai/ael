@@ -35,7 +35,7 @@ pub use entity::{
     MergedImplBinding, MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase, PhaseRef,
     Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess, StateGuarantees, Step,
     StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, UseTarget, VerifierAnchor,
-    VerifierKind, VerifierRef, entity_key_map,
+    VerifierKind, VerifierRef,
 };
 pub use graph::{
     AuthoredLocs, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff,

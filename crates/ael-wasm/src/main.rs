@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use ael_wasm::{GitMetadata, build_workbench_bundle};
 
-// KCL's wasm32-wasip1 build imports this host hook for KCL plugins, which AEL disables.
+// SAFETY: KCL's `wasm32-wasip1` runtime expects this exact C-ABI symbol for plugin dispatch
+// (which AEL disables); no other crate in the WASI binary exports `kcl_plugin_invoke_json_wasm`,
+// and the returned pointer refers to a `'static` NUL-terminated C string literal.
 #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn kcl_plugin_invoke_json_wasm(

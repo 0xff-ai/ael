@@ -44,7 +44,7 @@ impl FlowTraversal {
                 step.run.as_ref().map(super::entity::StepTarget::key),
                 step.on_error
                     .as_ref()
-                    .map(super::entity::OnErrorTarget::entity_key),
+                    .map(super::entity::OnErrorTarget::key),
             ]
             .into_iter()
             .flatten()

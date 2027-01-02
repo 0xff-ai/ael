@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{
-    ComponentForbid, ComponentUse, Entity, EntityKey, MergedImplBinding, MergedSecurityBinding,
+    ComponentForbid, ComponentUse, Entity, EntityBody, EntityKey, MergedImplBinding,
+    MergedSecurityBinding,
 };
 use crate::graph::ParsedTradeoff;
 use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
@@ -458,14 +459,14 @@ pub struct ContextEnvelope {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
+        with = "crate::entity::entity_key_map"
     )]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, ComponentDeps>"))]
     pub component_deps: BTreeMap<EntityKey, ComponentDeps>,
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
+        with = "crate::entity::entity_key_map"
     )]
     #[cfg_attr(
         feature = "schema",
@@ -475,7 +476,7 @@ pub struct ContextEnvelope {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
+        with = "crate::entity::entity_key_map"
     )]
     #[cfg_attr(
         feature = "schema",
@@ -485,7 +486,7 @@ pub struct ContextEnvelope {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
+        with = "crate::entity::entity_key_map"
     )]
     #[cfg_attr(
         feature = "schema",
@@ -503,7 +504,7 @@ pub type ForbiddenOrigins = BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOri
 impl ContextEnvelope {
     /// Project graph metadata for the selected entities. Callers supply their own
     /// operation footprints, and source information.
-    pub fn from_entities(
+    fn from_entities(
         graph: &Graph,
         forbidden_origins: &ForbiddenOrigins,
         roots: Vec<EntityKey>,
@@ -523,14 +524,13 @@ impl ContextEnvelope {
             if let Some(b) = graph.security_bindings.get(&entity.key) {
                 security_bindings.insert(entity.key.clone(), b.clone());
             }
-            match entity.key.kind {
-                EntityKind::Tradeoff => {
+            match &entity.body {
+                EntityBody::Tradeoff(_) => {
                     if let Some(trd) = graph.tradeoff(&entity.key) {
                         tradeoffs.push(trd);
                     }
                 }
-                EntityKind::Component => {
-                    let component = entity.as_component().expect("component body");
+                EntityBody::Component(component) => {
                     let mut uses = component.uses.clone();
                     uses.sort_by(|a, b| a.target.cmp(&b.target));
                     let mut forbids = component.forbids.clone();
