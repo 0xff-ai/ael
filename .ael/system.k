@@ -55,6 +55,7 @@ ael.Component("ael_langs") {
         ref.Component("ael_lang_csharp")
         ref.Component("ael_lang_gdscript")
         ref.Component("ael_lang_cuda")
+        ref.Component("ael_lang_elixir")
         ref.Component("ael_lang_go")
         ref.Component("ael_lang_java")
         ref.Component("ael_lang_luau")
@@ -78,6 +79,7 @@ _lang_packs = [
     ref.Component("ael_lang_c")
     ref.Component("ael_lang_cuda")
     ref.Component("ael_lang_csharp")
+    ref.Component("ael_lang_elixir")
     ref.Component("ael_lang_gdscript")
     ref.Component("ael_lang_go")
     ref.Component("ael_lang_java")
@@ -141,6 +143,15 @@ ael.Component("ael_lang_cuda") {
     uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
     forbids = _forbid_others(ref.Component("ael_lang_cuda"), [ref.Component("ael_project_npm")])
     binds = [impl.Bind {code = [impl.Glob("crates/ael-lang-cuda/**")]}]
+}
+
+ael.Component("ael_lang_elixir") {
+    title = "Elixir language pack"
+    statement = "Extracts Elixir modules, protocols, implementations, functions, types and ExUnit anchors and resolves lexical scopes and mix.exs projects."
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_elixir"), [ref.Component("ael_project_npm")])
+    binds = [impl.Bind {code = [impl.Glob("crates/ael-lang-elixir/**")]}]
 }
 
 ael.Component("ael_lang_go") {
@@ -455,7 +466,7 @@ ael.Extern("tree_sitter") {
     statement = "Parses supported languages into syntax trees for the native source index."
     binds = [
         impl.Bind {
-            code = [impl.Package("tree-sitter"), impl.Package("tree-sitter-c"), impl.Package("tree-sitter-cuda"), impl.Package("tree-sitter-c-sharp"), impl.Package("tree-sitter-gdscript"), impl.Package("tree-sitter-go"), impl.Package("tree-sitter-java"), impl.Package("tree-sitter-luau"), impl.Package("tree-sitter-python"), impl.Package("tree-sitter-rust"), impl.Package("tree-sitter-solidity"), impl.Package("tree-sitter-typescript")]
+            code = [impl.Package("tree-sitter"), impl.Package("tree-sitter-c"), impl.Package("tree-sitter-cuda"), impl.Package("tree-sitter-c-sharp"), impl.Package("tree-sitter-elixir"), impl.Package("tree-sitter-gdscript"), impl.Package("tree-sitter-go"), impl.Package("tree-sitter-java"), impl.Package("tree-sitter-luau"), impl.Package("tree-sitter-python"), impl.Package("tree-sitter-rust"), impl.Package("tree-sitter-solidity"), impl.Package("tree-sitter-typescript")]
         }
     ]
 }

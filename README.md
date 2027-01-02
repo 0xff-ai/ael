@@ -378,6 +378,7 @@ Architecture modeling (`.ael/`), file-level bindings (`impl.File`, `impl.Glob`),
 | **GDScript** | Experimental | Symbols, signatures, static imports | Opt in with `lang:gdscript` |
 | **Luau** | Experimental | Symbols, signatures, static imports | Opt in with `lang:luau` |
 | **CUDA** | Experimental | Symbols, signatures | Opt in with `lang:cuda` (no `#include` resolution) |
+| **Elixir** | Experimental | Symbols, signatures, static imports | Opt in with `lang:elixir` |
 
 To enable experimental languages, list their keys under `[ael]` in `.ael/kcl.mod`, for example `experimental = ["lang:java", "lang:csharp"]`.
 

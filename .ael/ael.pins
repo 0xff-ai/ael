@@ -29,7 +29,7 @@
         "crates::ael-langs::tests::architecture_guard::language_boundaries_and_pack_crate_isolation": {
           "file": "crates/ael-langs/tests/architecture_guard.rs",
           "signature_hash": "ec54127c7450ba639a381304a257ddfe8028b1815c843b9f45de29c0388ad39a",
-          "body_hash": "0517ecdcfe1ac273b06a136644487ad04a36279c98e214652bd12d567bb881ce"
+          "body_hash": "1af28dd335aaee704565ea1c3fba170dbc6ca471a1491def78f3e4202e0b331a"
         }
       }
     },
