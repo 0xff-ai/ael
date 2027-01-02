@@ -24,9 +24,7 @@ use anyhow::anyhow;
 
 use crate::bound::BoundWorkspace;
 use crate::change;
-use crate::context::{
-    ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
-};
+use crate::context::{BuiltContext, ContextBuilder, ContextOptions};
 use crate::diff::DiffReport;
 use crate::drift::{CodeDriftComparer, DriftBase, PrecedentCache};
 use crate::error::{EngineError, EngineResult};
@@ -45,7 +43,7 @@ use crate::vet::{VetOptions, VetReport};
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, EngineConfig, EvaluatedCheck, FindingId,
     KnownFindings, PinDelta, PinReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
-    SourceSlice, binding_guidance, split_reexport_location,
+    SourceSlice, binding_guidance, retain_new_diagnostics, split_reexport_location,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -404,7 +402,7 @@ impl Engine {
                 pinned_base,
                 &report,
             )?;
-            report.retain_new_diagnostics(&baseline);
+            retain_new_diagnostics(&mut report, &baseline);
         }
         if opts.review {
             let review = if report.is_readonly_spec_violation() {
@@ -856,7 +854,7 @@ impl Engine {
         paths: &[String],
     ) -> EngineResult<crate::contract::EditContractBatch> {
         self.contract_batch(|bound, pin, corpus_status| {
-            crate::contract::EditContractBatch::for_paths(bound, pin, paths, corpus_status)
+            crate::contract::ContractWorkspace::for_paths(bound, pin, paths, corpus_status)
         })
     }
 
@@ -871,7 +869,7 @@ impl Engine {
         symbols: &[String],
     ) -> EngineResult<crate::contract::EditContractBatch> {
         self.contract_batch(|bound, pin, corpus_status| {
-            crate::contract::EditContractBatch::for_targets(
+            crate::contract::ContractWorkspace::for_targets(
                 bound,
                 pin,
                 targets,
@@ -939,7 +937,8 @@ impl Engine {
         Ok(crate::history::HistoryBatch { items })
     }
 
-    /// Build a deterministic [`ContextEnvelope`] for `queries`.
+    /// Build a deterministic [`BuiltContext`] (containing a [`ael_model::views::ContextEnvelope`]
+    /// and non-serialized CLI rendering metadata) for `queries`.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.
@@ -947,36 +946,17 @@ impl Engine {
         &mut self,
         queries: &[String],
         opts: &ContextOptions,
-    ) -> EngineResult<ContextEnvelope> {
-        self.context_for_display(queries, opts.snippets, Some(opts.scope))
-    }
-
-    /// Compact displays (no explicit scope) need the full neighborhood for shared claims.
-    ///
-    /// # Errors
-    /// Returns an error if the workspace or its pins cannot be loaded.
-    pub fn context_for_display(
-        &mut self,
-        queries: &[String],
-        snippets: Option<SnippetOptions>,
-        scope: Option<ContextScope>,
-    ) -> EngineResult<ContextEnvelope> {
+    ) -> EngineResult<BuiltContext> {
         self.load_strict()?;
         let ws = self.live.workspace().unwrap();
         let bound = self.bound_live();
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
-        Ok(ContextBuilder::new(
-            &bound,
-            ContextOptions {
-                snippets,
-                scope: scope.unwrap_or_default(),
-            },
-        )
-        .with_pinfile(pin.as_ref())
-        .with_compile_errors(ws.compile_error_messages())
-        .build_with_scope(queries, scope))
+        Ok(ContextBuilder::new(&bound, *opts)
+            .with_pinfile(pin.as_ref())
+            .with_compile_errors(ws.compile_error_messages())
+            .build(queries))
     }
 
     /// Compute a rename-aware semantic diff and code-drift report between `base` and `head`.
@@ -1396,7 +1376,7 @@ impl Engine {
         let ws = self
             .live
             .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
-        HistoryReport::build(&self.config.repo_root, ws, target, commit_limit)
+        crate::history::build_history_report(&self.config.repo_root, ws, target, commit_limit)
     }
 
     /// Produce a read-only structural repository scan (works even before `.ael/` exists).

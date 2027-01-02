@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use ael_ast::glob_matches;
-use ael_engine::{BoundWorkspace, CheckOptions, EditContract, Engine, EngineConfig};
+use ael_engine::{BoundWorkspace, CheckOptions, ContractWorkspace, Engine, EngineConfig};
 use ael_model::Rule;
 use ael_testkit::TestRepo;
 use hegel::{Database, TestCase, generators as gs};
@@ -130,7 +130,7 @@ fn ownership_check_and_contract_agree_on_every_repository_file(tc: TestCase) {
 
     let mut owned_via = BTreeSet::new();
     for file in &universe {
-        let contract = EditContract::for_path(&bound, None, file)
+        let contract = ContractWorkspace::for_path(&bound, None, file)
             .unwrap_or_else(|err| panic!("contract for `{file}` failed: {err:?}"));
         let contract_owners: BTreeSet<String> =
             contract.owners.iter().map(|o| o.entity.clone()).collect();

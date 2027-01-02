@@ -62,6 +62,7 @@ fn context_of(engine: &mut Engine, id: &str) -> ael_engine::ContextEnvelope {
     engine
         .context(&[id.to_owned()], &ContextOptions::default())
         .unwrap()
+        .envelope
 }
 
 /// `ael history <id>` on `engine`.

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ael_engine::{
     CheckOptions, CheckOutcome, CheckReport, EXCLUDED_DIRS, Engine, EngineError, GitRepo, GitRev,
+    retain_new_diagnostics,
 };
 use ael_model::{AgentDiagnostic, Diagnostic, Rule, Severity};
 use anyhow::{Context, Result};
@@ -280,7 +281,7 @@ impl Evaluation {
         match self {
             Self::Checked(report) => {
                 let mut report = report.clone();
-                report.retain_new_diagnostics(previous.diagnostics());
+                retain_new_diagnostics(&mut report, previous.diagnostics());
                 match report.outcome {
                     CheckOutcome::Evaluated(eval) => eval.diagnostics,
                     CheckOutcome::ReadonlySpecBlocked { diagnostics } => diagnostics,

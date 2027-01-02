@@ -11,12 +11,12 @@ use ael_model::views::contract::{
 };
 use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, BoundVerifierDto, Change, ChangeReport, CheckPhases, ContextEnvelope,
-    ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
-    EditContractBatch, EditContractItem, Entity, EntityKey, EntityKind, FileKind, GitHistoryStatus,
-    GitRevisions, GitState, HistoryGitProvenance, HistoryReport, MapPinStatus, MapReport,
-    OwnershipOutcome, PhaseState, Pinfile, RenderedContext, ShowEntityDetail, VerifierRef,
-    Workspace,
+    BoundVerifierDto, CheckOutcome, CheckPhases, CheckReport, ContextEnvelope, ContextScope,
+    ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
+    EditContractBatch, EditContractItem, Entity, EntityKey, EntityKind, EvaluatedCheck, FileKind,
+    GitHistoryStatus, GitRevisions, GitState, HistoryGitProvenance, HistoryReport, MapPinStatus,
+    MapReport, OwnershipOutcome, PhaseState, Pinfile, RenderedContext, ShowEntityDetail,
+    ShowReport, VerifierRef, Workspace,
 };
 use serde::Serialize;
 use walkdir::WalkDir;
@@ -31,7 +31,7 @@ pub struct GitMetadata {
 /// Complete schema-compliant Workbench bundle emitted by `ael-wasm`.
 #[derive(Debug, Serialize)]
 pub struct WorkbenchBundle {
-    pub graph: GraphReport,
+    pub graph: ShowReport,
     pub map: MapReport,
     pub check: CheckReport,
     pub scan: RepoScan,
@@ -72,32 +72,6 @@ pub struct FileSnapshot {
 // ---------------------------------------------------------------------------
 // Wire DTOs matching ael-engine::schema Draft 2020-12 strict JSON Schemas
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Serialize)]
-pub struct GraphReport {
-    view: &'static str,
-    query: String,
-    matches: Vec<ShowEntityDetail>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    compile_errors: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CheckReport {
-    phases: CheckPhases,
-    strict: bool,
-    status: &'static str,
-    entities: usize,
-    active_changes: Vec<Change>,
-    #[serde(flatten)]
-    change_report: ChangeReport,
-    diagnostics: Vec<AgentDiagnostic>,
-    coverage: CoverageSummary,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    coverage_label: String,
-    resolved_verifiers: usize,
-    total_verifiers: usize,
-}
 
 #[derive(Debug, Default, Serialize)]
 struct EmptyFindings {
@@ -274,7 +248,7 @@ struct SnapshotProjection<'a> {
 }
 
 impl SnapshotProjection<'_> {
-    fn graph_report(&self) -> GraphReport {
+    fn graph_report(&self) -> ShowReport {
         let graph = &self.ws.graph;
         let matches = graph
             .entities
@@ -282,8 +256,7 @@ impl SnapshotProjection<'_> {
             .map(|entity| ShowEntityDetail::from_graph(graph, entity))
             .collect();
 
-        GraphReport {
-            view: "query",
+        ShowReport::Query {
             query: String::new(),
             matches,
             compile_errors: self.compile_errors.clone(),
@@ -304,22 +277,26 @@ impl SnapshotProjection<'_> {
             .sum();
 
         CheckReport {
-            phases: CheckPhases {
-                spec_compile: PhaseState::Ran,
-                static_graph: PhaseState::Ran,
-                code_boundaries: PhaseState::Inapplicable,
-                drift_and_pins: PhaseState::Inapplicable,
-            },
             strict: false,
-            status: "evaluated",
-            entities: ws.graph.entities.len(),
-            active_changes: ws.active_changes.clone(),
-            change_report,
-            diagnostics,
-            coverage: CoverageSummary::default(),
-            coverage_label: String::new(),
-            resolved_verifiers: 0,
-            total_verifiers,
+            outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
+                phases: CheckPhases {
+                    spec_compile: PhaseState::Ran,
+                    static_graph: PhaseState::Ran,
+                    code_boundaries: PhaseState::Inapplicable,
+                    drift_and_pins: PhaseState::Inapplicable,
+                },
+                incremental_base: None,
+                entities: ws.graph.entities.len(),
+                active_changes: ws.active_changes.clone(),
+                change_report,
+                diagnostics,
+                coverage: CoverageSummary::default(),
+                coverage_label: String::new(),
+                resolved_verifiers: 0,
+                total_verifiers,
+            })),
+            known: None,
+            review: None,
         }
     }
 
@@ -746,7 +723,15 @@ mod tests {
         assert_matches_registered_schema("GitRevisions", &bundle.revisions);
         assert_matches_registered_schema("GitState", &bundle.git);
         assert_eq!(bundle.map.pin_status, MapPinStatus::Missing);
-        assert_eq!(bundle.check.phases.drift_and_pins, PhaseState::Inapplicable);
+        assert_eq!(
+            bundle
+                .check
+                .evaluated()
+                .expect("evaluated check")
+                .phases
+                .drift_and_pins,
+            PhaseState::Inapplicable
+        );
 
         let core = &bundle.entities[bundle.index.entities["component.core"]];
         assert_eq!(core.essential[0], "component.core");
@@ -949,7 +934,14 @@ mod tests {
             Some("A receipt survives a restart.")
         );
         assert!(verifier.line.is_none());
-        assert_eq!(bundle.check.resolved_verifiers, 0);
+        assert_eq!(
+            bundle
+                .check
+                .evaluated()
+                .expect("evaluated check")
+                .resolved_verifiers,
+            0
+        );
         assert_eq!(
             wire["operations"]["operation.enqueue"]["preserves"][0],
             "invariant.durable"
@@ -1044,7 +1036,10 @@ mod tests {
             .expect("workspace root");
         let bundle = crate::build_workbench_bundle(workspace, GitMetadata::default())
             .expect("compile AEL self-model");
-        assert!(bundle.graph.matches.len() >= 40);
+        let ShowReport::Query { matches, .. } = &bundle.graph else {
+            panic!("expected a query report for the self model");
+        };
+        assert!(matches.len() >= 40);
         assert_matches_registered_schema("ShowReport", &bundle.graph);
         assert_matches_registered_schema("MapReport", &bundle.map);
         assert_matches_registered_schema("CheckReport", &bundle.check);
@@ -1133,7 +1128,7 @@ mod tests {
         assert!(
             bundle
                 .check
-                .diagnostics
+                .diagnostics()
                 .iter()
                 .any(|d| d.rule == ael_model::Rule::SpecInvalidBind && d.message.contains("src/["))
         );
@@ -1206,7 +1201,7 @@ mod tests {
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let invalid_waivers: Vec<_> = bundle
             .check
-            .diagnostics
+            .diagnostics()
             .iter()
             .filter(|d| d.rule == ael_model::Rule::SpecInvalidWaiver)
             .collect();

@@ -13,13 +13,13 @@ use ael_model::views::contract::{
     ContractEvidence, ContractObligations, EditContractFrame, FileBindings, FileObligationInputs,
 };
 pub use ael_model::views::{
-    AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto, FileKind, ItemError,
-    ItemErrorCode, OwnerClaim, OwnerRef, PinState, SymbolContractFocusDto, SymbolOwnerDto,
-    TestFileProtectionDto, TestFileProtectionKind,
+    AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto, EditContract,
+    EditContractBatch, EditContractItem, FileKind, ItemError, ItemErrorCode, OwnerClaim, OwnerRef,
+    PinState, SymbolContractFocusDto, SymbolOwnerDto, TestFileProtectionDto,
+    TestFileProtectionKind,
 };
 use ael_model::views::{DecisionRefDto, ScopeLevel, ScopedRuleDto};
 use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
-use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedVerifier, SpanLoc};
 use crate::git::GitRepo;
@@ -27,70 +27,89 @@ use crate::map::CorpusStatus;
 use crate::refs::{ImporterIndex, summarize_importers_direct};
 use crate::{ResolvedTarget, TargetSpec};
 
-/// Edit contracts and per-file errors in request order.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct EditContractBatch {
-    pub corpus_status: CorpusStatus,
-    pub items: Vec<EditContractItem>,
+fn collect_batch<'b, 'a, 'q, Q>(
+    bound: &'b BoundWorkspace<'a>,
+    pin: Option<&'b Pinfile>,
+    corpus_status: CorpusStatus,
+    batch_importers: bool,
+    queries: impl IntoIterator<Item = (&'q str, Q)>,
+    mut resolve: impl FnMut(
+        &ContractWorkspace<'b, 'a>,
+        &Q,
+    ) -> Result<(String, PathState, Option<ResolvedTarget<'b>>), ItemError>,
+) -> EditContractBatch {
+    let mut workspace = ContractWorkspace::new(bound, pin, batch_importers);
+    let mut seen = BTreeSet::new();
+    let mut errors = BTreeSet::new();
+    let mut items = Vec::new();
+    for (raw, query) in queries {
+        let resolved = workspace
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|ws| resolve(ws, &query));
+        match resolved {
+            Ok((key, state, target)) if seen.insert(key.clone()) => {
+                let ws = workspace.as_mut().expect("resolved workspace");
+                let file = target.as_ref().map_or(key.as_str(), |t| t.file.as_str());
+                let contract = ws.project(file, state, target.as_ref());
+                items.push(EditContractItem::Ok {
+                    file: key,
+                    contract: Box::new(contract),
+                });
+            }
+            Err(error) if errors.insert(raw.to_owned()) => items.push(EditContractItem::Error {
+                file: raw.to_owned(),
+                error,
+            }),
+            _ => {}
+        }
+    }
+    EditContractBatch {
+        corpus_status,
+        items,
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum EditContractItem {
-    Ok {
-        file: String,
-        contract: Box<EditContract>,
-    },
-    Error {
-        file: String,
-        error: ItemError,
-    },
+/// Workspace-bound edit contract projection with shared request caching.
+pub struct ContractWorkspace<'b, 'a> {
+    bound: &'b BoundWorkspace<'a>,
+    pin: Option<&'b Pinfile>,
+    root: Option<PathBuf>,
+    ignore: IgnoreFilter,
+    forbidden_origins: ForbiddenOrigins,
+    batch_importers: bool,
+    importers: std::cell::OnceCell<ImporterIndex<'a>>,
 }
 
-/// Local obligations for a repository file or directory.
-///
-/// Wraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace
-/// projection.
-#[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    derive_more::Deref,
-    derive_more::DerefMut,
-)]
-pub struct EditContract {
-    #[serde(flatten)]
-    pub inner: ael_model::views::EditContract,
+struct FileAnchors<'a> {
+    anchors: Vec<AnchoredSymbolDto>,
+    local: FileBindings<'a>,
 }
 
-impl EditContract {
+impl<'b, 'a> ContractWorkspace<'b, 'a> {
     /// Resolve local editing obligations, including glob ownership for directories and future files.
     ///
     /// # Errors
     /// The path must identify a file or directory location within the workspace.
     pub fn for_path(
-        bound: &BoundWorkspace<'_>,
-        pin: Option<&Pinfile>,
+        bound: &'b BoundWorkspace<'a>,
+        pin: Option<&'b Pinfile>,
         path: &str,
-    ) -> Result<Self, ItemError> {
-        let mut workspace = ContractWorkspace::new(bound, pin, false)?;
+    ) -> Result<EditContract, ItemError> {
+        let mut workspace = Self::new(bound, pin, false)?;
         let (file, state) = workspace.resolve_path(path)?;
         Ok(workspace.project(&file, state, None))
     }
-}
 
-impl EditContractBatch {
     /// Resolve distinct paths in first-seen order with the caller's spec compilation status.
     #[must_use]
     pub fn for_paths(
-        bound: &BoundWorkspace<'_>,
-        pin: Option<&Pinfile>,
+        bound: &'b BoundWorkspace<'a>,
+        pin: Option<&'b Pinfile>,
         paths: &[String],
         corpus_status: CorpusStatus,
-    ) -> Self {
-        Self::collect(
+    ) -> EditContractBatch {
+        collect_batch(
             bound,
             pin,
             corpus_status,
@@ -107,12 +126,12 @@ impl EditContractBatch {
     /// Task queries include satisfied requirements and their evidence beyond file-local bindings.
     #[must_use]
     pub fn for_targets(
-        bound: &BoundWorkspace<'_>,
-        pin: Option<&Pinfile>,
+        bound: &'b BoundWorkspace<'a>,
+        pin: Option<&'b Pinfile>,
         targets: &[String],
         symbols: &[String],
         corpus_status: CorpusStatus,
-    ) -> Self {
+    ) -> EditContractBatch {
         let queries: Vec<_> = targets
             .iter()
             .map(|s| (s, false))
@@ -120,7 +139,7 @@ impl EditContractBatch {
             .filter(|(raw, _)| !raw.trim().is_empty())
             .collect();
         let batch_importers = queries.len() > 1;
-        Self::collect(
+        collect_batch(
             bound,
             pin,
             corpus_status,
@@ -134,70 +153,6 @@ impl EditContractBatch {
             },
         )
     }
-
-    fn collect<'b, 'a, Q>(
-        bound: &'b BoundWorkspace<'a>,
-        pin: Option<&'b Pinfile>,
-        corpus_status: CorpusStatus,
-        batch_importers: bool,
-        queries: impl IntoIterator<Item = (&'b str, Q)>,
-        mut resolve: impl FnMut(
-            &ContractWorkspace<'b, 'a>,
-            &Q,
-        )
-            -> Result<(String, PathState, Option<ResolvedTarget<'b>>), ItemError>,
-    ) -> Self {
-        let mut workspace = ContractWorkspace::new(bound, pin, batch_importers);
-        let mut seen = BTreeSet::new();
-        let mut errors = BTreeSet::new();
-        let mut items = Vec::new();
-        for (raw, query) in queries {
-            let resolved = workspace
-                .as_ref()
-                .map_err(Clone::clone)
-                .and_then(|ws| resolve(ws, &query));
-            match resolved {
-                Ok((key, state, target)) if seen.insert(key.clone()) => {
-                    let ws = workspace.as_mut().expect("resolved workspace");
-                    let file = target.as_ref().map_or(key.as_str(), |t| t.file.as_str());
-                    let contract = ws.project(file, state, target.as_ref());
-                    items.push(EditContractItem::Ok {
-                        file: key,
-                        contract: Box::new(contract),
-                    });
-                }
-                Err(error) if errors.insert(raw.to_owned()) => {
-                    items.push(EditContractItem::Error {
-                        file: raw.to_owned(),
-                        error,
-                    })
-                }
-                _ => {}
-            }
-        }
-        Self {
-            corpus_status,
-            items,
-        }
-    }
-}
-
-struct ContractWorkspace<'b, 'a> {
-    bound: &'b BoundWorkspace<'a>,
-    pin: Option<&'b Pinfile>,
-    root: Option<PathBuf>,
-    ignore: IgnoreFilter,
-    forbidden_origins: ForbiddenOrigins,
-    batch_importers: bool,
-    importers: std::cell::OnceCell<ImporterIndex<'a>>,
-}
-
-struct FileAnchors<'a> {
-    anchors: Vec<AnchoredSymbolDto>,
-    local: FileBindings<'a>,
-}
-
-impl<'b, 'a> ContractWorkspace<'b, 'a> {
     fn new(
         bound: &'b BoundWorkspace<'a>,
         pin: Option<&'b Pinfile>,
@@ -653,7 +608,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         inner.test_protection = (state != PathState::Directory)
             .then(|| self.test_protection(file, kind))
             .flatten();
-        EditContract { inner }
+        inner
     }
 
     fn git_excludes(&self, file: &str) -> Option<bool> {

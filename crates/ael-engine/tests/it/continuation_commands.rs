@@ -189,6 +189,6 @@ fn ignored_test_imports_use_the_loaded_snapshot() {
     );
     repo.write(AUTH_TEST, "export {};\n");
 
-    let contract = ael_engine::EditContract::for_path(&bound, None, AUTH_TEST).unwrap();
+    let contract = ael_engine::ContractWorkspace::for_path(&bound, None, AUTH_TEST).unwrap();
     assert_eq!(contract.under_test, [AUTH]);
 }

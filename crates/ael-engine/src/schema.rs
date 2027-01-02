@@ -63,13 +63,7 @@ pub struct WorkspacesReport {
     pub workspaces: Vec<String>,
 }
 
-/// An entity context paired with the Markdown `ael inspect` prints for it.
-#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RenderedContext {
-    pub envelope: crate::ContextEnvelope,
-    pub markdown: String,
-}
+pub use ael_model::views::RenderedContext;
 
 /// A revision diff paired with the Markdown `ael diff` prints for it.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -483,7 +477,7 @@ mod tests {
             .context(&[target.to_owned()], &ContextOptions::default())
             .unwrap();
         assert_eq!(context.impl_bindings.values().next().unwrap().code.len(), 2);
-        assert_report_schema("ContextEnvelope", context);
+        assert_report_schema("ContextEnvelope", &context.envelope);
         assert_report_schema(
             "DiffReport",
             engine

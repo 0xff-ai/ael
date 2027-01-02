@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use ael_engine::{
-    AnchorPinKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
-    DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, HistoryReport,
-    ProvenanceEvent, RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions,
+    AnchorPinKind, BoundWorkspace, BuiltContext, ContextOptions, ContextScope,
+    DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, ProvenanceEvent,
+    RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions, build_history_report,
 };
 use ael_model::{
     Confidentiality, DataIntegrity, EntityKey, EntityKind, Graph, InvariantRef, Privilege,
@@ -20,12 +20,12 @@ fn key(kind: EntityKind, id: &str) -> EntityKey {
 }
 
 /// Entity keys present in a built envelope, for set-membership assertions.
-fn present(env: &ContextEnvelope) -> BTreeSet<EntityKey> {
+fn present(env: &BuiltContext) -> BTreeSet<EntityKey> {
     env.entities.iter().map(|e| e.key.clone()).collect()
 }
 
 /// Build a context envelope from a live [`Engine`], as `ael inspect` does.
-fn inspect(engine: &mut Engine, queries: &[&str], options: ContextOptions) -> ContextEnvelope {
+fn inspect(engine: &mut Engine, queries: &[&str], options: ContextOptions) -> BuiltContext {
     let queries: Vec<String> = queries.iter().map(|q| (*q).to_owned()).collect();
     engine.context(&queries, &options).expect("context")
 }
@@ -287,7 +287,7 @@ fn context_renders_security_bindings_and_state_phases() {
     );
     let opts = ContextOptions {
         snippets: None,
-        scope: ContextScope::Full,
+        scope: Some(ContextScope::Full),
     };
     let env = inspect(&mut engine, &["component.vault"], opts);
     let binding = |kind, id| &env.security_bindings[&key(kind, id)];
@@ -463,7 +463,7 @@ fn inspect_scopes_snippets_and_includes_related_anchors() {
 
     let opts = ContextOptions {
         snippets: Some(SnippetOptions::default()),
-        scope: ContextScope::Full,
+        scope: Some(ContextScope::Full),
     };
     let env = inspect(&mut engine, &["operation.hot_path"], opts);
     assert_eq!(env.snippets.len(), 1);
@@ -482,7 +482,7 @@ fn inspect_scopes_snippets_and_includes_related_anchors() {
 
     let opts = ContextOptions {
         snippets: None,
-        scope: ContextScope::Essential,
+        scope: Some(ContextScope::Essential),
     };
     let tight = inspect(&mut engine, &["flow.hot_loop"], opts);
     assert!(present(&tight).contains(&key(EntityKind::Flow, "hot_loop")));
@@ -660,7 +660,7 @@ ael.Decision("use_wal") {
 
     // A non-Git directory degrades to `HistoryGitProvenance::Unavailable`.
     let non_git = TestRepo::non_git();
-    let ng_report = HistoryReport::build(
+    let ng_report = build_history_report(
         non_git.root(),
         &Workspace {
             graph: engine.cached_workspace().unwrap().graph.clone(),
