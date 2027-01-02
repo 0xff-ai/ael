@@ -36,14 +36,16 @@ describe('atlas projection', () => {
       expect([...system.standsFor].filter(([, node]) => !shown.has(node))).toEqual([]);
     });
 
-    it(`${ws}: system edges join drawn nodes, and uses join components`, () => {
+    it(`${ws}: system edges join drawn nodes, and uses join components or externs`, () => {
       const drawn = new Set(flat(system.nodes).map((n) => n.key));
       const ends = new Set(system.edges.flatMap((edge) => [edge.src, edge.dst]));
       expect(ends.difference(drawn)).toEqual(new Set());
 
       const uses = system.edges.filter((edge) => edge.rel === 'uses');
       const users = uses.flatMap((edge) => [edge.src, edge.dst]);
-      expect(users.filter((key) => !key.startsWith('component.'))).toEqual([]);
+      expect(
+        users.filter((key) => !key.startsWith('component.') && !key.startsWith('extern.')),
+      ).toEqual([]);
     });
 
     it(`${ws}: a scope draws its interior, and every edge leaving it ends at a stub`, () => {
@@ -105,7 +107,7 @@ describe('atlas projection', () => {
           body:
             key.kind === 'interface'
               ? { Interface: { mechanism: 'api' as const } }
-              : { Component: { external: false } },
+              : { Component: {} },
         },
         outgoing: edges.filter((e) => e.src === key),
         incoming: edges.filter((e) => e.dst === key),
@@ -144,7 +146,7 @@ describe('atlas projection', () => {
             key,
             title: key.id,
             statement: 'Fixture.',
-            body: { Component: { external: false } },
+            body: { Component: {} },
           },
           security_binding: {
             privilege: key === kernel ? kernelPrivilege : ('internal' as const),
@@ -175,8 +177,8 @@ describe('atlas projection', () => {
     expect(levelOf(graph, 'operation.run_check')).toEqual({ kind: 'system' });
     expect(levelOf(graph, 'component.nope')).toEqual({ kind: 'system' });
     // Nothing inside to draw.
-    expect(interiorOf(graph, 'component.gix')).toEqual([]);
-    expect(levelOf(graph, 'component.gix')).toEqual({ kind: 'system' });
+    expect(interiorOf(graph, 'extern.gix')).toEqual([]);
+    expect(levelOf(graph, 'extern.gix')).toEqual({ kind: 'system' });
     expect(levelOf(graph, undefined)).toEqual({ kind: 'system' });
   });
 });

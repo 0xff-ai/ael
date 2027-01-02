@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, SourceLoc};
 use crate::entity::EntityKey;
-use crate::graph::{EdgeRel, Graph};
+use crate::graph::{EdgeRel, Graph, component_extern_ref_hint};
 use crate::rule::Rule;
 use crate::workspace::{Change, WaiverRule, Workspace};
 
@@ -54,11 +54,12 @@ impl Change {
         ] {
             for target in targets {
                 if !graph.entities.contains_key(target) {
+                    let hint = component_extern_ref_hint(&graph.entities, target, field);
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::SpecUnresolvedRef,
                             format!(
-                                "{} references unresolved target {target} in `{field}`",
+                                "{} references unresolved target {target} in `{field}`{hint}",
                                 self.id
                             ),
                         )
@@ -90,11 +91,12 @@ impl Change {
             }
             for scope_key in &waiver.scope {
                 if !graph.entities.contains_key(scope_key) {
+                    let hint = component_extern_ref_hint(&graph.entities, scope_key, "scope");
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::SpecUnresolvedRef,
                             format!(
-                                "{} declares waiver referencing unresolved scope entity {}",
+                                "{} declares waiver referencing unresolved scope entity {}{hint}",
                                 self.id, scope_key
                             ),
                         )

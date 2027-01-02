@@ -57,7 +57,6 @@ describe('boundaryGroups', () => {
     const per = { kind: 'requirement', id: 'isolation' } as const;
     const reason = 'Keep the engine independent';
     const groups = boundaryGroups({
-      external: false,
       forbids: [{ ...component('legacy'), reason, per }, component('ael_ast')],
     });
     expect(only(groups, 'out.forbids.component').edges).toEqual([
@@ -69,7 +68,6 @@ describe('boundaryGroups', () => {
   it('puts targets forbidden for one reason together, each run over its reason', () => {
     const [a, b] = ['First.', 'Second.'];
     const groups = boundaryGroups({
-      external: false,
       forbids: [
         { ...component('x'), reason: a },
         { ...component('y'), reason: b },
@@ -91,7 +89,6 @@ describe('boundaryGroups', () => {
     const target = { kind: 'interface', id: 'store' } as const;
     const purpose = 'Submits jobs.';
     const groups = boundaryGroups({
-      external: false,
       uses: [{ ...target, purpose }, component('store')],
     });
     expect(groups.map(({ id }) => id)).toEqual(['out.uses.component', 'out.uses.interface']);
@@ -102,7 +99,6 @@ describe('boundaryGroups', () => {
 
   it('lists a target once per group', () => {
     const groups = boundaryGroups({
-      external: false,
       uses: [component('gix'), { ...component('gix'), purpose: 'again' }],
     });
     expect(only(groups, 'out.uses.component').edges).toHaveLength(1);
@@ -111,7 +107,7 @@ describe('boundaryGroups', () => {
   it('puts dependents on the left, parts and possessions on the right', () => {
     const hub = component('hub');
     const invariant = (id: string) => ({ kind: 'invariant', id }) as const;
-    const groups = boundaryGroups({ external: false, preserves: [invariant('kept')] }, [
+    const groups = boundaryGroups({ preserves: [invariant('kept')] }, [
       { src: component('user'), rel: 'uses', dst: hub },
       { src: component('part'), rel: 'parent', dst: hub },
       { src: { kind: 'operation', id: 'run' }, rel: 'owner', dst: hub },
@@ -200,7 +196,7 @@ describe('boundaryLayout', () => {
   }
 
   it('draws nothing but the hub for a component without boundaries', () => {
-    expect(boundaryGroups({ external: false })).toEqual([]);
+    expect(boundaryGroups({})).toEqual([]);
     expect(boundaryLayout([])).toEqual({
       height: CHART.center,
       headings: [],

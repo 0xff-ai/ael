@@ -1144,7 +1144,7 @@ fn ref_constructors_and_impl_bind_slots() {
     let state_key = EntityKey::new(EntityKind::State, "tokens");
     let op_key = EntityKey::new(EntityKind::Operation, "issue");
     let inv_key = EntityKey::new(EntityKind::Invariant, "inv_1");
-    let pkg_key = EntityKey::new(EntityKind::Component, "tanstack");
+    let pkg_key = EntityKey::new(EntityKind::Extern, "tanstack");
     assert!(ws.graph.entities.contains_key(&state_key));
     assert!(ws.graph.entities.contains_key(&op_key));
 
@@ -1985,7 +1985,7 @@ schema Vendor[_id: str](ael.Extern):
 "#;
 
 #[test]
-fn extern_schema_marks_components_external_through_subclasses_and_loops() {
+fn extern_schema_declares_extern_entities_through_subclasses_and_loops() {
     let compile = |etcd: &str| {
         let repo = workspace(&[
             (".ael/ext/vendor.k", VENDOR_EXT),
@@ -2008,25 +2008,27 @@ _shards = [ael.Extern("shard_${{i}}") {{ title = "Shard", statement = "Stores." 
         assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
         ws.graph
     };
-    let external = |graph: &ael_model::Graph| -> Vec<String> {
+    let externs = |graph: &ael_model::Graph| -> Vec<String> {
         graph
             .entities
             .values()
-            .filter(|entity| entity.as_component().unwrap().is_external())
+            .filter(|entity| entity.as_extern().is_some())
             .map(|entity| entity.key.id.to_string())
             .collect()
     };
 
     let before = compile("Component");
     let after = compile("Extern");
-    assert_eq!(external(&before), ["s3", "shard_0", "shard_1"]);
-    assert_eq!(external(&after), ["etcd", "s3", "shard_0", "shard_1"]);
+    assert_eq!(externs(&before), ["s3", "shard_0", "shard_1"]);
+    assert_eq!(externs(&after), ["etcd", "s3", "shard_0", "shard_1"]);
 
-    // Changing the schema of `etcd` amends that entity and no other.
+    // Changing `etcd` between Component and Extern removes one key and adds the other,
+    // and updates `api`'s `uses` target.
     for (base, head) in [(&before, &after), (&after, &before)] {
         let diff = base.diff(head, &[]);
-        let changed: Vec<_> = diff.changes.iter().map(|c| c.key().to_string()).collect();
-        assert_eq!(changed, ["component.etcd"]);
+        let mut changed: Vec<_> = diff.changes.iter().map(|c| c.key().to_string()).collect();
+        changed.sort();
+        assert_eq!(changed, ["component.api", "component.etcd", "extern.etcd"]);
     }
 }
 
@@ -2037,44 +2039,24 @@ fn invalid_extern_declarations_are_reported_at_the_authored_line() {
             "{schema}(\"etcd\") {{\n    title = \"etcd\"\n    statement = \"Stores.\"\n    external = True\n}}"
         )
     };
-    let shared_id = "ael.Component(\"etcd\") { title = \"etcd\", statement = \"Stores.\" }\n\
-                     ael.Extern(\"etcd\") { title = \"etcd\", statement = \"Stores.\" }";
     for (body, rule, message, line) in [
         (
             flagged("ael.Component"),
             Rule::SpecSchema,
             "Cannot add member 'external' to schema 'Component'",
-            8,
+            7,
         ),
         (
             flagged("ael.Extern"),
             Rule::SpecSchema,
             "Cannot add member 'external' to schema 'Extern'",
-            8,
-        ),
-        (
-            flagged("ext.Flagged"),
-            Rule::SpecSchema,
-            "`component.etcd` sets the reserved field `external`",
-            5,
-        ),
-        (
-            shared_id.to_owned(),
-            Rule::SpecDuplicateId,
-            "duplicate entity id `etcd` for kind `component`",
-            6,
+            7,
         ),
     ] {
-        let repo = workspace(&[
-            (
-                ".ael/ext/flagged.k",
-                "import ael\n\nschema Flagged[_id: str](ael.Component):\n    id = _id\n    external: bool = False\n",
-            ),
-            (
-                ".ael/system.k",
-                &format!("import ael\nimport ael.ref\nimport ext\n\n{body}\n"),
-            ),
-        ]);
+        let repo = workspace(&[(
+            ".ael/system.k",
+            &format!("import ael\nimport ael.ref\n\n{body}\n"),
+        )]);
         let ws = load_workspace(repo.root()).unwrap();
         let [diag] = ws.graph.diagnostics.as_slice() else {
             panic!("{body}: {:?}", ws.graph.diagnostics);
@@ -2088,6 +2070,26 @@ fn invalid_extern_declarations_are_reported_at_the_authored_line() {
             "{body}"
         );
     }
+
+    // Component and Extern have separate per-kind namespaces, so matching ids coexist.
+    let shared_id = workspace(&[(
+        ".ael/system.k",
+        "import ael\n\n\
+         ael.Component(\"etcd\") { title = \"etcd\", statement = \"Wraps etcd.\" }\n\
+         ael.Extern(\"etcd\") { title = \"etcd\", statement = \"Stores.\" }\n",
+    )]);
+    let ws = load_workspace(shared_id.root()).unwrap();
+    assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
+    assert!(
+        ws.graph
+            .entities
+            .contains_key(&"component.etcd".parse().unwrap())
+    );
+    assert!(
+        ws.graph
+            .entities
+            .contains_key(&"extern.etcd".parse().unwrap())
+    );
 }
 
 #[test]
@@ -2158,7 +2160,7 @@ fn schema_identity_fields_cannot_be_overridden() {
     // Every core entity schema and Extern freezes `kind` via a singleton string literal type.
     for (schema, expected, extra) in [
         ("Component", "component", ""),
-        ("Extern", "component", ""),
+        ("Extern", "extern", ""),
         ("Interface", "interface", ", mechanism = \"api\""),
         (
             "State",
@@ -2208,7 +2210,7 @@ fn schema_identity_fields_cannot_be_overridden() {
             _r = ael.ComponentRef { id = "db", kind = "flow" } # error: spec/schema expected str(component), got str(flow)
 
             //- .ael/r2/extern_ref_kind.k
-            _e = ael.ExternRef { id = "db", kind = "flow" } # error: spec/schema expected str(component), got str(flow)
+            _e = ael.ExternRef { id = "db", kind = "flow" } # error: spec/schema expected str(extern), got str(flow)
 
             //- .ael/system.k
             ael.Component("api") {**_doc}

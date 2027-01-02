@@ -47,14 +47,14 @@ fn key(key: &str) -> EntityKey {
     key.parse().unwrap()
 }
 
-/// One entity of every kind and an `ael.Extern`, each a declaration that `binds` completes.
+/// One entity of every kind, each a declaration that `binds` completes.
 const KINDS: [(&str, &str); 11] = [
     (
         "component.core",
         r#"ael.Component("core") {title = "Core", statement = "Runs jobs.", preserves = [ref.Invariant("once")]"#,
     ),
     (
-        "component.kernel",
+        "extern.kernel",
         r#"ael.Extern("kernel") {title = "Kernel", statement = "Schedules threads.""#,
     ),
     (
@@ -112,8 +112,15 @@ fn each_bind_field_is_limited_to_the_kinds_it_describes() {
             "impl.Bind",
             "code",
             r#"code = [impl.Symbol("x")]"#,
-            "a component, interface, state, operation or flow",
-            &["component", "interface", "state", "operation", "flow"][..],
+            "a component, extern, interface, state, operation or flow",
+            &[
+                "component",
+                "extern",
+                "interface",
+                "state",
+                "operation",
+                "flow",
+            ][..],
         ),
         (
             "impl.Bind",
@@ -126,8 +133,8 @@ fn each_bind_field_is_limited_to_the_kinds_it_describes() {
             "security.Bind",
             "privilege",
             r#"privilege = "privileged""#,
-            "a component",
-            &["component"][..],
+            "a component or extern",
+            &["component", "extern"][..],
         ),
         (
             "security.Bind",
@@ -152,10 +159,8 @@ fn each_bind_field_is_limited_to_the_kinds_it_describes() {
         ),
     ] {
         let workspace = compile_kinds(|id| match (field, id) {
-            // An external component takes packages only.
-            ("code", "component.kernel") => {
-                r#"impl.Bind {code = [impl.Package("linux")]}"#.to_owned()
-            }
+            // An extern takes packages only.
+            ("code", "extern.kernel") => r#"impl.Bind {code = [impl.Package("linux")]}"#.to_owned(),
             _ => format!("{schema} {{{value}}}"),
         });
         let expected: Vec<_> = (5..)
@@ -359,7 +364,7 @@ fn a_bind_outside_an_entity_fails_at_its_line() {
         (
             r#"impl.Bind(ref.Extern("kernel")) {code = [impl.Package("linux")]}"#,
             2,
-            "Move it into component.kernel: `binds = [impl.Bind {...}]`",
+            "Move it into extern.kernel: `binds = [impl.Bind {...}]`",
         ),
         (
             r#"impl.Bind {code = [impl.Glob("src/**")]}"#,
@@ -480,7 +485,7 @@ ael.Extern("smtp") {
         graph.owned_globs(&key("component.mailer")),
         ["src/mailer/**"]
     );
-    assert_eq!(graph.packages(&key("component.smtp"))[0].name, "lettre");
+    assert_eq!(graph.packages(&key("extern.smtp"))[0].name, "lettre");
     for entity in graph.entities.values() {
         let json = serde_json::to_value(entity).unwrap().to_string();
         assert!(!json.contains("\"binds\""), "{json}");

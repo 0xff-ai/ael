@@ -200,7 +200,7 @@ mod tests {
             entities.push(component);
         }
         entities.extend([
-            entity(json!({"kind": "component", "id": "react", "external": true})),
+            entity(json!({"kind": "extern", "id": "react"})),
             entity(json!({
                 "kind": "requirement",
                 "id": "web_api",

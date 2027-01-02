@@ -9,7 +9,7 @@ const PIN_LABEL: Record<MapPinStatus, string> = {
   unreadable: 'unreadable',
 };
 
-const componentKey = (id: string) => `component.${id}`;
+const externKey = (id: string) => `extern.${id}`;
 
 export function MapView({ map }: { map: MapReport }) {
   return (
@@ -35,7 +35,7 @@ export function MapView({ map }: { map: MapReport }) {
       <Rules label="Invariants" rules={map.invariants} />
       {map.external_components && (
         <Section label="External components">
-          <ContractRefs keys={map.external_components.map(componentKey)} />
+          <ContractRefs keys={map.external_components.map(externKey)} />
         </Section>
       )}
     </section>

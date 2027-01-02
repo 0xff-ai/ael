@@ -317,11 +317,6 @@ fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) ->
         .filter(|e| e.key.kind == EntityKind::Component)
         .map(|cmp| {
             let mut details = Vec::new();
-            if let Some(spec) = cmp.as_component()
-                && spec.is_external()
-            {
-                details.push(DetailItem::line("external: true"));
-            }
             if let Some(bind) = env.impl_bindings.get(&cmp.key) {
                 let globs: Vec<_> = bind.glob_refs().collect();
                 if !globs.is_empty() {
@@ -364,6 +359,31 @@ fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) ->
             }
             append_extra_fields(&cmp.extra, &[], &mut details);
             row(cmp, "", details)
+        })
+        .collect();
+
+    // Externs.
+    let externs: Vec<EntitySectionItem> = env
+        .entities
+        .iter()
+        .filter(|e| e.key.kind == EntityKind::Extern)
+        .map(|ext| {
+            let mut details = Vec::new();
+            if let Some(sec) = env.security_bindings.get(&ext.key)
+                && let Some(privilege) = sec.privilege
+            {
+                details.push(DetailItem::line(format!("security.privilege: {privilege}")));
+            }
+            if let Some(spec) = ext.as_extern()
+                && !spec.implements.is_empty()
+            {
+                details.push(DetailItem::line(format!(
+                    "implements: {}",
+                    code_list(&spec.implements)
+                )));
+            }
+            append_extra_fields(&ext.extra, &[], &mut details);
+            row(ext, "", details)
         })
         .collect();
 
@@ -417,6 +437,8 @@ fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) ->
                     .filter(|e| {
                         e.as_component()
                             .is_some_and(|c| c.implements.iter().any(|r| r.key() == iface.key))
+                            || e.as_extern()
+                                .is_some_and(|x| x.implements.iter().any(|r| r.key() == iface.key))
                     })
                     .map(|e| &e.key),
             );
@@ -688,6 +710,7 @@ fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) ->
 
     let mut entity_sections = [
         ("Components", components),
+        ("Externs", externs),
         ("Interfaces", interfaces),
         ("States", states),
         ("Operations", operations),
@@ -908,7 +931,7 @@ struct InspectTemplate<'a> {
     unresolved_anchors: &'a [UnresolvedAnchor],
     anchor_legend: Option<String>,
     snippets: &'a [CodeSnippet],
-    entity_sections: [(&'static str, Vec<EntitySectionItem>); 6],
+    entity_sections: [(&'static str, Vec<EntitySectionItem>); 7],
     rationale_items: Vec<EntitySectionItem>,
 }
 

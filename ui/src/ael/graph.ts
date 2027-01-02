@@ -41,7 +41,9 @@ export const buildGraph = (graphReport: GraphReport): Graph => {
       let list = children.get(key);
       if (list === undefined) {
         const srcs = new Set(graph.incoming(component, 'parent').map((e) => keyOf(e.src)));
-        list = all.filter((d) => srcs.has(keyOf(d.entity.key)));
+        list = all.filter(
+          (d) => d.entity.key.kind === 'component' && srcs.has(keyOf(d.entity.key)),
+        );
         children.set(key, list);
       }
       return [...list];

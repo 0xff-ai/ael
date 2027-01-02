@@ -363,7 +363,7 @@ fn triggered_by_accepts_operations_states_and_externs_with_conditions() {
         ("operation.write", None),
         ("state.wal", Some("It exceeds 1,000 frames.")),
         ("state.wal", Some("It is a day old.")),
-        ("component.bank", Some("A file arrives.")),
+        ("extern.bank", Some("A file arrives.")),
     ];
     assert_eq!(
         triggers,

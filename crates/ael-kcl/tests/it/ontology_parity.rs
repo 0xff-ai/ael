@@ -121,7 +121,6 @@ fn embedded_ontology_and_pack_files_match_disk() {
 fn all_entity_schemas_overlays_and_helpers_match_ael_model() {
     let reference = load_ontology_reference();
     let mut core_schemas: BTreeMap<EntityKind, Vec<&str>> = BTreeMap::new();
-    let mut extern_fields: Vec<&str> = Vec::new();
 
     for module in &reference.modules {
         for schema in &module.schemas {
@@ -136,11 +135,6 @@ fn all_entity_schemas_overlays_and_helpers_match_ael_model() {
                 let kind = EntityKind::from_schema_name(&schema.name).unwrap_or_else(|| {
                     panic!("unknown Entity subclass `{}` in ontology", schema.name)
                 });
-                if schema.name == "Extern" {
-                    assert_eq!(kind, EntityKind::Component);
-                    extern_fields = non_kind;
-                    continue;
-                }
                 assert!(
                     core_schemas.insert(kind, non_kind).is_none(),
                     "duplicate core schema for {kind}"
@@ -160,19 +154,12 @@ fn all_entity_schemas_overlays_and_helpers_match_ael_model() {
         let kcl_fields = core_schemas
             .get(&kind)
             .unwrap_or_else(|| panic!("missing core schema for {kind}"));
-        // The compiler derives `external` from the schema, so no schema declares it.
-        let authored: Vec<&str> = kind
-            .known_fields()
-            .iter()
-            .copied()
-            .filter(|field| (kind, *field) != (EntityKind::Component, "external"))
-            .collect();
         assert_eq!(
-            kcl_fields, &authored,
+            kcl_fields.as_slice(),
+            kind.known_fields(),
             "field list mismatch for core schema `{kind}`"
         );
     }
-    assert_eq!(extern_fields, ["implements"]);
 }
 
 #[test]

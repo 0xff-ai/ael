@@ -162,7 +162,7 @@ pub struct MapReport {
     pub pin_status: MapPinStatus,
     /// Detailed components, each subtree after its parent.
     pub components: Vec<MapComponent>,
-    /// External components without declared forbids.
+    /// External dependencies (`ael.Extern`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_components: Vec<String>,
     /// System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped
@@ -205,7 +205,7 @@ impl MapReport {
         for (key, entity) in &graph.entities {
             map.facets.record(key);
             match &entity.body {
-                EntityBody::Component(spec) if spec.is_external() && spec.forbids.is_empty() => {
+                EntityBody::Extern(_) => {
                     map.external_components.push(key.id.to_string());
                 }
                 EntityBody::Component(spec) => {
@@ -251,7 +251,10 @@ impl MapComponent {
             forbids: spec
                 .forbids
                 .iter()
-                .map(|forbid| forbid.key().id.to_string())
+                .map(|forbid| match forbid.key() {
+                    key if key.kind == EntityKind::Component => key.id.to_string(),
+                    key => key.to_string(),
+                })
                 .collect(),
             statement: one_line(&entity.statement),
         }

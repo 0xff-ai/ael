@@ -47,7 +47,7 @@ const graph = buildGraph({
         key: { kind: 'component', id: 'ael_cli' },
         title: 'CLI',
         statement: 'The command line.',
-        body: { Component: { external: false } },
+        body: { Component: {} },
       },
     },
   ],

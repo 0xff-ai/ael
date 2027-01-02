@@ -9,6 +9,7 @@ import {
   bodyOf,
   ComponentSpec,
   DecisionSpec,
+  ExternSpec,
   FlowSpec,
   InterfaceSpec,
   InvariantSpec,
@@ -39,6 +40,7 @@ export const KIND_SPEC = {
   requirement: RequirementSpec,
   invariant: InvariantSpec,
   component: ComponentSpec,
+  extern: ExternSpec,
   interface: InterfaceSpec,
   state: StateSpec,
   operation: OperationSpec,
@@ -58,12 +60,14 @@ export const PLACEMENT: Placements = {
   },
   component: {
     parent: 'table',
-    external: 'table',
     uses: 'table',
     forbids: 'table',
     implements: 'table',
     satisfies: 'table',
     preserves: 'table',
+  },
+  extern: {
+    implements: 'table',
   },
   interface: { mechanism: 'table', compatibility: 'prose', preserves: 'table' },
   state: {

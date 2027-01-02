@@ -49,6 +49,8 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
         ];
       case 'component':
         return fact('parent', body.spec.parent);
+      case 'extern':
+        return fact('implements', body.spec.implements);
       case 'interface':
         return fact('mechanism', body.spec.mechanism, true);
       case 'state':

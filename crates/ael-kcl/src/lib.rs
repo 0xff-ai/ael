@@ -6,7 +6,6 @@ mod codegen;
 mod compiler;
 mod discovery;
 mod edge_args;
-mod extern_refs;
 mod isolation;
 mod layout;
 mod phases;

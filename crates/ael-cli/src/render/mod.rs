@@ -70,6 +70,7 @@ pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
         EntityKind::Requirement => "Requirement",
         EntityKind::Invariant => "Invariant",
         EntityKind::Component => "Component",
+        EntityKind::Extern => "Extern",
         EntityKind::Interface => "Interface",
         EntityKind::State => "State",
         EntityKind::Operation => "Operation",

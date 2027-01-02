@@ -44,7 +44,7 @@ schema Bind(ael.Bind):
     ```
     """
     pack: "security" = "security" # Fixed. Names the pack in the compiled output.
-    privilege?: Privilege # Execution privilege tier (`Component` only; defaults to `"internal"`).
+    privilege?: Privilege # Execution privilege tier (`Component` or `Extern` only; defaults to `"internal"`).
     integrity?: DataIntegrity # Data trustworthiness (`Interface` or `State` only; `"untrusted"` marks a taint source). Unset means `"trusted"`. Only state bound here as `"validated"` or `"trusted"` is protected from untrusted writes.
     confidentiality?: Confidentiality # Data sensitivity (`Interface` or `State` only; `"secret"` blocks `"untrusted"` callers). Unset means `"internal"`.
     sanitizes?: [ael.InvariantRef] # In-scope `"security"`/`"safety"` `Invariant`s enforced by an `Operation` to discharge taint. Only `sanitizes` clears taint; `preserves` does not.

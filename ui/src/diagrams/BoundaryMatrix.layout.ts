@@ -1,6 +1,5 @@
 // Boundary matrix: who may depend on whom. Rows are the depending component, columns the
 // dependency; marks come from the engine's `uses`, `forbids` and `parent` edges.
-import { isExternal } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { byDeclaration } from '../ael/graph';
 import type { EntityKey } from '../ael/keys';
@@ -60,7 +59,7 @@ export interface BoundaryMatrixGeometry extends Drawing {
   columnHeads: Box[];
 }
 
-/** Components in declaration order, each parent followed by its children; externals last. */
+/** Components in declaration order, each parent followed by its children; externs last. */
 function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
   const all = graph.byKind('component');
   const hasParent = new Set(
@@ -70,7 +69,7 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
   const seen = new Set<string>();
   const visit = (detail: ShowEntityDetail, depth: number) => {
     const detailKey = keyOf(detail.entity.key);
-    if (seen.has(detailKey) || isExternal(detail.entity.body)) {
+    if (seen.has(detailKey) || detail.entity.key.kind !== 'component') {
       return;
     }
     seen.add(detailKey);
@@ -85,12 +84,14 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
       visit(detail, 0);
     }
   }
-  // Anything a parent cycle kept unreachable, then the externals.
+  // Anything a parent cycle kept unreachable, then the externs.
   for (const detail of sorted) {
     visit(detail, 0);
   }
-  for (const detail of sorted) {
-    if (isExternal(detail.entity.body)) {
+  for (const detail of graph.byKind('extern').toSorted(byDeclaration)) {
+    const detailKey = keyOf(detail.entity.key);
+    if (!seen.has(detailKey)) {
+      seen.add(detailKey);
       out.push({ detail, depth: 0 });
     }
   }
@@ -105,7 +106,7 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
     key: detail.entity.key,
     number: String(i + 1).padStart(2, '0'),
     depth,
-    external: isExternal(detail.entity.body),
+    external: detail.entity.key.kind === 'extern',
   }));
 
   const labels: Label[] = [];

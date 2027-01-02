@@ -51,10 +51,10 @@ pub struct ComponentNeighborhood {
     pub contains: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub used_by: BTreeSet<String>,
-    /// Component IDs, and qualified keys of interfaces.
+    /// Component IDs, and qualified keys of externs and interfaces.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub uses: BTreeSet<String>,
-    /// Components it must not import, including those its ancestors forbid.
+    /// Components and externs it must not import, including those its ancestors forbid.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub forbids: BTreeSet<String>,
     /// IDs of operations, without `operation.`. The lists below drop their kind the same way.
@@ -215,7 +215,10 @@ impl ComponentNeighborhood {
                 .iter()
                 .filter_map(|ancestor| graph.entities.get(ancestor)?.as_component())
                 .flat_map(|spec| &spec.forbids)
-                .map(|forbid| forbid.key().id.to_string())
+                .map(|forbid| match forbid.key() {
+                    key if key.kind == EntityKind::Component => key.id.to_string(),
+                    key => key.to_string(),
+                })
                 .collect(),
             operations,
             states,

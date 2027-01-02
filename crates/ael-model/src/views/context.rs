@@ -127,7 +127,9 @@ impl ContextNeighborhood {
                     direct_invariants.insert(other.clone());
                     record_dist(&mut entity_distance, other, 1);
                     non_peer_entities.insert(other.clone());
-                } else if *rel == EdgeRel::Uses && edge.dst.kind == EntityKind::Component {
+                } else if *rel == EdgeRel::Uses
+                    && matches!(edge.dst.kind, EntityKind::Component | EntityKind::Extern)
+                {
                     record_dist(&mut entity_distance, other, 2);
                 } else {
                     non_peer_entities.insert(other.clone());
@@ -143,6 +145,7 @@ impl ContextNeighborhood {
             if matches!(
                 key.kind,
                 EntityKind::Component
+                    | EntityKind::Extern
                     | EntityKind::Operation
                     | EntityKind::State
                     | EntityKind::Flow
@@ -186,7 +189,10 @@ impl ContextNeighborhood {
             }
             if matches!(
                 key.kind,
-                EntityKind::Requirement | EntityKind::Invariant | EntityKind::Component
+                EntityKind::Requirement
+                    | EntityKind::Invariant
+                    | EntityKind::Component
+                    | EntityKind::Extern
             ) {
                 let neighbors = graph
                     .incoming(key)

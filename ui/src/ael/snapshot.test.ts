@@ -117,7 +117,7 @@ it('refuses a keyed record that is not a plain object', () => {
 const key = 'component.queue';
 const path = 'queue.rs';
 const lines = Array.from({ length: 401 }, (_, i) => String(i));
-const body = { Component: { external: false } };
+const body = { Component: {} };
 const component = { body, key: entity.history.entity, title: 'Queue', statement: 'Queues jobs.' };
 const entities = [component, { ...component, key: { kind: 'component', id: 'worker' } }];
 const envelope = { ...entity.context.envelope, entities };

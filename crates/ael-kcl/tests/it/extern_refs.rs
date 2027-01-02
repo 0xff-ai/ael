@@ -37,16 +37,16 @@ fn compile(spec: &str, change: &str) -> Workspace {
     load_workspace(repo.root()).expect("workspace loads with diagnostics")
 }
 
-/// Schema errors as `(line within spec, message)`, in source order.
-fn schema_errors(workspace: &Workspace) -> Vec<(u64, String)> {
+/// Diagnostics of `rule` in `.ael/system.k` as `(line within spec, message)`, in source order.
+fn errors_of(workspace: &Workspace, rule: Rule) -> Vec<(u64, String)> {
     let offset = PREAMBLE.lines().count() as u64;
     let mut errors: Vec<_> = workspace
         .graph
         .diagnostics
         .iter()
-        .filter(|d| d.rule == Rule::SpecSchema)
+        .filter(|d| d.rule == rule)
         .map(|d| {
-            let SourceLoc { file, line } = d.loc.clone().expect("schema errors have a location");
+            let SourceLoc { file, line } = d.loc.clone().expect("errors have a location");
             assert_eq!(file.to_str(), Some(".ael/system.k"), "{d:?}");
             (line - offset, d.message.clone())
         })
@@ -55,12 +55,21 @@ fn schema_errors(workspace: &Workspace) -> Vec<(u64, String)> {
     errors
 }
 
+/// Schema errors as `(line within spec, message)`, in source order.
+fn schema_errors(workspace: &Workspace) -> Vec<(u64, String)> {
+    errors_of(workspace, Rule::SpecSchema)
+}
+
+fn unresolved_errors(workspace: &Workspace) -> Vec<(u64, String)> {
+    errors_of(workspace, Rule::SpecUnresolvedRef)
+}
+
 fn write_extern(id: &str) -> String {
-    format!("`{id}` is declared with `ael.Extern`: write `ref.Extern(\"{id}\")`")
+    format!("; `{id}` is declared with `ael.Extern`: write `ref.Extern(\"{id}\")`")
 }
 
 fn write_component(id: &str) -> String {
-    format!("`{id}` is declared with `ael.Component`: write `ref.Component(\"{id}\")`")
+    format!("; `{id}` is declared with `ael.Component`: write `ref.Component(\"{id}\")`")
 }
 
 fn dependencies(graph: &Graph, id: &str) -> serde_json::Value {
@@ -69,7 +78,7 @@ fn dependencies(graph: &Graph, id: &str) -> serde_json::Value {
 }
 
 #[test]
-fn extern_references_carry_edge_arguments_and_compile_to_component_references() {
+fn extern_references_carry_edge_arguments_and_compile_to_extern_references() {
     let workspace = compile(
         r#"ael.Component("api") {
     title = "API", statement = "Serves requests."
@@ -89,29 +98,36 @@ ael.Invariant("stored") {
         "",
     );
     assert_eq!(schema_errors(&workspace), []);
+    assert_eq!(unresolved_errors(&workspace), []);
     let api = dependencies(&workspace.graph, "api");
     assert_eq!(
         api["uses"],
         serde_json::json!([
-            { "kind": "component", "id": "etcd", "purpose": "Stores cluster objects." },
-            { "kind": "component", "id": "s3" },
+            { "kind": "extern", "id": "etcd", "purpose": "Stores cluster objects." },
+            { "kind": "extern", "id": "s3" },
         ])
     );
     assert_eq!(
         api["forbids"],
         serde_json::json!([
             { "kind": "component", "id": "wal", "reason": "Local." },
-            { "kind": "component", "id": "kafka", "per": { "kind": "requirement", "id": "durable" } },
+            { "kind": "extern", "id": "kafka", "per": { "kind": "requirement", "id": "durable" } },
         ])
     );
-    // Nothing in the graph tells the two constructors apart except the declarations themselves.
+    let extern_count = workspace
+        .graph
+        .entities
+        .values()
+        .filter(|e| e.as_extern().is_some())
+        .count();
+    assert_eq!(extern_count, 4);
     let graph =
         serde_json::to_string(&workspace.graph.entities.values().collect::<Vec<_>>()).unwrap();
-    assert_eq!(graph.matches("\"external\":true").count(), 4, "{graph}");
+    assert!(!graph.contains("\"external\""), "{graph}");
 }
 
 #[test]
-fn the_wrong_constructor_fails_at_the_authored_line() {
+fn the_wrong_constructor_fails_with_hint_at_the_authored_line() {
     let workspace = compile(
         r#"_shared = [
     ref.Component("s3")
@@ -140,47 +156,42 @@ ael.Flow("sync") {
 "#,
         "",
     );
+    assert_eq!(schema_errors(&workspace), []);
     let component_only = |field: &str| {
-        format!("`etcd` is declared with `ael.Extern`: `{field}` accepts only an `ael.Component`")
+        format!(
+            "; `etcd` is declared with `ael.Extern`, and `{field}` accepts only an `ael.Component`"
+        )
     };
-    assert_eq!(
-        schema_errors(&workspace),
-        [
-            (2, write_extern("s3")),
-            (6, component_only("parent")),
-            (8, write_extern("etcd")),
-            (10, write_component("wal")),
-            (16, component_only("owner")),
-            (19, write_extern("etcd")),
-        ]
+    let errors = unresolved_errors(&workspace);
+    let expected: Vec<(u64, String)> = vec![
+        (2, write_extern("s3")),
+        (6, component_only("parent")),
+        (8, write_extern("etcd")),
+        (10, write_component("wal")),
+        (
+            13,
+            "component.api references unresolved target component.unknown in `forbids`".to_owned(),
+        ),
+        (16, component_only("owner")),
+        (19, write_extern("etcd")),
+    ];
+    assert_eq!(errors.len(), expected.len(), "{errors:?}");
+    for ((line, msg), (exp_line, exp_needle)) in errors.iter().zip(&expected) {
+        assert_eq!(line, exp_line, "{msg}");
+        assert!(
+            msg.contains(exp_needle),
+            "expected `{exp_needle}` in `{msg}`"
+        );
+    }
+    assert!(
+        !errors[4].1.contains("ael.Extern"),
+        "unknown component should not emit an extern hint: {}",
+        errors[4].1
     );
 }
 
 #[test]
-fn a_computed_id_fails_at_the_call_that_builds_the_reference() {
-    let workspace = compile(
-        r#"_as_component = lambda id: str -> ael.ComponentRef {
-    ref.Component(id)
-}
-_as_extern = lambda id: str -> ael.ExternRef {
-    ref.Extern(id)
-}
-ael.Component("api") {
-    title = "API", statement = "Serves requests."
-    uses = [_as_component("wal"), _as_component("etcd")]
-    forbids = [_as_extern("wal"), _as_extern("s3")]
-}
-"#,
-        "",
-    );
-    assert_eq!(
-        schema_errors(&workspace),
-        [(2, write_extern("etcd")), (5, write_component("wal"))]
-    );
-}
-
-#[test]
-fn the_wrong_constructor_in_a_change_fails_at_the_authored_line() {
+fn the_wrong_constructor_in_a_change_fails_with_hint_at_the_authored_line() {
     let workspace = compile(
         "",
         r#"import ael.change
@@ -199,10 +210,16 @@ change.Change("retire") {
         .graph
         .diagnostics
         .iter()
-        .filter(|d| d.rule == Rule::SpecSchema)
+        .filter(|d| d.rule == Rule::SpecUnresolvedRef)
         .map(|d| (d.loc.as_ref().unwrap().line, d.message.clone()))
         .collect();
-    assert_eq!(errors, [(6, write_extern("etcd"))]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].0, 6);
+    assert!(
+        errors[0].1.contains(&write_extern("etcd")),
+        "{}",
+        errors[0].1
+    );
     assert_eq!(workspace.active_changes.len(), 1);
 }
 
@@ -220,6 +237,10 @@ fn an_extern_does_not_fit_where_a_component_is_required() {
         (
             "ael.State(\"objects\") {\n    title = \"Objects\", statement = \"Stored.\", guarantees = {durability = \"Kept.\", isolation = \"Whole.\"}\n    owner = ref.Extern(\"etcd\")\n}\n",
             "expected ComponentRef, got ExternRef",
+        ),
+        (
+            "ael.Flow(\"sync\") {\n    title = \"Sync\", statement = \"Copies.\"\n    triggered_by = [ref.Component(\"wal\")]\n    steps = [ael.Step {action = \"Copies.\"}]\n}\n",
+            "expected [OperationRef | StateRef | ExternRef], got [ComponentRef]",
         ),
     ] {
         let errors = schema_errors(&compile(body, ""));
@@ -269,47 +290,15 @@ fn a_component_in_triggered_by_names_the_accepted_schemas() {
 "#,
         "",
     );
-    assert_eq!(
-        schema_errors(&workspace),
-        [(
-            3,
-            "`wal` is declared with `ael.Component`: `triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
-                .to_owned(),
-        )]
-    );
-}
-
-#[test]
-fn a_literal_mismatch_in_one_entity_does_not_suppress_a_computed_mismatch_in_another() {
-    let workspace = compile(
-        r#"_as_component = lambda id: str -> ael.ComponentRef {
-    ref.Component(id)
-}
-ael.Component("api") {
-    title = "API", statement = "Serves requests."
-    uses = [ref.Component("etcd")]
-}
-ael.Component("worker") {
-    title = "Worker", statement = "Runs jobs."
-    parent = _as_component("etcd")
-}
-ael.Operation("put") {
-    title = "Put", statement = "Writes an object."
-    owner = _as_component("etcd")
-}
-"#,
-        "",
-    );
-    let component_only = |field: &str| {
-        format!("`etcd` is declared with `ael.Extern`: `{field}` accepts only an `ael.Component`")
-    };
-    assert_eq!(
-        schema_errors(&workspace),
-        [
-            (2, component_only("owner")),
-            (2, component_only("parent")),
-            (6, write_extern("etcd")),
-        ]
+    let errors = unresolved_errors(&workspace);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].0, 3);
+    assert!(
+        errors[0].1.contains(
+            "; `wal` is declared with `ael.Component`, and `triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
+        ),
+        "{}",
+        errors[0].1
     );
 }
 
@@ -329,11 +318,5 @@ fn dead_code_extern_ref_mismatches_do_not_emit_diagnostics() {
         ),
     );
     let ws = load_workspace(repo.root()).expect("workspace loads");
-    let schema_diags: Vec<_> = ws
-        .graph
-        .diagnostics
-        .iter()
-        .filter(|d| d.rule == Rule::SpecSchema)
-        .collect();
-    assert!(schema_diags.is_empty(), "{schema_diags:?}");
+    assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
 }

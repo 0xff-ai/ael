@@ -41,6 +41,7 @@ static FIELD_TARGETS: [FieldTargets; 6] = [
         field: "code",
         kinds: &[
             EntityKind::Component,
+            EntityKind::Extern,
             EntityKind::Interface,
             EntityKind::State,
             EntityKind::Operation,
@@ -61,7 +62,7 @@ static FIELD_TARGETS: [FieldTargets; 6] = [
     FieldTargets {
         pack: SECURITY,
         field: "privilege",
-        kinds: &[EntityKind::Component],
+        kinds: &[EntityKind::Component, EntityKind::Extern],
         ignores_empty: true,
     },
     FieldTargets {

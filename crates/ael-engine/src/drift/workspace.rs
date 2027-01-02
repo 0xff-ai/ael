@@ -860,7 +860,12 @@ impl<'a> BoundWorkspace<'a> {
                     .as_ref()
                     .map(|k| k.id.as_str().to_owned())
                     .unwrap_or_else(|| boundary.origin.declared_by.id.as_str().to_owned());
-                let to = boundary.origin.entry.target.key().id.as_str().to_owned();
+                let target = boundary.origin.entry.target.key();
+                let to = if target.kind == EntityKind::Component {
+                    target.id.as_str().to_owned()
+                } else {
+                    target.to_string()
+                };
                 let loc = diag.loc.clone()?;
                 Some((from, to, loc))
             })

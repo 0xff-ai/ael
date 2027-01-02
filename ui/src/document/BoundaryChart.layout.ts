@@ -7,7 +7,7 @@
 import type { EntityKey, EntityKind } from '../ael/keys';
 import { keyOf } from '../ael/keys';
 import { incomingLabel, outgoingLabel } from '../ael/labels';
-import type { ComponentSpec, Edge } from '../ael/schema';
+import type { ComponentSpec, Edge, ExternSpec } from '../ael/schema';
 import { forbidTarget, usedTarget } from '../ael/schema';
 import type { FieldOf } from './fields';
 import { referencedBy } from './references';
@@ -15,13 +15,17 @@ import { referencedBy } from './references';
 /** What the chart draws: every component field, so the field table is left empty. */
 export const BOUNDARY_CHART_FIELDS = [
   'parent',
-  'external',
   'uses',
   'forbids',
   'implements',
   'satisfies',
   'preserves',
 ] as const satisfies readonly FieldOf<'component'>[];
+
+/** What the chart draws for an extern: every extern field, so the field table is left empty. */
+export const EXTERN_BOUNDARY_FIELDS = [
+  'implements',
+] as const satisfies readonly FieldOf<'extern'>[];
 
 /** Row heights and gaps; the hub's height; the gutter the branches cross. */
 export const CHART = {
@@ -96,13 +100,13 @@ const reasonOf = ({ notes }: BoundaryEdge): string =>
 const HELD: ReadonlySet<string> = new Set(['parent', 'owner']);
 
 /**
- * A component's boundaries, one group per relation and target kind, empty ones left out. The right
- * side reads: its parts, what it reaches (the bans right after the uses), what it owns, what it
- * serves. The decisions that affect it are not boundaries, and an invariant that it preserves is
- * not listed again as one it is in scope of.
+ * A component's or extern's boundaries, one group per relation and target kind, empty ones left
+ * out. The right side reads: its parts, what it reaches (the bans right after the uses), what it
+ * owns, what it serves. The decisions that affect it are not boundaries, and an invariant that it
+ * preserves is not listed again as one it is in scope of.
  */
 export function boundaryGroups(
-  spec: ComponentSpec,
+  spec: ComponentSpec | ExternSpec,
   incoming: readonly Edge[] = [],
 ): BoundaryGroup[] {
   const split = (
@@ -121,12 +125,13 @@ export function boundaryGroups(
       edges: rel === 'forbids' ? [...Map.groupBy(some, reasonOf).values()].flat() : some,
     }));
   };
+  const comp: ComponentSpec = spec;
   const out = (rel: 'implements' | 'satisfies' | 'preserves') =>
     split(
       'out',
       rel,
       outgoingLabel(rel),
-      (spec[rel] ?? []).map((key) => edgeTo(key)),
+      (comp[rel] ?? []).map((key) => edgeTo(key)),
     );
   const arriving = referencedBy([...incoming]);
   const held = (rel: string) =>
@@ -144,17 +149,17 @@ export function boundaryGroups(
     'out',
     'uses',
     outgoingLabel('uses'),
-    (spec.uses ?? []).map((use) => edgeTo(usedTarget(use), { purpose: use.purpose })),
+    (comp.uses ?? []).map((use) => edgeTo(usedTarget(use), { purpose: use.purpose })),
   );
   const forbids = split(
     'out',
     'forbids',
     outgoingLabel('forbids'),
-    (spec.forbids ?? []).map((forbid) =>
+    (comp.forbids ?? []).map((forbid) =>
       edgeTo(forbidTarget(forbid), { reason: forbid.reason, per: forbid.per }),
     ),
   );
-  const preserved = new Set((spec.preserves ?? []).map(keyOf));
+  const preserved = new Set((comp.preserves ?? []).map(keyOf));
   const dependents = arriving
     .filter(({ rel }) => !HELD.has(rel))
     .flatMap(({ rel, phrase, refs }) => {
@@ -169,14 +174,18 @@ export function boundaryGroups(
   return [
     ...held('parent'),
     ...uses.filter(({ kind }) => kind === 'component'),
-    ...forbids,
-    ...uses.filter(({ kind }) => kind !== 'component'),
+    ...forbids.filter(({ kind }) => kind === 'component'),
+    ...uses.filter(({ kind }) => kind === 'extern'),
+    ...forbids.filter(({ kind }) => kind === 'extern'),
+    ...uses.filter(({ kind }) => kind !== 'component' && kind !== 'extern'),
+    ...forbids.filter(({ kind }) => kind !== 'component' && kind !== 'extern'),
     ...out('implements'),
     ...held('owner'),
     ...out('satisfies'),
     ...out('preserves'),
     ...dependents.filter(({ kind }) => kind === 'component'),
-    ...dependents.filter(({ kind }) => kind !== 'component'),
+    ...dependents.filter(({ kind }) => kind === 'extern'),
+    ...dependents.filter(({ kind }) => kind !== 'component' && kind !== 'extern'),
   ];
 }
 

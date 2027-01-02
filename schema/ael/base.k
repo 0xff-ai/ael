@@ -6,8 +6,8 @@ references. KCL checks their types and AEL checks that their targets exist.
 Write `.ael/` as the system is today. Git keeps the history, so edit or delete an entity once it stops being true.
 """
 
-# Canonical entity kind discriminator across the 10 core AEL kinds.
-type EntityKind = "requirement" | "invariant" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
+# Canonical entity kind discriminator across the 11 core AEL kinds.
+type EntityKind = "requirement" | "invariant" | "component" | "extern" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
 
 schema Ref:
     """Typed handle referencing an AEL entity by `(kind, id)`. Construct via `import ael.ref`."""
@@ -82,8 +82,7 @@ schema ExternRef(Ref):
     `purpose`, `per` and `reason` mean the same as on a `ComponentRef` and are valid in the same fields. `condition`
     describes one `Flow.triggered_by` entry. An `Extern` owns no operations or states.
     """
-    kind: "component" = "component"
-    external: True = True # Tells this reference from a `ComponentRef`. AEL compares it with the declaration, then drops it.
+    kind: "extern" = "extern"
     per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
     reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
     purpose?: str # Why the component depends on this one, in the present tense. Must be non-empty when set.
@@ -129,7 +128,7 @@ schema Bind:
     """
 
 schema Entity(Documented):
-    """Base schema inherited by all 10 core AEL entity kinds (do not instantiate directly)."""
+    """Base schema inherited by all 11 core AEL entity kinds (do not instantiate directly)."""
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.

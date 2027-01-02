@@ -50,7 +50,9 @@ impl FlowTraversal {
             .flatten()
             {
                 match target.kind {
-                    EntityKind::Operation | EntityKind::Component => self.targets.push(target),
+                    EntityKind::Operation | EntityKind::Component | EntityKind::Extern => {
+                        self.targets.push(target);
+                    }
                     EntityKind::Flow => self.visit(graph, &target),
                     _ => {}
                 }
@@ -192,8 +194,9 @@ impl<'a> InvariantScope<'a> {
             EntityBody::Interface(_) => {
                 if graph.incoming(enforcer).iter().any(|e| {
                     e.rel == EdgeRel::Implements
-                        && e.src.kind == EntityKind::Component
-                        && self.scoped_component_subtrees.contains(&e.src)
+                        && ((e.src.kind == EntityKind::Component
+                            && self.scoped_component_subtrees.contains(&e.src))
+                            || self.scope_targets.contains(&e.src))
                 }) {
                     return true;
                 }

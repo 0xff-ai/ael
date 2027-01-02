@@ -17,7 +17,6 @@ use kcl_ast::ast::{
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::{Map, Value};
 
-use crate::extern_refs::reference_schema;
 use crate::layout::ParsedModule;
 
 /// Argument of a reference constructor that is valid only on the references of one field.
@@ -64,10 +63,11 @@ static EDGE_ARGUMENTS: [EdgeArgument; 4] = [
 fn edge_constructor(value: &Map<String, Value>) -> Option<&'static str> {
     let kind: EntityKind = value.get("kind")?.as_str()?.parse().ok()?;
     match kind {
-        EntityKind::Component => Some(reference_schema(value).name()),
-        EntityKind::Interface | EntityKind::Operation | EntityKind::State => {
-            Some(kind.schema_name())
-        }
+        EntityKind::Component
+        | EntityKind::Extern
+        | EntityKind::Interface
+        | EntityKind::Operation
+        | EntityKind::State => Some(kind.schema_name()),
         _ => None,
     }
 }

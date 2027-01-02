@@ -1,7 +1,6 @@
 // The reading document's order: the same entities arranged as nested sections three ways (by
 // component, by facet, by file). Pure functions of the graph; every order places every entity
 // exactly once, so the document, the Explorer, the sidemap and [ / ] all agree on one sequence.
-import { isExternal } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { byDeclaration } from '../ael/graph';
 import type { EntityKey, EntityKind, Layer } from '../ael/keys';
@@ -148,7 +147,7 @@ function byComponent(graph: Graph): Section[] {
   const known = (entityKey: EntityKey | undefined) =>
     entityKey !== undefined && graph.get(entityKey) !== undefined;
   const implementer = new Map<string, EntityKey>();
-  for (const detail of graph.byKind('component')) {
+  for (const detail of [...graph.byKind('component'), ...graph.byKind('extern')]) {
     for (const edge of graph.outgoing(detail.entity.key, 'implements')) {
       if (!implementer.has(keyOf(edge.dst))) {
         implementer.set(keyOf(edge.dst), detail.entity.key);
@@ -159,18 +158,17 @@ function byComponent(graph: Graph): Section[] {
   const under = (entityKey: EntityKey | undefined) =>
     entityKey !== undefined && known(entityKey) ? keyOf(entityKey) : null;
   const owned = Map.groupBy(
-    graph.all.filter((detail) => detail.entity.key.kind !== 'component'),
+    graph.all.filter(
+      (detail) => detail.entity.key.kind !== 'component' && detail.entity.key.kind !== 'extern',
+    ),
     (detail) => under(homeOf(graph, implementer, detail)),
   );
   const loose = owned.get(null) ?? [];
   // As the spec declares them, what the system depends on and does not own after the rest.
-  const components = graph
-    .byKind('component')
-    .toSorted(
-      (a, b) =>
-        Number(isExternal(a.entity.body)) - Number(isExternal(b.entity.body)) ||
-        byDeclaration(a, b),
-    );
+  const components = [
+    ...graph.byKind('component').toSorted(byDeclaration),
+    ...graph.byKind('extern').toSorted(byDeclaration),
+  ];
   const childrenOf = Map.groupBy(components, (detail) =>
     under(graph.outgoing(detail.entity.key, 'parent')[0]?.dst),
   );
@@ -185,7 +183,7 @@ function byComponent(graph: Graph): Section[] {
       }
     }
     return {
-      id: `component.${detail.entity.key.id}`,
+      id: key,
       title: titleOf(detail.entity).text,
       lead: detail,
       items: owned.get(key) ?? [],

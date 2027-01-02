@@ -266,7 +266,7 @@ impl DepthAdvisory {
         for entity in subjects.iter().filter_map(|key| graph.entities.get(*key)) {
             if entity
                 .as_component()
-                .is_some_and(|comp| comp.parent.is_none() && !comp.external)
+                .is_some_and(|comp| comp.parent.is_none())
             {
                 for glob in graph.owned_globs(&entity.key) {
                     let Some(root_prefix) = catchall_root_prefix(glob) else {
@@ -274,7 +274,7 @@ impl DepthAdvisory {
                     };
                     let has_narrower_other = graph.entities.values().any(|other| {
                         other.key != entity.key
-                            && other.as_component().is_some_and(|c| !c.external)
+                            && other.key.kind == EntityKind::Component
                             && graph.owned_globs(&other.key).iter().any(|other_glob| {
                                 let trimmed = other_glob.trim_start_matches("./");
                                 trimmed.starts_with(root_prefix)
@@ -598,19 +598,24 @@ impl VetReport {
     ) -> EngineResult<Self> {
         let graph = &ws.graph;
 
-        // Collect all declared components, separating internal vs external components.
+        // Collect all declared components and externs.
         let mut internal_components: BTreeSet<String> = BTreeSet::new();
-        let mut external_components: BTreeSet<String> = BTreeSet::new();
+        let mut external_keys: BTreeSet<String> = BTreeSet::new();
         let mut component_keys: BTreeMap<String, EntityKey> = BTreeMap::new();
+        let mut extern_keys: BTreeMap<String, EntityKey> = BTreeMap::new();
         for entity in graph.entities.values() {
-            if entity.key.kind == EntityKind::Component {
-                let id = entity.key.id.as_str().to_owned();
-                if entity.as_component().is_some_and(|c| c.external) {
-                    external_components.insert(id.clone());
-                } else {
+            match entity.key.kind {
+                EntityKind::Component => {
+                    let id = entity.key.id.as_str().to_owned();
                     internal_components.insert(id.clone());
+                    component_keys.insert(id, entity.key.clone());
                 }
-                component_keys.insert(id, entity.key.clone());
+                EntityKind::Extern => {
+                    let label = entity.key.to_string();
+                    external_keys.insert(label);
+                    extern_keys.insert(entity.key.id.as_str().to_owned(), entity.key.clone());
+                }
+                _ => {}
             }
         }
 
@@ -627,14 +632,27 @@ impl VetReport {
         // Validate `--component` flags.
         let mut focus_set: BTreeSet<String> = BTreeSet::new();
         for raw in &opts.components {
+            if let Some(id) = raw.strip_prefix("extern.") {
+                if !extern_keys.contains_key(id) {
+                    return Err(EngineError::InvalidInput(format!(
+                        "unknown --component `{raw}`; declared components: {}",
+                        component_keys.keys().join(", ")
+                    )));
+                }
+                focus_set.insert(format!("extern.{id}"));
+                continue;
+            }
             let id = raw.strip_prefix("component.").unwrap_or(raw.as_str());
-            if !component_keys.contains_key(id) {
+            if component_keys.contains_key(id) {
+                focus_set.insert(id.to_owned());
+            } else if raw == id && extern_keys.contains_key(id) {
+                focus_set.insert(format!("extern.{id}"));
+            } else {
                 return Err(EngineError::InvalidInput(format!(
                     "unknown --component `{raw}`; declared components: {}",
                     component_keys.keys().join(", ")
                 )));
             }
-            focus_set.insert(id.to_owned());
         }
 
         // Precompute component ancestors so parent/child nesting is distinguished from
@@ -708,13 +726,12 @@ impl VetReport {
         for (id, key) in &component_keys {
             if let Some(cmp) = graph.entities.get(key).and_then(|e| e.as_component()) {
                 for use_spec in &cmp.uses {
-                    let UseTarget::Component(target) = &use_spec.target else {
-                        continue;
+                    let target = match &use_spec.target {
+                        UseTarget::Component(target) => target.key().id.as_str().to_owned(),
+                        UseTarget::Extern(target) => target.key().to_string(),
+                        UseTarget::Interface(_) => continue,
                     };
-                    declared_uses.insert(
-                        (id.clone(), target.key().id.as_str().to_owned()),
-                        use_spec.purpose.clone(),
-                    );
+                    declared_uses.insert((id.clone(), target), use_spec.purpose.clone());
                 }
             }
         }
@@ -744,12 +761,12 @@ impl VetReport {
             let mut span_hits = Vec::new();
             for span in index.file_imports(file) {
                 let resolution = index.resolve_import(span);
-                let mut direct_target_comps: BTreeSet<&str> = bound
+                let mut direct_target_comps: BTreeSet<String> = bound
                     .project_external_imports(resolution.direct_external(span))
                     .into_keys()
-                    .map(|key| key.id.as_str())
+                    .map(ToString::to_string)
                     .collect();
-                let mut transitive_target_comps: BTreeSet<&str> = BTreeSet::new();
+                let mut transitive_target_comps: BTreeSet<String> = BTreeSet::new();
 
                 for (target, route) in resolution.reachable_files(span) {
                     let target_file = normalize_repo_path(&target.file);
@@ -766,9 +783,9 @@ impl VetReport {
                     }
                     for dst in dst_owners {
                         if is_transitive_c {
-                            transitive_target_comps.insert(dst.id.as_str());
+                            transitive_target_comps.insert(dst.id.as_str().to_owned());
                         } else {
-                            direct_target_comps.insert(dst.id.as_str());
+                            direct_target_comps.insert(dst.id.as_str().to_owned());
                         }
                     }
                 }
@@ -788,7 +805,7 @@ impl VetReport {
                 let sample = format!("{file}:{}", span.start_line());
                 let at_run_time = !span.is_erased_import();
                 for &src_id in &src_owners {
-                    for &dst_id in &direct_target_comps {
+                    for dst_id in &direct_target_comps {
                         if dst_id == src_id {
                             if at_run_time {
                                 *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
@@ -796,7 +813,7 @@ impl VetReport {
                             continue;
                         }
                         // Skip ancestor/descendant self-containment if src and dst share the same file.
-                        let edge = (src_id.to_owned(), dst_id.to_owned());
+                        let edge = (src_id.to_owned(), dst_id.clone());
                         observed_edges.entry(edge.clone()).or_default().record(
                             file,
                             &sample,
@@ -811,10 +828,10 @@ impl VetReport {
                             );
                         }
                     }
-                    for &dst_id in &transitive_target_comps {
+                    for dst_id in &transitive_target_comps {
                         if dst_id != src_id && !direct_target_comps.contains(dst_id) {
                             transitive_only
-                                .entry((src_id.to_owned(), dst_id.to_owned()))
+                                .entry((src_id.to_owned(), dst_id.clone()))
                                 .or_default()
                                 .insert(file.to_owned());
                         }
@@ -914,8 +931,8 @@ impl VetReport {
         let one_way_edges = divergences
             .iter()
             .filter(|edge| {
-                !external_components.contains(&edge.from)
-                    && !external_components.contains(&edge.to)
+                !external_keys.contains(&edge.from)
+                    && !external_keys.contains(&edge.to)
                     && !runtime_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
             })
             .cloned()

@@ -12,7 +12,6 @@
 // privilege levels. The map draws no `forbids`: the inspector and the entity's page list them.
 
 import { match, P } from 'ts-pattern';
-import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import type { EntityKey, EntityKind } from '../ael/keys';
 import { keyOf, parseKey } from '../ael/keys';
@@ -237,16 +236,6 @@ function reduceUses(edges: AtlasEdge[], always: (edge: AtlasEdge) => boolean): A
   );
 }
 
-/** Internal components: external dependencies have no parent and inflate the primary-root share. */
-const isExternal = (detail: ShowEntityDetail): boolean => {
-  const raw = detail.entity.body as ShowEntityDetail['entity']['body'] | undefined;
-  if (raw === undefined) {
-    return false;
-  }
-  const body = bodyOf(raw);
-  return body.kind === 'component' && body.spec.external;
-};
-
 /** Components holding at least this share of internal components (and this many) open by default. */
 const PRIMARY = { share: 0.4, least: 6 } as const;
 /** Interfaces show by default while the drawing has at most this many nodes. */
@@ -268,7 +257,7 @@ function openedByDefault(
   if (countDrawn(graph, roots, new Set(containers)) <= LEGIBLE_NODES) {
     return new Set(containers);
   }
-  const internal = graph.byKind('component').filter((detail) => !isExternal(detail)).length;
+  const internal = graph.byKind('component').length;
   const least = Math.max(PRIMARY.least, internal * PRIMARY.share);
   return new Set(
     roots
@@ -326,14 +315,17 @@ export function toggleParam(
   return openParam(graph, new Set(open ? [...rest, container] : rest));
 }
 
-/** Components at the top level: those whose parent is missing from the graph, or none. */
+/** Top-level components (no parent in the graph) and externs. */
 function rootsOf(graph: Graph): ShowEntityDetail[] {
   const components = graph.byKind('component');
   const keys = new Set(components.map(detailKey));
-  return components.filter((detail) => {
-    const parent = parentOf(graph, detailKey(detail));
-    return parent === undefined || !keys.has(parent);
-  });
+  return [
+    ...components.filter((detail) => {
+      const parent = parentOf(graph, detailKey(detail));
+      return parent === undefined || !keys.has(parent);
+    }),
+    ...graph.byKind('extern'),
+  ];
 }
 
 function countDrawn(
@@ -367,7 +359,9 @@ const implementersOf = (
 
 function systemLevel(graph: Graph, view: SystemView): Projection {
   const components = graph.byKind('component');
-  const componentKeys = new Set(components.map(detailKey));
+  const externs = graph.byKind('extern');
+  const hosts = [...components, ...externs];
+  const hostKeys = new Set(hosts.map(detailKey));
   const node = (detail: ShowEntityDetail): AtlasNode => {
     const key = detailKey(detail);
     const children = graph.children(detail.entity.key);
@@ -441,7 +435,7 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
   const edges = new Map<string, AtlasEdge>();
   const roll = (key: string) => {
     const at = standsFor.get(key);
-    return at !== undefined && (componentKeys.has(at) || view.ports) ? at : undefined;
+    return at !== undefined && (hostKeys.has(at) || view.ports) ? at : undefined;
   };
   const push = (edge: Omit<AtlasEdge, 'id' | 'route'>) => {
     if (holds(edge.src, edge.dst) || holds(edge.dst, edge.src)) {
@@ -449,20 +443,20 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
     }
     pushEdge(edges, edge);
   };
-  for (const detail of components) {
+  for (const detail of hosts) {
     const src = standsFor.get(detailKey(detail));
     if (src === undefined) {
       continue;
     }
     for (const edge of graph.outgoing(detailKey(detail), 'uses')) {
       if (edge.dst.kind === 'interface') {
-        const hosts = implementersOf(graph, standsFor, keyOf(edge.dst));
+        const implementers = implementersOf(graph, standsFor, keyOf(edge.dst));
         if (!view.ports) {
           // The use reaches what implements the interface left out.
-          for (const host of hosts) {
+          for (const host of implementers) {
             push({ src, dst: host, rel: 'uses', upper: src });
           }
-        } else if (!hosts.has(src)) {
+        } else if (!implementers.has(src)) {
           // What implements an interface needs no second line for using it too.
           push({ src, dst: keyOf(edge.dst), rel: 'uses_interface', upper: src });
         }

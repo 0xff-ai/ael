@@ -839,7 +839,9 @@ fn declared_status(
     let (Ok(from_key), Ok(to_key)) = (from.parse::<EntityKey>(), to.parse::<EntityKey>()) else {
         return ImportEdgeDeclaredStatus::NoSpec;
     };
-    if from_key.kind != EntityKind::Component || to_key.kind != EntityKind::Component {
+    if from_key.kind != EntityKind::Component
+        || !matches!(to_key.kind, EntityKind::Component | EntityKind::Extern)
+    {
         return ImportEdgeDeclaredStatus::NoSpec;
     }
     if graph.component_forbids(&from_key).origin(&to_key).is_some() {

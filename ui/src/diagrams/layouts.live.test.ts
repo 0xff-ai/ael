@@ -322,10 +322,15 @@ const componentSpecs = (ws: string) =>
       }),
   );
 
+const externKeys = (ws: string) =>
+  fixtureGraph(ws)
+    .byKind('extern')
+    .map((detail) => keyOf(detail.entity.key));
+
 const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
   [...specs].flatMap(([src, spec]) => [
     ...(spec.uses ?? [])
-      .filter((d) => d.kind === 'component')
+      .filter((d) => d.kind === 'component' || d.kind === 'extern')
       .map((d) => `${src} uses ${keyOf(usedTarget(d))}`),
     ...(spec.forbids ?? []).map((d) => `${src} forbids ${keyOf(forbidTarget(d))}`),
     ...(spec.parent === undefined ? [] : [`${keyOf(spec.parent)} contains ${src}`]),
@@ -337,19 +342,20 @@ describe('layoutBoundaryMatrix', () => {
     (boundaryCase, measure) => layoutBoundaryMatrix(fixtureGraph(boundaryCase.ws), measure),
     (boundaryCase, drawing) => {
       const specs = componentSpecs(boundaryCase.ws);
+      const externs = new Set(externKeys(boundaryCase.ws));
       const order = drawing.rows.map((r) => keyOf(r.key));
-      expect(order.toSorted()).toEqual(Array.from(specs.keys()).sort());
-      // Every uses/forbids/contains relation between components exactly once, and nothing else.
+      expect(order.toSorted()).toEqual([...specs.keys(), ...externs].sort());
+      // Every uses/forbids/contains relation between components and externs exactly once.
       expect(drawing.marks.map((m) => `${order[m.row]} ${m.kind} ${order[m.col]}`).sort()).toEqual(
         expectedMarks(specs).sort(),
       );
-      // Parents before children, externals last.
+      // Parents before children, externs last.
       for (const [key, spec] of specs) {
-        if (spec.parent !== undefined && !spec.external) {
+        if (spec.parent !== undefined) {
           expect(order.indexOf(keyOf(spec.parent))).toBeLessThan(order.indexOf(key));
         }
       }
-      const external = order.map((k) => specs.get(k)?.external === true);
+      const external = order.map((k) => externs.has(k));
       expect(external).toEqual(external.toSorted((a, b) => Number(a) - Number(b)));
     },
   );
