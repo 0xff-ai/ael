@@ -85,7 +85,7 @@ schema Bind(ael.Bind):
     """
     pack: "impl" = "impl" # Fixed. Names the pack in the compiled output.
     code?: [Symbol | File | Glob | Package] # What in the codebase realizes this entity. A `Component` accepts `impl.Glob`, `impl.File`, and `impl.Symbol`; an `Extern` accepts `impl.Package`; `Interface`, `State`, `Operation`, and `Flow` accept `impl.Symbol` and `impl.File`. Component code globs claim repo files; unclaimed files fail `bind/unbound-file`.
-    verifiers?: [Symbol | File] # Tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file, ignored test files included, and a file anchor may name any file in the repository.
+    verifiers?: [Symbol | File] # Tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file (including test files excluded from production ownership, but not files matched by `[ael] ignore`), and a file anchor may name any file in the repository.
     gaps?: [Gap] # Only on a `Requirement`, `Invariant` or `Operation`. May coexist with `verifiers` to describe partial coverage.
 
     check:

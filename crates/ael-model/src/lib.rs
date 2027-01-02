@@ -27,7 +27,9 @@ pub use diagnostics::{
     AgentDiagnostic, Diagnostic, DiagnosticDetail, GoverningDecision, InvariantTrigger,
     ReexportHop, Severity, SourceLoc,
 };
-pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
+pub use diff::{
+    BreakingChange, ContextChange, ContractTextChange, EntityChange, FieldChange, GraphDiff,
+};
 pub use entity::{
     AnchorLocs, AssumptionRef, ChangeMotivation, CodeRef, ComponentForbid, ComponentRef,
     ComponentSpec, ComponentUse, Confidentiality, DataIntegrity, DecisionMotivation, DecisionRef,

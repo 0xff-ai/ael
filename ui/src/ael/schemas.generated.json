@@ -4805,6 +4805,119 @@
         "required": ["kind", "id"],
         "type": "object"
       },
+      "ContextChange": {
+        "description": "Context-level semantic change between two [`WorkspaceContext`]s (`ael.System` and `ael.Term`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "system_added",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "system_removed",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "system_amended",
+                "type": "string"
+              },
+              "fields": {
+                "items": {
+                  "$ref": "#/$defs/FieldChange"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "fields"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "term_added",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "term_removed",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "term_amended",
+                "type": "string"
+              },
+              "fields": {
+                "items": {
+                  "$ref": "#/$defs/FieldChange"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "fields"],
+            "type": "object"
+          }
+        ]
+      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
@@ -5697,6 +5810,12 @@
       "changes": {
         "items": {
           "$ref": "#/$defs/EntityChange"
+        },
+        "type": "array"
+      },
+      "context_changes": {
+        "items": {
+          "$ref": "#/$defs/ContextChange"
         },
         "type": "array"
       },
@@ -11105,6 +11224,119 @@
         "required": ["kind", "id"],
         "type": "object"
       },
+      "ContextChange": {
+        "description": "Context-level semantic change between two [`WorkspaceContext`]s (`ael.System` and `ael.Term`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "system_added",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "system_removed",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "system_amended",
+                "type": "string"
+              },
+              "fields": {
+                "items": {
+                  "$ref": "#/$defs/FieldChange"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "fields"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "term_added",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "term_removed",
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "statement"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "term_amended",
+                "type": "string"
+              },
+              "fields": {
+                "items": {
+                  "$ref": "#/$defs/FieldChange"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["change", "title", "fields"],
+            "type": "object"
+          }
+        ]
+      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
@@ -11307,6 +11539,12 @@
           "changes": {
             "items": {
               "$ref": "#/$defs/EntityChange"
+            },
+            "type": "array"
+          },
+          "context_changes": {
+            "items": {
+              "$ref": "#/$defs/ContextChange"
             },
             "type": "array"
           },

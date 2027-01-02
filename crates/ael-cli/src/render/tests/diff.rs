@@ -346,3 +346,86 @@ fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breakin
     let report_removed = engine.diff(&mid, &head_removed).unwrap();
     assert!(!report_removed.has_breaking_changes());
 }
+
+#[test]
+fn diff_reports_context_changes_and_extern_interface_statement_edits() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("ctx_diff", &[]).spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+            ael.System {
+                title = "Ledger"
+                statement = "Double-entry ledger."
+            }
+            ael.Term {
+                title = "Posting"
+                statement = "Balanced debit/credit entry."
+                avoid = ["Transaction"]
+            }
+            ael.Extern("bank") {
+                title = "Bank"
+                statement = "Clears payments daily."
+            }
+            ael.Interface("wire") {
+                title = "Wire"
+                statement = "Accepts JSON frames."
+                mechanism = "wire"
+            }
+        "#,
+        ),
+    );
+    let base = GitRev::parse(repo.commit("base")).unwrap();
+
+    repo.spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+            ael.System {
+                title = "Ledger"
+                statement = "Multi-currency double-entry ledger."
+            }
+            ael.Term {
+                title = "Posting"
+                statement = "Balanced debit/credit entry."
+                avoid = ["Transaction", "Transfer"]
+            }
+            ael.Term {
+                title = "Settlement"
+                statement = "Final clearing step."
+            }
+            ael.Extern("bank") {
+                title = "Bank"
+                statement = "Clears payments hourly."
+            }
+            ael.Interface("wire") {
+                title = "Wire"
+                statement = "Accepts binary frames."
+                mechanism = "wire"
+            }
+        "#,
+        ),
+    );
+    let head = DiffTarget::Revision(GitRev::parse(repo.commit("head")).unwrap());
+
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine.diff(&base, &head).unwrap();
+    assert!(!report.has_breaking_changes());
+    assert!(report.has_review_required());
+    assert_eq!(report.context_changes.len(), 3);
+    let reviewed_keys: Vec<_> = report
+        .diff
+        .contract_text_changes
+        .iter()
+        .map(|c| c.key.to_string())
+        .collect();
+    assert_eq!(reviewed_keys, vec!["extern.bank", "interface.wire"]);
+
+    let md = render::diff(&report, Some(FailOn::Breaking));
+    assert!(md.contains("**Gate:** PASS (review required)"), "{md}");
+    assert!(md.contains("**AMENDED** `ael.System` (Ledger)"), "{md}");
+    assert!(md.contains("**AMENDED** `ael.Term` `Posting`"), "{md}");
+    assert!(md.contains("**ADDED** `ael.Term` `Settlement`"), "{md}");
+    assert!(md.contains("`extern.bank` `statement`"), "{md}");
+    assert!(md.contains("`interface.wire` `statement`"), "{md}");
+}

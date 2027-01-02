@@ -871,6 +871,31 @@ export const ComponentSpec = z.strictObject({
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
 
+export const FieldChange = z.strictObject({
+  after: jsonValue,
+  before: jsonValue,
+  field: z.string(),
+});
+export type FieldChange = z.infer<typeof FieldChange>;
+
+export const ContextChange = z.discriminatedUnion('change', [
+  z.strictObject({ change: z.literal('system_added'), statement: z.string(), title: z.string() }),
+  z.strictObject({ change: z.literal('system_removed'), statement: z.string(), title: z.string() }),
+  z.strictObject({
+    change: z.literal('system_amended'),
+    fields: z.array(FieldChange),
+    title: z.string(),
+  }),
+  z.strictObject({ change: z.literal('term_added'), statement: z.string(), title: z.string() }),
+  z.strictObject({ change: z.literal('term_removed'), statement: z.string(), title: z.string() }),
+  z.strictObject({
+    change: z.literal('term_amended'),
+    fields: z.array(FieldChange),
+    title: z.string(),
+  }),
+]);
+export type ContextChange = z.infer<typeof ContextChange>;
+
 export const EffectiveForbid = z.strictObject({
   declared_by: z.strictObject({ id: EntityId, kind: EntityKind }).optional(),
   reason: z.string().optional(),
@@ -1561,13 +1586,6 @@ export const DiffImpactReport = z.strictObject({
 });
 export type DiffImpactReport = z.infer<typeof DiffImpactReport>;
 
-export const FieldChange = z.strictObject({
-  after: jsonValue,
-  before: jsonValue,
-  field: z.string(),
-});
-export type FieldChange = z.infer<typeof FieldChange>;
-
 export const EntityChange = z.discriminatedUnion('change', [
   z.strictObject({
     change: z.literal('added'),
@@ -1663,6 +1681,7 @@ export const DiffReport = z.strictObject({
   base: GitRev,
   breaking_changes: z.array(BreakingChange).optional(),
   changes: z.array(EntityChange),
+  context_changes: z.array(ContextChange).optional(),
   contract_text_changes: z.array(ContractTextChange).optional(),
   drift_findings: z.array(Diagnostic),
   gap_changes: z.array(GapChange),
