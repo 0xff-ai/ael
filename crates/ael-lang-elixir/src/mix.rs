@@ -10,20 +10,20 @@ use ael_ast::project_model::{ManifestFiles, ManifestPattern, manifest_parts};
 use ael_ast::query::{NodeExt, parse_tree};
 use tree_sitter::Node;
 
-pub const MIX_MODEL_ID: ProjectModelId = ProjectModelId::new("mix");
+pub(crate) const MIX_MODEL_ID: ProjectModelId = ProjectModelId::new("mix");
 
 #[derive(Clone, Default)]
-pub struct MixModel;
+pub(crate) struct MixModel;
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub struct MixManifest {
-    pub app: Option<String>,
-    pub deps: BTreeSet<String>,
+pub(crate) struct MixManifest {
+    app: Option<String>,
+    pub(crate) deps: BTreeSet<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub struct MixData {
-    pub projects: BTreeMap<String, MixManifest>,
+pub(crate) struct MixData {
+    pub(crate) projects: BTreeMap<String, MixManifest>,
 }
 
 impl ProjectModel for MixModel {
@@ -32,10 +32,6 @@ impl ProjectModel for MixModel {
 
     fn id(&self) -> ProjectModelId {
         MIX_MODEL_ID
-    }
-
-    fn build_unit_kind(&self) -> &'static str {
-        "mix"
     }
 
     fn manifests(&self) -> &'static [ManifestPattern] {

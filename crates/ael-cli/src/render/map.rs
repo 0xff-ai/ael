@@ -14,7 +14,7 @@ const MAX_LOCATIONS: usize = 3;
 
 /// Render a few lines that say what the system is and how to search it.
 #[must_use]
-pub fn map(report: &MapReport) -> String {
+pub(crate) fn map(report: &MapReport) -> String {
     super::render_with_newline(MapTemplate {
         map: report,
         top_level: top_level(report),
@@ -23,7 +23,7 @@ pub fn map(report: &MapReport) -> String {
 
 /// Render the neighborhood of a component or the matches of a search as Markdown.
 #[must_use]
-pub fn map_lookup(lookup: &MapLookup) -> String {
+pub(crate) fn map_lookup(lookup: &MapLookup) -> String {
     match lookup {
         MapLookup::Component(component) => {
             super::render_with_newline(ComponentTemplate { c: component })

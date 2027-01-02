@@ -298,14 +298,14 @@ impl HistoryScope<'_> {
         for src in std::iter::once(self.subject).chain(decisions.iter().map(|d| &d.key)) {
             for edge in graph.outgoing(src) {
                 if edge.rel == EdgeRel::Assumes && edge.dst.kind == EntityKind::Assumption {
-                    asm_keys.insert(edge.dst.clone());
+                    asm_keys.insert(&edge.dst);
                 }
             }
         }
 
         asm_keys
             .into_iter()
-            .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
+            .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(key)?))
             .collect()
     }
 

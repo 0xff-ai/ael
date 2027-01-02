@@ -19,8 +19,7 @@ use ael_ast::query::{
 use ael_ast::resolve::{ResolutionOutcome, Role};
 
 mod gomod;
-pub(crate) use gomod::{GOMOD_MODEL_ID, GoModModel};
-use gomod::{GoData, package_suffix};
+use gomod::{GOMOD_MODEL_ID, GoData, GoModModel, package_suffix};
 
 pub const ID: core::LanguageId = core::LanguageId::new("go");
 
@@ -154,7 +153,7 @@ impl core::Language for GoLang {
         cx: &ResolveCx<'_, Self>,
         span: &SymbolSpan,
     ) -> Option<BTreeSet<String>> {
-        let path = &span.import_ref().unwrap().specifier;
+        let path = &span.import_ref()?.specifier;
         let files = cx
             .models
             .get::<GoModModel>()
@@ -175,11 +174,11 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for Go (`*.go`).
 #[derive(Debug, Default, Clone, Copy)]
-pub struct GoLang;
+struct GoLang;
 
 /// The names a Go file reads from the packages it imports.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct GoFile {
+struct GoFile {
     package: Option<String>,
     /// The file carries Go's `// Code generated ... DO NOT EDIT.` header.
     generated: bool,
@@ -260,7 +259,7 @@ trait GoCxExt {
 impl GoCxExt for ResolveCx<'_, GoLang> {
     fn selected_names(&self, span: &SymbolSpan, targets: &[String]) -> Option<BTreeSet<String>> {
         let file = self.file_data(&span.file)?;
-        let path = span.import_ref().unwrap().specifier.as_str();
+        let path = span.import_ref()?.specifier.as_str();
         let mut names = BTreeSet::new();
         let mut read = |local: &str| {
             if let Some(used) = file.selectors.get(local) {
@@ -279,7 +278,7 @@ impl GoCxExt for ResolveCx<'_, GoLang> {
                         .filter_map(|f| self.file_data(f)?.package.as_deref())
                         .peekable();
                     if packages.peek().is_none() {
-                        read(path.rsplit('/').next().unwrap());
+                        read(path.rsplit('/').next().unwrap_or(path));
                     }
                     packages.for_each(&mut read);
                 }

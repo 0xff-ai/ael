@@ -489,42 +489,28 @@ fn render_context_markdown(seed: &Entity, envelope: &ContextEnvelope) -> String 
         out.push('\n');
     }
 
-    let rules: Vec<&Entity> = envelope
-        .entities
-        .iter()
-        .filter(|e| e.key.kind == EntityKind::Invariant)
-        .collect();
-    if !rules.is_empty() {
-        out.push_str("## Rules in scope\n\n");
-        for rule in rules {
-            let _ = writeln!(
-                out,
-                "- `{}` ({}): {}",
-                rule.key,
-                rule.title,
-                one_line(&rule.statement)
-            );
+    for (kind, heading) in [
+        (EntityKind::Invariant, "Rules in scope"),
+        (EntityKind::Decision, "Governing decisions"),
+    ] {
+        let mut items = envelope
+            .entities
+            .iter()
+            .filter(|e| e.key.kind == kind)
+            .peekable();
+        if items.peek().is_some() {
+            let _ = writeln!(out, "## {heading}\n");
+            for item in items {
+                let _ = writeln!(
+                    out,
+                    "- `{}` ({}): {}",
+                    item.key,
+                    item.title,
+                    one_line(&item.statement)
+                );
+            }
+            out.push('\n');
         }
-        out.push('\n');
-    }
-
-    let decisions: Vec<&Entity> = envelope
-        .entities
-        .iter()
-        .filter(|e| e.key.kind == EntityKind::Decision)
-        .collect();
-    if !decisions.is_empty() {
-        out.push_str("## Governing decisions\n\n");
-        for dec in decisions {
-            let _ = writeln!(
-                out,
-                "- `{}` ({}): {}",
-                dec.key,
-                dec.title,
-                one_line(&dec.statement)
-            );
-        }
-        out.push('\n');
     }
 
     out

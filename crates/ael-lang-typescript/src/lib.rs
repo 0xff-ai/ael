@@ -153,7 +153,7 @@ static TSX_KINDS: LazyLock<TsKindIds> = LazyLock::new(|| TsKindIds::new(&LANGUAG
 
 /// Tree-sitter language adapter for TypeScript and JavaScript.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct TypeScriptLang;
+struct TypeScriptLang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ImportForm {
@@ -162,14 +162,52 @@ enum ImportForm {
     RequireCall,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportTyping {
+    Value,
+    InlineTypeOnly,
+    ExplicitTypeDecl,
+    TypePosition,
+}
+
+impl ImportTyping {
+    fn for_statement(node: Node<'_>, src: &str) -> Self {
+        if ts_explicit_type_only(node, src) {
+            Self::ExplicitTypeDecl
+        } else if ts_all_specifiers_type_only(node, src) {
+            Self::InlineTypeOnly
+        } else {
+            Self::Value
+        }
+    }
+
+    fn is_type_only(self) -> bool {
+        !matches!(self, Self::Value)
+    }
+
+    fn lookup_mode(self) -> LookupMode {
+        if self.is_type_only() {
+            LookupMode::Type
+        } else {
+            LookupMode::Value
+        }
+    }
+
+    fn flags(self) -> ImportFlags {
+        match self {
+            Self::Value | Self::InlineTypeOnly => ImportFlags::EMPTY,
+            Self::ExplicitTypeDecl => ImportFlags::EXPLICIT_TYPE_DECL,
+            Self::TypePosition => ImportFlags::TYPE_POSITION,
+        }
+    }
+}
+
 struct PreparedTopImport {
     spec: String,
     named_symbols: Vec<String>,
     bindings: Option<TypeScriptBindings>,
     type_only_names: Vec<String>,
-    type_only: bool,
-    explicit_type: bool,
-    type_position: bool,
+    typing: ImportTyping,
 }
 
 struct TsExtractor<'a> {
@@ -188,23 +226,12 @@ impl<'a> TsExtractor<'a> {
         let display = normalized
             .as_ref()
             .map_or_else(|| prepared.spec.clone(), ToString::to_string);
-        let mut flags = ImportFlags::EMPTY;
-        if prepared.explicit_type {
-            flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
-        }
-        if prepared.type_position {
-            flags = flags.union(ImportFlags::TYPE_POSITION);
-        }
+        let mut flags = prepared.typing.flags();
         if is_relative_ts_spec(&prepared.spec) {
             flags = flags.union(ImportFlags::RELATIVE);
         }
-        let mode = if prepared.type_only {
-            LookupMode::Type
-        } else {
-            LookupMode::Value
-        };
         let import = ImportRef::simple(ID, prepared.spec)
-            .with_mode(mode)
+            .with_mode(prepared.typing.lookup_mode())
             .with_flags(flags)
             .with_named_symbols(prepared.named_symbols)
             .with_data(TsImportData {
@@ -220,10 +247,8 @@ impl<'a> TsExtractor<'a> {
     }
 
     fn emit_import(&mut self, node: Node<'_>, source_node: Node<'_>, form: ImportForm) {
-        let is_module_call = form != ImportForm::Statement;
-        let is_require = form == ImportForm::RequireCall;
         let is_import_type = node.kind_id() == self.ids.import_type;
-        if is_module_call
+        if form != ImportForm::Statement
             && !is_import_type
             && source_node.parent().and_then(NodeExt::first_named) != Some(source_node)
         {
@@ -234,41 +259,26 @@ impl<'a> TsExtractor<'a> {
         };
         if spec.is_empty()
             || spec.starts_with('/')
-            || (is_require && self.require_scopes.shadows(node, self.src))
+            || (form == ImportForm::RequireCall && self.require_scopes.shadows(node, self.src))
         {
             return;
         }
-        let type_only = if is_import_type {
-            true
-        } else if is_module_call {
-            !is_require && is_ts_import_type(node)
-        } else {
-            ts_statement_is_type_only(node, self.src)
-        };
-        let TsImports {
-            bindings: imports,
-            named: named_symbols,
-        } = ts_imports(node, self.src);
-        let (bindings, type_only_names) = if node.kind() == "export_statement" {
-            (
-                Some(TypeScriptBindings::Reexport(
-                    ts_exports(node, self.src).unwrap_or(TypeScriptExports::Star),
-                )),
-                Vec::new(),
-            )
-        } else {
-            ts_import_bindings(imports, type_only)
+        let typing = match form {
+            ImportForm::Statement => ImportTyping::for_statement(node, self.src),
+            ImportForm::RequireCall => ImportTyping::Value,
+            ImportForm::DynamicImport if is_import_type || is_ts_import_type(node) => {
+                ImportTyping::TypePosition
+            }
+            ImportForm::DynamicImport => ImportTyping::Value,
         };
         self.push_prepared_import(
             node,
             PreparedTopImport {
                 spec,
-                named_symbols,
-                bindings,
-                type_only_names,
-                type_only,
-                explicit_type: !is_module_call && ts_explicit_type_only(node, self.src),
-                type_position: is_module_call && type_only,
+                named_symbols: Vec::new(),
+                bindings: None,
+                type_only_names: Vec::new(),
+                typing,
             },
         );
     }
@@ -523,6 +533,7 @@ fn extract_file(
     (extractor.out.finish(), module)
 }
 
+#[derive(Default)]
 struct TsResolveOutcome {
     resolution: ImportResolution,
     type_only_proven: bool,
@@ -533,7 +544,9 @@ impl<'a> ImportResolveCtx<'a> {
     fn resolve_request(&self, import: &ImportRef) -> TsResolveOutcome {
         let type_only = import.mode == LookupMode::Type;
         let erased_caller = import.is_erased();
-        let data = import.data::<TsImportData>().unwrap();
+        let Some(data) = import.data::<TsImportData>() else {
+            return TsResolveOutcome::default();
+        };
         let raw = import.specifier.as_str();
         let bindings = data.bindings.as_ref();
         let mut resolution = ImportResolution::default();
@@ -800,10 +813,7 @@ fn ts_explicit_type_only(node: Node<'_>, src: &str) -> bool {
             .is_some_and(|child| matches!(child.kind(), "*" | "namespace_export"))
 }
 
-fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
-    if ts_explicit_type_only(node, src) {
-        return true;
-    }
+fn ts_all_specifiers_type_only(node: Node<'_>, src: &str) -> bool {
     let specifiers = match node.first_named() {
         Some(clause) if clause.kind() == "import_clause" => {
             let mut bindings = clause.named_child_iter().filter(|child| !child.is_extra());
@@ -863,7 +873,7 @@ struct TsImportBinding {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TypeScriptModule {
+struct TypeScriptModule {
     local_exports: BTreeMap<String, String>,
     type_declarations: BTreeSet<String>,
     reexports: Vec<TypeScriptReexport>,
@@ -925,10 +935,9 @@ impl TypeScriptModule {
                         && !spec.is_empty()
                         && !spec.starts_with('/')
                     {
-                        let explicit_type = ts_explicit_type_only(node, src);
-                        let type_only = explicit_type || ts_statement_is_type_only(node, src);
+                        let typing = ImportTyping::for_statement(node, src);
                         let (import_bindings, type_only_names) =
-                            ts_import_bindings(bindings, type_only);
+                            ts_import_bindings(bindings, typing.is_type_only());
                         prepared_imports.insert(
                             node.id(),
                             PreparedTopImport {
@@ -936,9 +945,7 @@ impl TypeScriptModule {
                                 named_symbols: named,
                                 bindings: import_bindings,
                                 type_only_names,
-                                type_only,
-                                explicit_type,
-                                type_position: false,
+                                typing,
                             },
                         );
                     }
@@ -967,8 +974,7 @@ impl TypeScriptModule {
                 && let Some(spec) = ts_module_specifier(source_node, src)
             {
                 let exports = ts_exports(node, src).unwrap_or(TypeScriptExports::Star);
-                let explicit_type = ts_explicit_type_only(node, src);
-                let type_only = explicit_type || ts_statement_is_type_only(node, src);
+                let typing = ImportTyping::for_statement(node, src);
                 if source_node.kind_id() == ids.string && !spec.is_empty() && !spec.starts_with('/')
                 {
                     prepared_imports.insert(
@@ -978,9 +984,7 @@ impl TypeScriptModule {
                             named_symbols: Vec::new(),
                             bindings: Some(TypeScriptBindings::Reexport(exports.clone())),
                             type_only_names: Vec::new(),
-                            type_only,
-                            explicit_type,
-                            type_position: false,
+                            typing,
                         },
                     );
                 }
@@ -988,10 +992,10 @@ impl TypeScriptModule {
                     specifier: spec,
                     line,
                     exports,
-                    type_only,
+                    type_only: typing.is_type_only(),
                 });
             } else if let Some(TypeScriptExports::Named(names)) = ts_exports(node, src) {
-                let stmt_type_only = ts_statement_is_type_only(node, src);
+                let stmt_type_only = ImportTyping::for_statement(node, src).is_type_only();
                 for mut export in names {
                     export.type_only |= stmt_type_only;
                     module.export_binding(export, line, &imports);
@@ -1970,7 +1974,7 @@ impl ImportData for TsImportData {
 
 type Cx<'a> = core::ResolveCx<'a, TypeScriptLang>;
 #[derive(Clone, Default)]
-pub struct TypeScriptState {
+struct TypeScriptState {
     ts_resolver: OnceLock<Arc<TsWorkspaceResolver>>,
 }
 

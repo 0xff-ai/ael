@@ -16,6 +16,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod mimalloc_init {
     pub(super) const MI_OPTION_ARENA_EAGER_COMMIT: std::ffi::c_int = 4;
 
+    // SAFETY: These symbols are exported by the linked `libmimalloc-sys` v2 C library with
+    // matching C scalar signatures (`int`/`long`, no pointer arguments).
     unsafe extern "C" {
         fn mi_option_set_default(option: std::ffi::c_int, value: std::ffi::c_long);
         #[cfg(test)]
@@ -33,6 +35,9 @@ mod mimalloc_init {
         }
     }
 
+    // SAFETY: `.init_array.00100` on ELF Linux holds function pointers invoked by the dynamic
+    // loader before `main` and before mimalloc's `constructor(101)` priority; `INIT` has the
+    // required `extern "C" fn()` ABI and `configure_mimalloc_defaults` performs no allocation.
     #[used]
     #[unsafe(link_section = ".init_array.00100")]
     static INIT: extern "C" fn() = configure_mimalloc_defaults;
@@ -87,12 +92,16 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn mimalloc_init_disables_arena_eager_commit_on_v2() {
+        // SAFETY: `mi_version` is a read-only mimalloc C symbol linked via the global `MiMalloc`
+        // allocator with no preconditions or pointer arguments.
         let version = unsafe { super::mimalloc_init::mi_version() };
         assert!(
             matches!(version, 200..300 | 20_000..30_000),
             "expected mimalloc v2 when relying on mi_option_arena_eager_commit == 4, got {version}"
         );
         if std::env::var_os("MIMALLOC_ARENA_EAGER_COMMIT").is_none() {
+            // SAFETY: `mi_version()` above confirmed mimalloc v2, where option 4 is
+            // `mi_option_arena_eager_commit`; `mi_option_get` is read-only and takes a plain int.
             let value = unsafe {
                 super::mimalloc_init::mi_option_get(
                     super::mimalloc_init::MI_OPTION_ARENA_EAGER_COMMIT,

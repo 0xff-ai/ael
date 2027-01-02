@@ -75,7 +75,7 @@ impl SymbolRef {
 /// `canonical` without turning literal `.` inside a canonical segment into `::`.
 fn eq_with_dot_alias(canonical: &str, candidate: &str) -> bool {
     let mut parts = canonical.split("::");
-    let Some(rest) = candidate.strip_prefix(parts.next().unwrap()) else {
+    let Some(rest) = parts.next().and_then(|first| candidate.strip_prefix(first)) else {
         return false;
     };
     parts.try_fold(rest, |rest, part| {

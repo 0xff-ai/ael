@@ -23,7 +23,7 @@ pub(crate) use native::load;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::path::Path;
-    use std::sync::{Condvar, Mutex, mpsc};
+    use std::sync::{Condvar, Mutex, PoisonError, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -43,10 +43,12 @@ mod native {
     impl CompilerSlot {
         fn acquire(timeout: Duration) -> Option<Self> {
             let (mut active, _) = AVAILABLE
-                .wait_timeout_while(ACTIVE.lock().unwrap(), timeout, |active| {
-                    *active == MAX_COMPILERS
-                })
-                .unwrap();
+                .wait_timeout_while(
+                    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner),
+                    timeout,
+                    |active| *active == MAX_COMPILERS,
+                )
+                .unwrap_or_else(PoisonError::into_inner);
             if *active == MAX_COMPILERS {
                 return None;
             }
@@ -57,7 +59,7 @@ mod native {
 
     impl Drop for CompilerSlot {
         fn drop(&mut self) {
-            *ACTIVE.lock().unwrap() -= 1;
+            *ACTIVE.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
             AVAILABLE.notify_one();
         }
     }
@@ -85,9 +87,11 @@ mod native {
         match receive.recv_timeout(timeout.saturating_sub(started.elapsed())) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => Err(timeout_error().into()),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                std::panic::resume_unwind(worker.join().unwrap_err())
-            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => std::panic::resume_unwind(
+                worker
+                    .join()
+                    .expect_err("compiler thread disconnected without sending"),
+            ),
         }
     }
 }

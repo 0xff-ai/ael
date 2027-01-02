@@ -6,7 +6,7 @@ mod scope;
 pub use obligations::{
     ContractEvidence, ContractObligations, EditContractFrame, FileObligationInputs,
 };
-pub use scope::{OwnerScope, ScopedRules};
+pub use scope::OwnerScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -310,7 +310,10 @@ pub enum OwnerClaim {
 }
 
 impl OwnerClaim {
-    #[allow(clippy::trivially_copy_pass_by_ref)]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip_serializing_if requires &self"
+    )]
     fn is_glob(&self) -> bool {
         matches!(self, Self::Glob)
     }
@@ -534,7 +537,7 @@ pub struct OperationContractDto {
 impl OperationContractDto {
     /// Project the operations bound to this file, including those sharing a symbol.
     #[must_use]
-    pub fn for_entities<'a>(
+    fn for_entities<'a>(
         graph: &Graph,
         local: impl IntoIterator<Item = &'a EntityKey>,
     ) -> BTreeMap<String, Self> {

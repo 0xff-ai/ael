@@ -189,11 +189,15 @@ impl Workspace {
         let mut kept = Vec::with_capacity(diagnostics.len());
 
         for diag in diagnostics.drain(..) {
-            if let Some((chg_idx, waiver_idx, chg_id, reason)) = self.find_matching_waiver(&diag) {
+            if let Some((chg_idx, waiver_idx, chg_id, reason)) = diag
+                .entity
+                .as_ref()
+                .and_then(|key| self.matching_waiver(diag.rule, key))
+            {
                 used_waivers.insert((chg_idx, waiver_idx));
                 waived.push(WaivedDiagnostic {
-                    change_id: chg_id,
-                    reason,
+                    change_id: chg_id.to_owned(),
+                    reason: reason.to_owned(),
                     diagnostic: diag,
                 });
             } else {
@@ -229,16 +233,11 @@ impl Workspace {
         self.matching_waiver(rule, entity).is_some()
     }
 
-    fn find_matching_waiver(&self, diag: &Diagnostic) -> Option<(usize, usize, String, String)> {
-        let entity_key = diag.entity.as_ref()?;
-        self.matching_waiver(diag.rule, entity_key)
-    }
-
     fn matching_waiver(
         &self,
         rule: Rule,
         entity_key: &EntityKey,
-    ) -> Option<(usize, usize, String, String)> {
+    ) -> Option<(usize, usize, &str, &str)> {
         if !rule.is_waivable() {
             return None;
         }
@@ -248,7 +247,7 @@ impl Workspace {
                     && waiver.rule == WaiverRule::Rule(rule)
                     && self.graph.entity_in_scope(entity_key, &waiver.scope)
                 {
-                    return Some((chg_idx, waiver_idx, chg.id.clone(), waiver.reason.clone()));
+                    return Some((chg_idx, waiver_idx, &chg.id, &waiver.reason));
                 }
             }
         }

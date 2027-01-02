@@ -32,7 +32,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for Solidity (`*.sol`).
 #[derive(Debug, Default, Clone, Copy)]
-pub struct SolidityLang;
+struct SolidityLang;
 
 /// Solidity encodes byte escapes in UTF-8 module paths. Interpreting
 /// each escaped byte as a character corrupts multi-byte file names.
@@ -212,7 +212,11 @@ fn merge_overloads(spans: &mut Vec<SymbolSpan>) {
         let mut merged = spans[indices[0]].clone();
         merged.span = LineSpan::new(
             merged.start_line(),
-            members.clone().map(SymbolSpan::end_line).max().unwrap(),
+            members
+                .clone()
+                .map(SymbolSpan::end_line)
+                .max()
+                .unwrap_or(merged.end_line()),
         );
         let SymbolDetails::Decl(decl) = &mut merged.details else {
             unreachable!()
@@ -237,7 +241,10 @@ fn merge_overloads(spans: &mut Vec<SymbolSpan>) {
             {
                 signatures.push(sig);
             }
-            ael_ast::query::hash_token(&mut hasher, member.body_hash().unwrap().as_bytes());
+            ael_ast::query::hash_token(
+                &mut hasher,
+                member.body_hash().unwrap_or_default().as_bytes(),
+            );
         }
         decl.replace_header(
             (!signatures.is_empty())
@@ -251,7 +258,7 @@ fn merge_overloads(spans: &mut Vec<SymbolSpan>) {
         }
     }
     let mut keep = keep.into_iter();
-    spans.retain(|_| keep.next().unwrap());
+    spans.retain(|_| keep.next().unwrap_or(false));
 }
 
 #[derive(Clone, Copy)]
@@ -395,11 +402,8 @@ impl SolidityResolver<'_> {
             return incomplete_manifest();
         }
         if let Some(dir) = root
-            && let ControlFlow::Break(result) = resolver.remap(
-                dir,
-                ael_ast::paths::strip_repo_prefix(file, dir).unwrap(),
-                spec,
-            )
+            && let Some(importer) = ael_ast::paths::strip_repo_prefix(file, dir)
+            && let ControlFlow::Break(result) = resolver.remap(dir, importer, spec)
         {
             return result;
         }
@@ -454,7 +458,8 @@ impl SolidityResolver<'_> {
             first,
             "src" | "test" | "tests" | "script" | "scripts" | "contracts"
         ) || manifest.src == first
-            || (resolved.is_none() && resolver.has_prefix(&join(base, first).unwrap()))
+            || (resolved.is_none()
+                && join(base, first).is_some_and(|dir| resolver.has_prefix(&dir)))
         {
             return ResolutionOutcome::default();
         }
@@ -603,8 +608,7 @@ impl FoundryData {
                 .any(|lib_dir| is_dir_inside(file, &lib_dir))
                 || (manifest.is_some()
                     && ael_ast::paths::strip_repo_prefix(file, dir)
-                        .unwrap()
-                        .starts_with("dependencies/"))
+                        .is_some_and(|rel| rel.starts_with("dependencies/")))
             {
                 return Some(dir);
             }
@@ -627,8 +631,10 @@ impl FoundryData {
                         .filter_map(|lib| join(dir, lib))
                         .map(|path| format!("{path}/")),
                 );
-            } else if self.remappings.contains_key(dir) {
-                prefixes.insert(format!("{}/", join(dir, "lib").unwrap()));
+            } else if self.remappings.contains_key(dir)
+                && let Some(path) = join(dir, "lib")
+            {
+                prefixes.insert(format!("{path}/"));
             }
         }
         if let Some(dir) = active_project_dir.filter(|dir| !dir.is_empty()) {

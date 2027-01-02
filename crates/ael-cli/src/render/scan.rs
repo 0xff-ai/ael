@@ -5,7 +5,7 @@ use super::filters;
 
 /// Render the scan report as bounded Markdown.
 #[must_use]
-pub fn scan(report: &RepoScan) -> String {
+pub(crate) fn scan(report: &RepoScan) -> String {
     ScanTemplate { report }
         .render()
         .expect("scan template renders")

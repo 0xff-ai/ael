@@ -1,12 +1,10 @@
 use std::fs;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use ael_engine::state_dir::state_dir;
-use ael_engine::{Engine, SpecDir};
+use ael_engine::{Engine, EngineConfig, SpecDir};
 use anyhow::{Context, Result};
 #[cfg(unix)]
 use rustix::fs::{Access, access};
@@ -15,7 +13,7 @@ use serde_json::Value;
 
 use crate::daemon::client::DaemonPaths;
 use crate::hook::{self, HookStatus, State as HookState};
-use crate::{exit_from_bool, open_engine, write_json};
+use crate::{exit_from_bool, write_json};
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,19 +111,8 @@ pub(crate) fn run(
     let root = root
         .canonicalize()
         .with_context(|| format!("resolving {}", root.display()))?;
-    // Read before `XDG_STATE_HOME` changes below.
     let state = state_dir_check();
     let daemon = daemon_check(&root, use_daemon);
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    builder.permissions(fs::Permissions::from_mode(0o700));
-    let scratch = builder
-        .prefix("ael-doctor-")
-        .tempdir()
-        .context("creating scratch directory")?;
-    // SAFETY: CLI dispatch reaches this command on the main thread before any threads
-    // start. `ael doctor` stores nothing in the user's state directory.
-    unsafe { std::env::set_var("XDG_STATE_HOME", scratch.path()) };
     let kcl = kcl_check();
     let git = git_check(&root);
     let mut corpus = inspect_corpus(&root);
@@ -149,7 +136,6 @@ pub(crate) fn run(
         ok: results.iter().all(|check| check.status != Status::Fail),
         checks: results,
     };
-    scratch.close().context("removing scratch directory")?;
     if json || pretty {
         write_json(out, &report, pretty)?;
     } else {
@@ -315,7 +301,8 @@ fn inspect_corpus(root: &Path) -> std::result::Result<(Engine, usize), Check> {
     }
 
     // The local compiler may regenerate .ael/.gen, which read-only checks ignore.
-    let mut engine = open_engine(root).map_err(|err| compile_failure(format!("{err:#}")))?;
+    let mut engine = Engine::new(EngineConfig::new(root).without_compile_cache())
+        .map_err(|err| compile_failure(format!("{err:#}")))?;
     let map = engine
         .map()
         .map_err(|err| compile_failure(format!("compile failed ({err})")))?;

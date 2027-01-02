@@ -19,6 +19,8 @@ pub struct EngineConfig {
     /// Default base revision for checks and diffs. `None` means `HEAD`, and a repository
     /// without commits then has no base.
     pub base: Option<GitRev>,
+    /// Whether compiled `.ael/` workspaces may be read from and written to the on-disk cache.
+    pub compile_cache: bool,
 }
 
 impl EngineConfig {
@@ -28,6 +30,7 @@ impl EngineConfig {
         Self {
             repo_root: repo_root.into(),
             base: None,
+            compile_cache: true,
         }
     }
 
@@ -35,6 +38,13 @@ impl EngineConfig {
     #[must_use]
     pub fn with_base(mut self, base: Option<GitRev>) -> Self {
         self.base = base;
+        self
+    }
+
+    /// Compile `.ael/` workspaces without reading or writing the on-disk compile cache.
+    #[must_use]
+    pub const fn without_compile_cache(mut self) -> Self {
+        self.compile_cache = false;
         self
     }
 }

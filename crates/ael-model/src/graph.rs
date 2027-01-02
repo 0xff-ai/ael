@@ -1029,7 +1029,7 @@ impl Graph {
             let Some(entity) = self.entities.get(&key) else {
                 break;
             };
-            if !seen.insert(key.clone()) {
+            if !seen.insert(&entity.key) {
                 break;
             }
             out.push(key);
@@ -1046,20 +1046,20 @@ impl Graph {
     #[must_use]
     pub fn component_subtree(&self, root: &EntityKey) -> BTreeSet<EntityKey> {
         let mut visited = BTreeSet::new();
-        if !self.entities.contains_key(root) {
+        let Some((root_key, _)) = self.entities.get_key_value(root) else {
             return visited;
-        }
-        let mut stack = vec![root.clone()];
+        };
+        let mut stack = vec![root_key];
         while let Some(cur) = stack.pop() {
             if !visited.insert(cur.clone()) {
                 continue;
             }
-            for edge in self.incoming(&cur) {
+            for edge in self.incoming(cur) {
                 if edge.rel == EdgeRel::Parent
                     && edge.src.kind == EntityKind::Component
                     && self.entities.contains_key(&edge.src)
                 {
-                    stack.push(edge.src.clone());
+                    stack.push(&edge.src);
                 }
             }
         }
@@ -1073,7 +1073,7 @@ impl Graph {
             .component_ancestors(source)
             .into_iter()
             .filter_map(|ancestor| {
-                let entity = &self.entities[&ancestor];
+                let entity = self.entities.get(&ancestor)?;
                 let entries = &entity.as_component()?.forbids;
                 (!entries.is_empty()).then_some((&entity.key, entries.as_slice()))
             })
@@ -1298,7 +1298,11 @@ impl Graph {
     /// for an `Operation`.
     #[must_use]
     pub fn transitive_closure_for_op(&self, op_key: &EntityKey) -> OpTransitiveClosure {
-        let Some(op) = self.entities.get(op_key).and_then(Entity::as_operation) else {
+        let Some((op_key, op)) = self
+            .entities
+            .get_key_value(op_key)
+            .and_then(|(k, e)| Some((k, e.as_operation()?)))
+        else {
             return OpTransitiveClosure::default();
         };
 
@@ -1309,26 +1313,27 @@ impl Graph {
 
         struct CallDfs<'a> {
             graph: &'a Graph,
-            visited: BTreeSet<EntityKey>,
-            on_stack: BTreeSet<EntityKey>,
+            visited: BTreeSet<&'a EntityKey>,
+            on_stack: BTreeSet<&'a EntityKey>,
             called_ops: BTreeSet<EntityKey>,
             has_cycle: bool,
         }
 
-        impl CallDfs<'_> {
-            fn visit(&mut self, cur: &EntityKey) {
-                self.visited.insert(cur.clone());
-                self.on_stack.insert(cur.clone());
+        impl<'a> CallDfs<'a> {
+            fn visit(&mut self, cur: &'a EntityKey) {
+                self.visited.insert(cur);
+                self.on_stack.insert(cur);
                 if let Some(op) = self.graph.entities.get(cur).and_then(Entity::as_operation) {
                     for callee_ref in &op.calls {
                         let callee = callee_ref.key();
-                        self.called_ops.insert(callee.clone());
-                        if self.on_stack.contains(&callee) {
-                            self.has_cycle = true;
-                        } else if !self.visited.contains(&callee)
-                            && self.graph.entities.contains_key(&callee)
-                        {
-                            self.visit(&callee);
+                        let resolved = self.graph.entities.get_key_value(&callee).map(|(k, _)| k);
+                        self.called_ops.insert(callee);
+                        if let Some(callee_key) = resolved {
+                            if self.on_stack.contains(callee_key) {
+                                self.has_cycle = true;
+                            } else if !self.visited.contains(callee_key) {
+                                self.visit(callee_key);
+                            }
                         }
                     }
                 }
@@ -1369,18 +1374,17 @@ impl Graph {
     /// (for `Invariant`s and `Requirement`s) decisions `motivated_by` `key`.
     #[must_use]
     pub fn decisions_for(&self, key: &EntityKey) -> Vec<GoverningDecision> {
-        let mut scope_targets = BTreeSet::new();
-        scope_targets.insert(key.clone());
+        let ancestors = self
+            .owning_component(key)
+            .map(|owner| self.component_ancestors(&owner))
+            .unwrap_or_default();
+        let scope_targets: BTreeSet<&EntityKey> = std::iter::once(key).chain(&ancestors).collect();
 
-        if let Some(owner) = self.owning_component(key) {
-            scope_targets.extend(self.component_ancestors(&owner));
-        }
-
-        let mut decision_keys = BTreeSet::new();
+        let mut decision_keys: BTreeSet<&EntityKey> = BTreeSet::new();
         for target in scope_targets {
-            for edge in self.incoming(&target) {
+            for edge in self.incoming(target) {
                 if edge.rel == EdgeRel::Affects && edge.src.kind == EntityKind::Decision {
-                    decision_keys.insert(edge.src.clone());
+                    decision_keys.insert(&edge.src);
                 }
             }
         }
@@ -1388,14 +1392,14 @@ impl Graph {
         if matches!(key.kind, EntityKind::Invariant | EntityKind::Requirement) {
             for edge in self.incoming(key) {
                 if edge.rel == EdgeRel::MotivatedBy && edge.src.kind == EntityKind::Decision {
-                    decision_keys.insert(edge.src.clone());
+                    decision_keys.insert(&edge.src);
                 }
             }
         }
 
         decision_keys
             .into_iter()
-            .filter_map(|key| GoverningDecision::from_entity(self.entities.get(&key)?))
+            .filter_map(|key| GoverningDecision::from_entity(self.entities.get(key)?))
             .collect()
     }
 

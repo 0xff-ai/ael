@@ -13,9 +13,9 @@ use std::{
     path::Path,
 };
 
-pub const CARGO_MODEL_ID: ProjectModelId = ProjectModelId::new("cargo");
+pub(crate) const CARGO_MODEL_ID: ProjectModelId = ProjectModelId::new("cargo");
 #[derive(Clone, Default)]
-pub struct CargoModel;
+pub(crate) struct CargoModel;
 
 impl ProjectModel for CargoModel {
     type Loaded = CargoData;
@@ -65,7 +65,7 @@ impl ProjectModel for CargoModel {
     }
 }
 
-pub struct Parsed {
+pub(crate) struct Parsed {
     manifest: Result<CargoManifest, String>,
     name: Option<String>,
 }
@@ -91,7 +91,7 @@ impl Parsed {
     }
 }
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct CargoData {
+pub(crate) struct CargoData {
     root_name: Option<String>,
     #[serde(skip)]
     workspace_roots: BTreeMap<String, String>,
@@ -214,7 +214,9 @@ impl CargoData {
             else {
                 continue;
             };
-            let relative = Path::new(dir).strip_prefix(root).unwrap();
+            let Ok(relative) = Path::new(dir).strip_prefix(root) else {
+                continue;
+            };
             if dir != root && relative.ancestors().any(|a| rules.exclude.is_match(a)) {
                 continue;
             }
@@ -241,7 +243,13 @@ impl CargoData {
             let Some(package) = &self.cargo_manifests[dir].package else {
                 continue;
             };
-            let workspace = self.cargo_manifests[root].workspace.as_ref().unwrap();
+            let Some(workspace) = self
+                .cargo_manifests
+                .get(root)
+                .and_then(|manifest| manifest.workspace.as_ref())
+            else {
+                continue;
+            };
             for dep in &package.dependencies {
                 if let Ok(CargoDepTarget::LocalPath { dir, .. }) =
                     dep.target.resolve(Some(workspace))

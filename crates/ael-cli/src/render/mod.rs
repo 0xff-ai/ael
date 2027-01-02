@@ -16,22 +16,21 @@ mod show;
 mod tests;
 mod vet;
 
-pub use check::check;
-pub(crate) use check::error_reason;
-pub use context::{compact_context, context};
-pub use contract::contract;
-pub use diff::{diff, pr_comment};
-pub use features::features;
-pub use history::history;
-pub use map::{map, map_lookup};
-pub use mermaid::{MermaidOptions, render_architecture_mermaid};
-pub use pin::pin;
+pub(crate) use check::{check, error_reason};
+pub(crate) use context::{compact_context, context};
+pub(crate) use contract::contract;
+pub(crate) use diff::{diff, pr_comment};
+pub(crate) use features::features;
+pub(crate) use history::history;
+pub(crate) use map::{map, map_lookup};
+pub(crate) use mermaid::{MermaidOptions, render_architecture_mermaid};
+pub(crate) use pin::pin;
 #[cfg(test)]
-pub use sarif::render_check_sarif;
-pub use sarif::render_check_sarif_string;
-pub use scan::scan;
-pub use show::show;
-pub use vet::vet;
+pub(crate) use sarif::render_check_sarif;
+pub(crate) use sarif::render_check_sarif_string;
+pub(crate) use scan::scan;
+pub(crate) use show::show;
+pub(crate) use vet::vet;
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};

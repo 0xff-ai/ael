@@ -1,5 +1,6 @@
 //! Pure graph-to-graph rename-aware semantic diff and breaking-change classification.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -807,8 +808,8 @@ impl<'a> GraphDiffer<'a> {
             if let Some(&old_key) = rename_new_to_old.get(key) {
                 let a = &self.before.entities[old_key];
                 let b = &self.after.entities[key];
-                touched_before.insert(old_key.clone());
-                touched_after.insert(key.clone());
+                touched_before.insert(old_key);
+                touched_after.insert(key);
                 let fields: Vec<FieldChange> = self
                     .diff_entity_with_overlays(old_key, a, key, b)
                     .into_iter()
@@ -826,7 +827,7 @@ impl<'a> GraphDiffer<'a> {
 
             match (self.before.entities.get(key), self.after.entities.get(key)) {
                 (None, Some(e)) => {
-                    touched_after.insert(key.clone());
+                    touched_after.insert(key);
                     changes.push(EntityChange::Added {
                         key: key.clone(),
                         title: e.title.clone(),
@@ -836,7 +837,7 @@ impl<'a> GraphDiffer<'a> {
                     });
                 }
                 (Some(e), None) => {
-                    touched_before.insert(key.clone());
+                    touched_before.insert(key);
                     changes.push(EntityChange::Removed {
                         key: key.clone(),
                         title: e.title.clone(),
@@ -850,8 +851,8 @@ impl<'a> GraphDiffer<'a> {
                     if fields.is_empty() {
                         continue;
                     }
-                    touched_before.insert(key.clone());
-                    touched_after.insert(key.clone());
+                    touched_before.insert(key);
+                    touched_after.insert(key);
                     changes.push(EntityChange::Amended {
                         key: key.clone(),
                         title: b.title.clone(),
@@ -1006,7 +1007,7 @@ impl<'a> GraphDiffer<'a> {
         out: &mut Vec<FieldChange>,
     ) {
         let norm_before = before.as_ref().map(|v| self.normalize_renamed_refs(v));
-        if norm_before == after {
+        if norm_before.as_deref() == after.as_ref() {
             return;
         }
         out.push(FieldChange {
@@ -1128,11 +1129,11 @@ impl<'a> GraphDiffer<'a> {
 
     fn collect_impacted(
         graph: &Graph,
-        touched_keys: &BTreeSet<EntityKey>,
+        touched_keys: &BTreeSet<&EntityKey>,
         impacted_invariants: &mut BTreeSet<EntityKey>,
         impacted_decisions: &mut BTreeSet<EntityKey>,
     ) {
-        for key in touched_keys {
+        for &key in touched_keys {
             if key.kind == EntityKind::Invariant {
                 impacted_invariants.insert(key.clone());
             }
@@ -1219,13 +1220,16 @@ impl<'a> GraphDiffer<'a> {
         let key = &entity.key;
         for fc in fields {
             let norm_before = fc.before.as_ref().map(|v| self.normalize_renamed_refs(v));
-            if norm_before.as_ref() == fc.after.as_ref() {
+            if norm_before.as_deref() == fc.after.as_ref() {
                 // Field only changed to follow an inferred rename.
                 continue;
             }
-            let Some(row) =
-                ChangeRule::for_field(key.kind, &fc.field, norm_before.as_ref(), fc.after.as_ref())
-            else {
+            let Some(row) = ChangeRule::for_field(
+                key.kind,
+                &fc.field,
+                norm_before.as_deref(),
+                fc.after.as_ref(),
+            ) else {
                 continue;
             };
             if row.tier.fails_gate() {
@@ -1295,8 +1299,8 @@ impl<'a> GraphDiffer<'a> {
             return true;
         };
         let (Ok(before), Ok(after)) = (
-            serde_json::from_value::<Vec<Regime>>(before.clone()),
-            serde_json::from_value::<Vec<Regime>>(after.clone()),
+            Vec::<Regime>::deserialize(before),
+            Vec::<Regime>::deserialize(after),
         ) else {
             return true;
         };
@@ -1316,18 +1320,13 @@ impl<'a> GraphDiffer<'a> {
         before_items.iter().any(|item| !after_items.contains(item))
     }
 
-    fn normalize_renamed_refs(&self, value: &Value) -> Value {
+    fn normalize_renamed_refs<'v>(&self, value: &'v Value) -> Cow<'v, Value> {
         if self.rename_old_to_new.is_empty() {
-            return value.clone();
+            return Cow::Borrowed(value);
         }
         match value {
             Value::Object(map) => {
-                if let (Some(kind_str), Some(id)) = (
-                    map.get("kind").and_then(Value::as_str),
-                    map.get("id").and_then(Value::as_str),
-                ) && map.keys().all(|k| matches!(k.as_str(), "kind" | "id"))
-                    && let Ok(kind) = kind_str.parse::<EntityKind>()
-                    && let Ok(key) = EntityKey::try_new(kind, id)
+                if let Some(key) = EntityKey::from_json_ref(map)
                     && let Some(new_key) = self.rename_old_to_new.get(&key)
                 {
                     let mut cloned = map.clone();
@@ -1335,21 +1334,21 @@ impl<'a> GraphDiffer<'a> {
                         "id".to_string(),
                         Value::String(new_key.id.as_str().to_string()),
                     );
-                    return Value::Object(cloned);
+                    return Cow::Owned(Value::Object(cloned));
                 }
                 let mut out = Map::with_capacity(map.len());
                 for (k, v) in map {
-                    out.insert(k.clone(), self.normalize_renamed_refs(v));
+                    out.insert(k.clone(), self.normalize_renamed_refs(v).into_owned());
                 }
-                Value::Object(out)
+                Cow::Owned(Value::Object(out))
             }
-            Value::Array(items) => Value::Array(
+            Value::Array(items) => Cow::Owned(Value::Array(
                 items
                     .iter()
-                    .map(|v| self.normalize_renamed_refs(v))
+                    .map(|v| self.normalize_renamed_refs(v).into_owned())
                     .collect(),
-            ),
-            _ => value.clone(),
+            )),
+            _ => Cow::Borrowed(value),
         }
     }
 }

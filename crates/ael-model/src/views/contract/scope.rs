@@ -32,13 +32,13 @@ fn applicable_invariants<'a>(
 /// Leaf owners govern file obligations. Every parent contributes inherited rules,
 /// including parents whose own globs do not match the path.
 pub struct OwnerScope<'a> {
-    pub primary: BTreeSet<&'a EntityKey>,
-    pub ancestors: BTreeSet<EntityKey>,
+    pub(super) primary: BTreeSet<&'a EntityKey>,
+    pub(super) ancestors: BTreeSet<EntityKey>,
 }
 
 impl<'a> OwnerScope<'a> {
     #[must_use]
-    pub fn for_file(graph: &Graph, owners: &BTreeSet<&'a EntityKey>) -> Self {
+    pub(super) fn for_file(graph: &Graph, owners: &BTreeSet<&'a EntityKey>) -> Self {
         let ancestors: BTreeSet<_> = owners
             .iter()
             .flat_map(|key| graph.component_ancestors(key).into_iter().skip(1))
@@ -76,15 +76,15 @@ impl<'a> OwnerScope<'a> {
 }
 
 /// Rule keys stay available for selecting verifiers and governing decisions before serialization.
-pub struct ScopedRules<'a> {
-    pub invariants: BTreeMap<&'a EntityKey, ScopedRuleDto>,
-    pub assumptions: Vec<HistoryAssumption>,
+pub(super) struct ScopedRules<'a> {
+    pub(super) invariants: BTreeMap<&'a EntityKey, ScopedRuleDto>,
+    pub(super) assumptions: Vec<HistoryAssumption>,
 }
 
 impl<'a> ScopedRules<'a> {
     /// Prefer the most local path to each rule. Scope and enforcement are distinct edges.
     #[must_use]
-    pub fn for_file(
+    pub(super) fn for_file(
         graph: &'a Graph,
         local: &BTreeSet<&EntityKey>,
         code_bindings: &[CodeBindingDto],
@@ -143,7 +143,11 @@ impl<'a> ScopedRules<'a> {
 
     /// Show each governing decision once. Prefer its direct owner over a motivating invariant.
     #[must_use]
-    pub fn decisions(&self, graph: &Graph, primary: &BTreeSet<&EntityKey>) -> Vec<DecisionRefDto> {
+    pub(super) fn decisions(
+        &self,
+        graph: &Graph,
+        primary: &BTreeSet<&EntityKey>,
+    ) -> Vec<DecisionRefDto> {
         let affects = primary
             .iter()
             .flat_map(|key| graph.incoming(key))
@@ -176,7 +180,7 @@ impl<'a> ScopedRules<'a> {
 
     /// Gaps apply through every scope, independently of the direct verifier fallback.
     #[must_use]
-    pub fn unverified_gaps<'s>(
+    pub(super) fn unverified_gaps<'s>(
         &'s self,
         graph: &'s Graph,
         local: &BTreeSet<&'s EntityKey>,
@@ -194,7 +198,7 @@ impl<'a> ScopedRules<'a> {
 
     /// A rule can apply through scope or a multi-file flow without this file enforcing it.
     /// Direct verifiers cover locally bound code and the invariants its operations preserve.
-    pub fn direct_verifier_owners<'s>(
+    pub(super) fn direct_verifier_owners<'s>(
         &'s self,
         graph: &'s Graph,
         local: &'s BTreeSet<&'s EntityKey>,
@@ -214,7 +218,7 @@ impl<'a> ScopedRules<'a> {
     }
 
     /// Include the owning components and inherited rules independently of direct evidence.
-    pub fn component_verifier_owners<'s>(
+    pub(super) fn component_verifier_owners<'s>(
         &'s self,
         graph: &'s Graph,
         primary: &'s BTreeSet<&'s EntityKey>,
@@ -274,7 +278,7 @@ impl EditContract {
     /// Operations, invariants, requirements and decisions reachable from the file's owners and anchors that no other
     /// section lists.
     #[must_use]
-    pub fn related_entities(
+    pub(super) fn related_entities(
         &self,
         graph: &Graph,
         primary: &BTreeSet<&EntityKey>,

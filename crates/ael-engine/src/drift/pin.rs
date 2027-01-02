@@ -140,7 +140,7 @@ impl SignatureGroups {
             let mut diagnostic = (*group
                 .into_iter()
                 .find(|d| d.entity.as_ref() == Some(primary))
-                .unwrap())
+                .expect("primary owner came from group"))
             .clone();
             append_other_bindings(&mut diagnostic, owners);
             replacements.insert(idx, diagnostic);
@@ -899,16 +899,16 @@ impl BoundWorkspace<'_> {
     }
 
     pub(crate) fn live_pins(&self, scheme: u32) -> PinProjection {
-        self.project_pins(scheme, |_, path| {
+        let Ok(projection) = self.project_pins(scheme, |_, path| {
             Ok::<_, std::convert::Infallible>(self.pin_file_entry(path))
-        })
-        .unwrap()
+        });
+        projection
     }
 
     /// Change the signature projection while keeping file evidence from the
     /// same snapshot. The binding graph and index must be unchanged.
     pub(crate) fn reproject_pins(&self, snapshot: &Pinfile, scheme: u32) -> Pinfile {
-        self.project_pins(scheme, |key, path| {
+        let Ok(projection) = self.project_pins(scheme, |key, path| {
             Ok::<_, std::convert::Infallible>(
                 snapshot
                     .entities
@@ -916,9 +916,8 @@ impl BoundWorkspace<'_> {
                     .and_then(|entry| entry.verifier_files.get(path))
                     .cloned(),
             )
-        })
-        .unwrap()
-        .pin
+        });
+        projection.pin
     }
 
     pub(super) fn project_pins<E>(

@@ -5,13 +5,13 @@ use ael_ast::core::{
 };
 use ael_ast::project_model::{ManifestFiles, ManifestIssue, ManifestPattern};
 
-pub const PYPROJECT_MODEL_ID: ProjectModelId = ProjectModelId::new("pyproject");
+pub(crate) const PYPROJECT_MODEL_ID: ProjectModelId = ProjectModelId::new("pyproject");
 
 #[derive(Clone, Default)]
-pub struct PyProjectModel;
+pub(crate) struct PyProjectModel;
 
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct PythonProjects(pub(super) BTreeMap<String, PythonProject>);
+pub(crate) struct PythonProjects(pub(super) BTreeMap<String, PythonProject>);
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
 pub(super) struct PythonProject {

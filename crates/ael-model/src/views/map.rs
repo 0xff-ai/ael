@@ -291,7 +291,7 @@ fn order_components(components: &mut [MapComponent]) {
         .collect();
     components.sort_by_cached_key(|component| {
         let mut path = vec![component.id.clone()];
-        while let Some(Some(parent)) = parents.get(path.last().expect("starts with component ID")) {
+        while let Some(Some(parent)) = path.last().and_then(|id| parents.get(id)) {
             if path.contains(parent) || !parents.contains_key(parent) {
                 break;
             }

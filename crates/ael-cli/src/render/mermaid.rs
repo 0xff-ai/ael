@@ -9,16 +9,16 @@ use ael_model::{
 
 /// Controls the components and dependency edges in an architecture flowchart.
 #[derive(Debug, Clone, Default)]
-pub struct MermaidOptions {
+pub(crate) struct MermaidOptions {
     /// Restrict the diagram to this component, its ancestors, and its direct dependency neighbors.
-    pub focus: Option<EntityKey>,
+    pub(crate) focus: Option<EntityKey>,
     /// Findings from the current check whose component endpoints should be highlighted.
-    pub violations: Vec<AgentDiagnostic>,
+    pub(crate) violations: Vec<AgentDiagnostic>,
 }
 
 /// Render a deterministic Mermaid flowchart of the graph's component architecture.
 #[must_use]
-pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> String {
+pub(crate) fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> String {
     let components = visible_components(graph, opts.focus.as_ref());
     let mut out = String::from("flowchart LR\n");
     write_components(&mut out, &components);
@@ -35,7 +35,7 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
             if let Some(target) = components.get(&target) {
                 let src = &node.id;
                 let dst = &target.id;
-                writeln!(out, "  cmp_{src} --> cmp_{dst}").unwrap();
+                let _ = writeln!(out, "  cmp_{src} --> cmp_{dst}");
                 edge_count += 1;
             }
         }
@@ -53,7 +53,7 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
             if let Some(target) = components.get(&target) {
                 let src = &node.id;
                 let dst = &target.id;
-                writeln!(out, "  cmp_{src} -. \"forbids\" .-> cmp_{dst}").unwrap();
+                let _ = writeln!(out, "  cmp_{src} -. \"forbids\" .-> cmp_{dst}");
                 edge_count += 1;
             }
         }
@@ -79,19 +79,18 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
     for (source, target) in violations {
         let src = &components[&source].id;
         let dst = &components[&target].id;
-        writeln!(out, "  cmp_{src} == \"VIOLATION\" ==> cmp_{dst}").unwrap();
+        let _ = writeln!(out, "  cmp_{src} == \"VIOLATION\" ==> cmp_{dst}");
         edge_count += 1;
     }
 
     for index in first_forbid..first_violation {
-        writeln!(
+        let _ = writeln!(
             out,
             "  linkStyle {index} stroke:crimson,stroke-dasharray:5 4"
-        )
-        .unwrap();
+        );
     }
     for index in first_violation..edge_count {
-        writeln!(out, "  linkStyle {index} stroke:crimson,stroke-width:4px").unwrap();
+        let _ = writeln!(out, "  linkStyle {index} stroke:crimson,stroke-width:4px");
     }
     if components.values().any(|node| node.spec.external) {
         out.push_str(
@@ -167,7 +166,7 @@ fn write_components(out: &mut String, components: &Components<'_>) {
         while let Some(step) = pending.pop() {
             let Some(key) = step else {
                 indent.truncate(indent.len() - 2);
-                writeln!(out, "{indent}end").unwrap();
+                let _ = writeln!(out, "{indent}end");
                 continue;
             };
             if !unseen.remove(key) {
@@ -186,11 +185,11 @@ fn write_components(out: &mut String, components: &Components<'_>) {
             if nested.peek().is_some() {
                 pending.push(None);
                 pending.extend(nested.map(Some));
-                writeln!(out, "{indent}subgraph group_{id}[\"{label}\"]").unwrap();
+                let _ = writeln!(out, "{indent}subgraph group_{id}[\"{label}\"]");
                 indent.push_str("  ");
             }
             let class = if spec.external { ":::external" } else { "" };
-            writeln!(out, "{indent}cmp_{id}[\"{label}\"]{class}").unwrap();
+            let _ = writeln!(out, "{indent}cmp_{id}[\"{label}\"]{class}");
         }
     }
 }
@@ -202,7 +201,7 @@ fn mermaid_id(id: &str) -> String {
             out.push(char::from(byte));
         } else {
             // Underscores only delimit escaped bytes, so distinct keys cannot collide.
-            write!(out, "_{byte:02x}_").unwrap();
+            let _ = write!(out, "_{byte:02x}_");
         }
     }
     out
@@ -213,7 +212,7 @@ fn escape_label(label: &str) -> String {
     for ch in label.chars() {
         match ch {
             '"' | '#' | '%' | '&' | ':' | '<' | '>' | '\\' | '`' | '|' => {
-                write!(out, "#{};", u32::from(ch)).unwrap();
+                let _ = write!(out, "#{};", u32::from(ch));
             }
             ch if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') => out.push(' '),
             ch => out.push(ch),

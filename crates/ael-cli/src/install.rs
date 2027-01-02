@@ -9,7 +9,6 @@ use rustix::fs::{
 };
 #[cfg(unix)]
 use rustix::io::Errno;
-#[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -81,6 +80,18 @@ fn dangling_symlink_target(path: &Path) -> io::Result<Option<PathBuf>> {
     )))
 }
 
+fn split_file_path(path: &Path) -> io::Result<(&Path, &OsStr)> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    parent.zip(path.file_name()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a file path", path.display()),
+        )
+    })
+}
+
 pub(crate) fn apply_changes(changes: &[Change]) -> Result<()> {
     for change in changes {
         change.apply()?;
@@ -123,10 +134,10 @@ impl ConfigFile {
     }
 
     pub(crate) fn read_local(path: PathBuf) -> Result<Self> {
-        let parent = path.parent().expect("configuration files have a parent");
+        let (parent, name) = split_file_path(&path)?;
         let parent = resolve_state_path(&std::path::absolute(parent)?)
             .with_context(|| format!("resolving {}", parent.display()))?;
-        let destination = parent.join(path.file_name().unwrap());
+        let destination = parent.join(name);
         Self::at_destination(path, destination)
     }
 
@@ -160,19 +171,17 @@ impl ConfigFile {
 
     fn at_destination(path: PathBuf, destination: PathBuf) -> Result<Self> {
         #[cfg(unix)]
-        let parent = destination
-            .parent()
-            .expect("configuration files have a parent");
+        let entry = split_file_path(&destination)
+            .map_err(anyhow::Error::from)
+            .and_then(|(parent, name)| match open_config_dir(parent, false) {
+                Ok(dir) => read_config_at(&dir, name),
+                Err(Errno::NOENT) => Ok(None),
+                Err(err) => Err(err.into()),
+            })
+            .with_context(|| format!("reading {}", path.display()))?;
         #[cfg(windows)]
         let entry =
             read_config(&destination).with_context(|| format!("reading {}", path.display()))?;
-        #[cfg(unix)]
-        let entry = match open_config_dir(parent, false) {
-            Ok(dir) => read_config_at(&dir, destination.file_name().unwrap()),
-            Err(Errno::NOENT) => Ok(None),
-            Err(err) => Err(err.into()),
-        }
-        .with_context(|| format!("reading {}", path.display()))?;
         Ok(Self {
             path,
             destination,
@@ -318,9 +327,7 @@ impl Change {
 
     #[cfg(unix)]
     fn replace(&self, next: Option<&ConfigEntry>) -> Result<()> {
-        let path = &self.file.destination;
-        let parent = path.parent().expect("configuration files have a parent");
-        let name = path.file_name().unwrap();
+        let (parent, name) = split_file_path(&self.file.destination)?;
         let dir = open_config_dir(parent, true)?;
         // Lock the directory so replacements serialize without a sidecar in the project.
         flock(&dir, FlockOperation::LockExclusive)?;
@@ -421,18 +428,15 @@ pub(crate) fn directory_lock(dir: &Path) -> Result<File> {
 #[cfg(windows)]
 fn read_config(path: &Path) -> Result<Option<ConfigEntry>> {
     let read = || -> io::Result<ConfigEntry> {
-        let _parents = pin_directory(path.parent().unwrap(), false)?;
+        let (parent, name) = split_file_path(path)?;
+        let _parents = pin_directory(parent, false)?;
         if path.symlink_metadata()?.is_symlink() {
             return Ok(ConfigEntry::Link(fs::read_link(path)?));
         }
         let mut bytes = Vec::new();
         open_file(path, false)?.read_to_end(&mut bytes)?;
         // Git for Windows runs hooks through its shell without POSIX mode bits.
-        let mode = if path.file_name().unwrap() == "pre-commit" {
-            0o755
-        } else {
-            0o644
-        };
+        let mode = if name == "pre-commit" { 0o755 } else { 0o644 };
         Ok(ConfigEntry::Regular(FileContents { bytes, mode }))
     };
     match read() {
@@ -445,7 +449,7 @@ fn read_config(path: &Path) -> Result<Option<ConfigEntry>> {
 impl Change {
     fn replace(&self, next: Option<&ConfigEntry>) -> Result<()> {
         let path = &self.file.destination;
-        let parent = path.parent().unwrap();
+        let (parent, _) = split_file_path(path)?;
         let parents = pin_directory(parent, true)?;
         let _lock = directory_lock(parent)?;
         let current = read_config(path)?;
@@ -475,5 +479,22 @@ impl Change {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_file_path_requires_parent_and_file_name() {
+        let (parent, name) = split_file_path(Path::new("/repo/.claude/settings.json")).unwrap();
+        assert_eq!(parent, Path::new("/repo/.claude"));
+        assert_eq!(name, OsStr::new("settings.json"));
+
+        for invalid in ["", "/", ".", "..", "settings.json", "/repo/.."] {
+            let err = split_file_path(Path::new(invalid)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{invalid}");
+        }
     }
 }

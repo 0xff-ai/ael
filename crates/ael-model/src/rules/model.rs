@@ -30,10 +30,10 @@ impl RuleRunner<'_> {
                 self.check_component_kind(entity, "parent", &parent.key(), false);
             }
 
-            let mut seen_uses: BTreeSet<EntityKey> = BTreeSet::new();
+            let mut seen_uses = BTreeSet::new();
             for entry in &cmp.uses {
-                let target = entry.target.key();
-                if !seen_uses.insert(target.clone()) {
+                if !seen_uses.insert(&entry.target) {
+                    let target = entry.target.key();
                     self.emit(
                         Rule::SpecInvalidDependency,
                         format!(
@@ -45,10 +45,10 @@ impl RuleRunner<'_> {
                 }
             }
 
-            let mut seen_forbids: BTreeSet<EntityKey> = BTreeSet::new();
+            let mut seen_forbids = BTreeSet::new();
             for entry in &cmp.forbids {
-                let target = entry.target.key();
-                if !seen_forbids.insert(target.clone()) {
+                if !seen_forbids.insert(&entry.target) {
+                    let target = entry.target.key();
                     self.emit(
                         Rule::SpecInvalidDependency,
                         format!(

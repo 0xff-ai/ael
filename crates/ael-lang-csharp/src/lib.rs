@@ -73,7 +73,7 @@ static QUERY: LazyLock<Query> =
 
 /// Tree-sitter language adapter for C# compilation units.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CSharpLang;
+struct CSharpLang;
 
 trait CSharpCxExt {
     fn namespace_files(&self, import: &ImportRef) -> &[String];
@@ -84,9 +84,7 @@ impl CSharpCxExt for core::ResolveCx<'_, CSharpLang> {
         let path = import.specifier.as_str();
         let mut namespace = import
             .data::<Using>()
-            .unwrap()
-            .enclosing
-            .as_deref()
+            .and_then(|u| u.enclosing.as_deref())
             .unwrap_or_default();
         while !namespace.is_empty() {
             let files = self.state.resolve(self, &qualify(namespace, path));
@@ -146,7 +144,7 @@ fn extract(
                     if node.kind() == "file_scoped_namespace_declaration" {
                         file_namespace.clone_from(&full);
                     }
-                    let leaf = local.path.rsplit("::").next().unwrap();
+                    let leaf = local.path.rsplit("::").next().unwrap_or(&local.path);
                     out.push_module(
                         node,
                         scope.namespace,
@@ -175,12 +173,15 @@ fn extract(
             };
             let (name, signature) = if tag == "field" {
                 let ident = captures[1].node;
-                let declarator = ident.parent().unwrap();
-                let variables = declarator.parent().unwrap();
-                let first = variables
-                    .named_child_iter()
-                    .find(|n| n.kind() == "variable_declarator")
-                    .unwrap();
+                let Some((declarator, first)) = ident.parent().and_then(|declarator| {
+                    let first = declarator
+                        .parent()?
+                        .named_child_iter()
+                        .find(|n| n.kind() == "variable_declarator")?;
+                    Some((declarator, first))
+                }) else {
+                    return;
+                };
                 (
                     ident.text(source),
                     Some(declarator_signature(source, node, first, declarator)),
@@ -326,7 +327,8 @@ fn has_test_attribute(node: Node<'_>, source: &str) -> bool {
             list.named_child_iter()
                 .filter_map(|attr| attr.child_by_field_name("name"))
                 .any(|name| {
-                    let leaf = name.text(source).rsplit('.').next().unwrap();
+                    let text = name.text(source);
+                    let leaf = text.rsplit('.').next().unwrap_or(text);
                     matches!(
                         leaf.strip_suffix("Attribute").unwrap_or(leaf),
                         "Fact"

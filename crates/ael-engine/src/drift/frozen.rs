@@ -146,7 +146,9 @@ fn change_summary(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> (u64, S
             ChangeTag::Delete => "-",
             ChangeTag::Insert => "+",
         };
-        line.get_or_insert_with(|| change.new_index().or(change.old_index()).unwrap() as u64 + 1);
+        if let Some(idx) = change.new_index().or_else(|| change.old_index()) {
+            line.get_or_insert(idx as u64 + 1);
+        }
         count += 1;
         if changes.len() < 4 {
             let item: String = change

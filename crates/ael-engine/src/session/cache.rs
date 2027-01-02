@@ -3,17 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use ael_ast::{
-    IgnoreFilter, IndexConfig, LoweringCache, RepoPath, SourceEntry, SourceSet, SymbolIndex,
-};
+use ael_ast::{IndexConfig, LoweringCache, RepoPath, SourceEntry, SourceSet, SymbolIndex};
 use ael_model::{Graph, Workspace};
 use anyhow::{Context, Result};
 use gix::ObjectId;
+use parking_lot::Mutex;
 
-use crate::bound::{CleanSources, ComponentOwnership};
+use crate::bound::{BoundWorkspace, CleanSources, ComponentOwnership};
 use crate::compile_cache;
 use crate::error::{EngineError, EngineResult, relativize_error, relativize_message};
 use crate::features::build_head_index_config;
@@ -296,7 +295,12 @@ struct LiveState {
 }
 
 impl LiveState {
-    fn refresh_spec(&mut self, repo_root: &Path, ael_dir: &Path) -> EngineResult<bool> {
+    fn refresh_spec(
+        &mut self,
+        repo_root: &Path,
+        ael_dir: &Path,
+        compile_cache: bool,
+    ) -> EngineResult<bool> {
         let ael_display = ael_dir.strip_prefix(repo_root).unwrap_or(ael_dir);
         let exists = ael_dir
             .try_exists()
@@ -324,8 +328,8 @@ impl LiveState {
         }
 
         // Runs on the worktree first so that a rejected layout is reported with the user's paths.
-        let compiled =
-            ael_kcl::prepare_for_editors(ael_dir).and_then(|()| compile_cache::load(&spec));
+        let compiled = ael_kcl::prepare_for_editors(ael_dir)
+            .and_then(|()| compile_cache::load(&spec, compile_cache));
         let workspace = match compiled {
             Ok(workspace) => workspace,
             Err(err) if crate::error::is_empty_workspace(&err) => {
@@ -464,11 +468,12 @@ impl LiveState {
         &mut self,
         repo_root: &Path,
         ael_dir: &Path,
+        compile_cache: bool,
         lowerings: &LoweringCache,
         sources: Option<Result<SourceInputs>>,
         prefetched_for: Option<&Arc<SymbolIndex>>,
     ) -> EngineResult<()> {
-        self.refresh_spec(repo_root, ael_dir)?;
+        self.refresh_spec(repo_root, ael_dir, compile_cache)?;
         let config = self
             .workspace
             .as_ref()
@@ -499,6 +504,7 @@ pub(super) struct CheckCacheKey {
 pub(crate) struct LiveCache {
     pub(super) lowerings: Arc<LoweringCache>,
     shared: Arc<SharedLive>,
+    compile_cache: bool,
     spec: Option<Arc<SpecTree>>,
     workspace: Option<Arc<CompiledWorkspace>>,
     index: Option<Arc<LiveIndex>>,
@@ -513,15 +519,16 @@ pub(crate) struct LiveCache {
 
 impl Default for LiveCache {
     fn default() -> Self {
-        Self::with_shared(SharedEngineCache::new())
+        Self::with_shared(SharedEngineCache::new(), true)
     }
 }
 
 impl LiveCache {
-    pub(crate) fn with_shared(shared: SharedEngineCache) -> Self {
+    pub(crate) fn with_shared(shared: SharedEngineCache, compile_cache: bool) -> Self {
         Self {
             lowerings: shared.0.lowerings.clone(),
             shared: shared.0,
+            compile_cache,
             spec: None,
             workspace: None,
             index: None,
@@ -541,11 +548,7 @@ impl LiveCache {
         self.workspace = None;
         self.index = None;
         self.ownership = None;
-        let mut state = self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.shared.state.lock();
         let result = f(&mut state, &self.lowerings);
         let ws_changed = self.workspace_generation != state.workspace_generation;
         let idx_changed = self.index_generation != state.generation
@@ -574,12 +577,25 @@ impl LiveCache {
         self.index.as_ref().map(|c| c.index.as_ref())
     }
 
-    pub(crate) fn index_config(&self) -> Option<&IndexConfig> {
-        self.index.as_ref().map(|c| &c.config)
-    }
-
-    pub(crate) fn ownership(&self) -> Option<&ComponentOwnership> {
-        self.ownership.as_deref()
+    pub(super) fn bound<'a>(&'a self, repo_root: &'a Path) -> BoundWorkspace<'a> {
+        let ws = self.workspace().expect("workspace loaded");
+        let live = self.index.as_ref().expect("live index loaded");
+        let bound = match self.ownership.as_deref() {
+            Some(ownership) => BoundWorkspace::for_check(
+                repo_root,
+                &ws.graph,
+                &live.index,
+                ownership,
+                Arc::clone(&live.snapshot),
+            ),
+            None => BoundWorkspace::for_worktree(
+                repo_root,
+                &ws.graph,
+                &live.index,
+                Arc::clone(&live.snapshot),
+            ),
+        };
+        bound.with_path_ignore(&live.config.exclude)
     }
 
     pub(super) fn index_arc(&self) -> Arc<SymbolIndex> {
@@ -615,7 +631,8 @@ impl LiveCache {
     }
 
     pub(crate) fn refresh_spec(&mut self, repo_root: &Path, ael_dir: &Path) -> EngineResult<bool> {
-        self.with_state(|state, _| state.refresh_spec(repo_root, ael_dir))
+        let compile_cache = self.compile_cache;
+        self.with_state(|state, _| state.refresh_spec(repo_root, ael_dir, compile_cache))
     }
 
     pub(crate) fn refresh_index(
@@ -635,6 +652,7 @@ impl LiveCache {
         ael_dir: &Path,
         policy: super::SpecLoadPolicy,
     ) -> EngineResult<super::SpecLoadState> {
+        let compile_cache = self.compile_cache;
         self.with_state(|state, lowerings| {
             let mut degraded_notes = Vec::new();
             let mut load_errors = Vec::new();
@@ -642,7 +660,7 @@ impl LiveCache {
             let mut spec_loaded = false;
             let mut spec_reloaded = false;
 
-            let config = match state.refresh_spec(repo_root, ael_dir) {
+            let config = match state.refresh_spec(repo_root, ael_dir, compile_cache) {
                 Ok(reloaded) => {
                     has_authored_spec = true;
                     spec_loaded = true;
@@ -764,17 +782,19 @@ impl LiveCache {
         Ok(self.index().expect("refresh_index populates index"))
     }
 
-    pub(crate) fn ensure_loaded(
-        &mut self,
-        repo_root: &Path,
+    pub(crate) fn ensure_bound<'a>(
+        &'a mut self,
+        repo_root: &'a Path,
         ael_dir: &Path,
-    ) -> EngineResult<(&Workspace, &SymbolIndex, &IgnoreFilter)> {
+    ) -> EngineResult<(&'a Workspace, BoundWorkspace<'a>)> {
+        let compile_cache = self.compile_cache;
         self.with_state(|state, lowerings| {
-            state.refresh_loaded(repo_root, ael_dir, lowerings, None, None)
+            state.refresh_loaded(repo_root, ael_dir, compile_cache, lowerings, None, None)
         })?;
-        let ws = self.workspace().expect("workspace loaded");
-        let index = self.index.as_ref().expect("index loaded");
-        Ok((ws, &index.index, &index.config.exclude))
+        Ok((
+            self.workspace().expect("workspace loaded"),
+            self.bound(repo_root),
+        ))
     }
 
     pub(crate) fn ensure_check_loaded(
@@ -783,11 +803,13 @@ impl LiveCache {
         ael_dir: &Path,
         sources: Option<Result<SourceInputs>>,
     ) -> EngineResult<CheckKeyMeta> {
+        let compile_cache = self.compile_cache;
         let prefetched_for = self.index.as_ref().map(|idx| Arc::clone(&idx.index));
         self.with_state(|state, lowerings| {
             state.refresh_loaded(
                 repo_root,
                 ael_dir,
+                compile_cache,
                 lowerings,
                 sources,
                 prefetched_for.as_ref(),
@@ -860,18 +882,19 @@ enum RevisionEntry {
 #[derive(Debug)]
 pub(crate) struct GitRevCache {
     pub(super) lowerings: Arc<LoweringCache>,
+    compile_cache: bool,
     entries: clru::CLruCache<RevisionKey, RevisionEntry>,
 }
 
 impl Default for GitRevCache {
     fn default() -> Self {
-        Self::new(Arc::default())
+        Self::new(Arc::default(), true)
     }
 }
 
 impl Clone for GitRevCache {
     fn clone(&self) -> Self {
-        let mut cache = Self::new(self.lowerings.clone());
+        let mut cache = Self::new(self.lowerings.clone(), self.compile_cache);
         // Iteration starts at the most recently used entry.
         for (key, value) in self.entries.iter().rev() {
             cache.entries.put(key.clone(), value.clone());
@@ -881,11 +904,12 @@ impl Clone for GitRevCache {
 }
 
 impl GitRevCache {
-    pub(super) fn new(lowerings: Arc<LoweringCache>) -> Self {
+    pub(super) fn new(lowerings: Arc<LoweringCache>, compile_cache: bool) -> Self {
         Self {
             lowerings,
+            compile_cache,
             entries: clru::CLruCache::new(
-                std::num::NonZeroUsize::new(MAX_CACHED_GIT_ENTRIES).unwrap(),
+                const { std::num::NonZeroUsize::new(MAX_CACHED_GIT_ENTRIES).expect("nonzero") },
             ),
         }
     }
@@ -894,14 +918,17 @@ impl GitRevCache {
         self.entries.len()
     }
 
-    pub(crate) fn ensure_workspace(&mut self, repo_root: &Path, oid: &str) -> Result<()> {
+    pub(crate) fn ensure_workspace(&mut self, repo_root: &Path, oid: &str) -> Result<&Workspace> {
         let key = RevisionKey::Workspace(oid.into());
         if self.entries.get(&key).is_none() {
-            let ws = GitRepo::new(repo_root).compile_revision_str(oid)?;
+            let ws = GitRepo::new(repo_root).compile_revision_str(oid, self.compile_cache)?;
             self.entries
-                .put(key, RevisionEntry::Workspace(Box::new(ws)));
+                .put(key.clone(), RevisionEntry::Workspace(Box::new(ws)));
         }
-        Ok(())
+        match self.entries.peek(&key).expect("workspace just populated") {
+            RevisionEntry::Workspace(ws) => Ok(ws),
+            _ => unreachable!(),
+        }
     }
 
     pub(crate) fn workspace(&self, oid: &str) -> Option<&Workspace> {
@@ -970,14 +997,15 @@ impl GitRevCache {
         rev: &GitRev,
     ) -> Result<&Workspace> {
         let oid = GitRepo::new(repo_root).resolve_rev(rev)?;
-        self.ensure_workspace(repo_root, &oid)?;
-        Ok(self.workspace(&oid).expect("workspace just populated"))
+        self.ensure_workspace(repo_root, &oid)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+
+    use ael_ast::IgnoreFilter;
 
     use super::*;
 

@@ -2,7 +2,7 @@ use super::md_cell;
 use ael_model::FeatureSpec;
 use std::fmt::Write as _;
 
-pub fn features(features: &[FeatureSpec]) -> String {
+pub(crate) fn features(features: &[FeatureSpec]) -> String {
     let mut table = String::from(
         "| Feature | Kind | Maturity | Default | Enabled | Import precision | Known limits |\n| --- | --- | --- | --- | --- | --- | --- |\n",
     );
@@ -20,7 +20,7 @@ pub fn features(features: &[FeatureSpec]) -> String {
                 )
             },
         );
-        writeln!(
+        let _ = writeln!(
             table,
             "| {} | {} | {} | {} | {} | {} | {} |",
             md_cell(&feature.id),
@@ -30,8 +30,7 @@ pub fn features(features: &[FeatureSpec]) -> String {
             feature.enabled,
             md_cell(&precision),
             md_cell(&limits),
-        )
-        .unwrap();
+        );
     }
     table
 }

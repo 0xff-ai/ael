@@ -2,7 +2,7 @@ mod install;
 
 use crate::install::resolve_state_path;
 use crate::render::error_reason;
-pub use install::Manage;
+pub(crate) use install::Manage;
 pub(crate) use install::{HookStatus, State, pi_status, statuses};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,21 +46,21 @@ impl HookEvent {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ClaudeHookInput {
-    pub session_id: String,
-    pub cwd: Option<String>,
+pub(crate) struct ClaudeHookInput {
+    session_id: String,
+    cwd: Option<String>,
     #[serde(default)]
-    pub stop_hook_active: bool,
+    stop_hook_active: bool,
 }
 
 impl ClaudeHookInput {
-    pub fn read(reader: impl Read) -> Result<Self> {
+    pub(crate) fn read(reader: impl Read) -> Result<Self> {
         serde_json::from_reader(reader).context("reading Claude Code hook input")
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HookSessionState {
+struct HookSessionState {
     #[serde(default)]
     initialized: bool,
     #[serde(with = "error_counts")]
@@ -76,14 +76,14 @@ mod error_counts {
     use super::FindingId;
 
     // JSON object keys cannot represent structured diagnostic fingerprints.
-    pub fn serialize<S: serde::Serializer>(
+    pub(super) fn serialize<S: serde::Serializer>(
         counts: &BTreeMap<FindingId, usize>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(counts)
     }
 
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<BTreeMap<FindingId, usize>, D::Error> {
         Vec::<(FindingId, usize)>::deserialize(deserializer)
@@ -92,7 +92,7 @@ mod error_counts {
 }
 
 /// Resolve the worktree's session file, rejecting a state directory inside the worktree.
-pub fn session_state_path(worktree_root: &Path, session_id: &str) -> Result<PathBuf> {
+fn session_state_path(worktree_root: &Path, session_id: &str) -> Result<PathBuf> {
     scoped_session_file(&state_dir()?.join("sessions"), worktree_root, session_id)
 }
 
@@ -112,7 +112,7 @@ fn scoped_session_file(path: &Path, worktree_root: &Path, session_id: &str) -> R
 }
 
 /// Serialize updates for this session across concurrent hook processes.
-pub fn with_session_state<T>(
+fn with_session_state<T>(
     path: &Path,
     update: impl FnOnce(&mut HookSessionState) -> Result<T>,
 ) -> Result<T> {
@@ -223,7 +223,7 @@ fn save_session_file(path: &Path, state: &HookSessionState) -> Result<()> {
     Ok(())
 }
 
-pub fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<()> {
+fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<()> {
     if let Some(response) = response {
         serde_json::to_writer(&mut writer, &response).context("writing hook response")?;
         writer
@@ -235,7 +235,7 @@ pub fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<(
 
 /// What an agent hook tells the agent, before an agent's wire format renders it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Response {
+enum Response {
     /// Errors the agent must address before it goes on.
     Block(String),
     /// Information for the agent's context.
@@ -246,7 +246,7 @@ pub enum Response {
 
 impl Response {
     /// Render this response in Claude Code's hook JSON wire format.
-    pub fn into_claude(self, event: &str) -> Value {
+    fn into_claude(self, event: &str) -> Value {
         match self {
             Self::Block(reason) => block(reason),
             Self::Context(context) => additional_context(event, &context),
@@ -255,7 +255,7 @@ impl Response {
     }
 
     /// The one line `ael hook pi` prints: `{"decision", "message"}`.
-    pub fn into_pi(self) -> Value {
+    fn into_pi(self) -> Value {
         let (decision, message) = match self {
             Self::Block(message) => ("block", message),
             Self::Context(message) => ("context", message),
@@ -265,14 +265,14 @@ impl Response {
     }
 }
 
-pub struct HookCheck {
+struct HookCheck {
     delta: CheckReport,
     total_errors: usize,
 }
 
 impl HookCheck {
     /// `report` comes from an incremental check: its diagnostics are the new ones.
-    pub fn new(report: CheckReport) -> Self {
+    fn new(report: CheckReport) -> Self {
         let known = report.known.unwrap_or_default();
         let total_errors = report.error_count() + known.errors;
         Self {
@@ -283,7 +283,7 @@ impl HookCheck {
 }
 
 /// Seed the session's open errors from the repository baseline at session start.
-pub fn seed_session_start(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
+fn seed_session_start(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
     if state.initialized {
         return None;
     }
@@ -308,7 +308,7 @@ pub fn seed_session_start(check: &HookCheck, state: &mut HookSessionState) -> Op
 }
 
 /// Report the errors an edit added or resolved since the session's last check.
-pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
+fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
     let report = &check.delta;
     if report.verification_blocked() {
         // An incomplete run cannot establish that previously open errors were resolved.
@@ -365,7 +365,7 @@ pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<
 }
 
 /// Block a first stop while errors remain open, and only report them after a blocked stop.
-pub fn stop(
+fn stop(
     stop_hook_active: bool,
     check: &HookCheck,
     state: &mut HookSessionState,

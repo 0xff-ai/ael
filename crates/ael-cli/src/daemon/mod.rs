@@ -25,7 +25,7 @@ use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::net::UnixListener as ControlListener;
 use tokio::process::{Child, Command as TokioCommand};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Mutex;
 
 use self::client::{
     DaemonClient, DaemonPaths, current_binary_id, delete_unused_daemon_dirs, stop_existing_daemon,
@@ -111,26 +111,33 @@ where
 }
 
 async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
+    struct BoundHttp {
+        listener: TcpListener,
+        local_url: String,
+        advertised_url: String,
+        tailscale: Option<Child>,
+    }
+
     let canonical_root = cfg
         .root
         .canonicalize()
         .with_context(|| format!("resolving root {}", cfg.root.display()))?;
     let named_workspaces = resolve_named_workspaces(&cfg.workspaces)?;
-    let (http_addr, ui_dir, api_only, expose) = match &cfg.mode {
-        ServerMode::UdsOnly => (None, None, false, ExposeMode::Local),
+    let mode = match cfg.mode {
+        ServerMode::UdsOnly => ServerMode::UdsOnly,
         ServerMode::Http { addr, ui, expose } => {
-            let (ui_dir, api_only) = match ui {
-                UiMode::ApiOnly => (None, true),
-                UiMode::Embedded => (None, false),
+            let ui = match ui {
                 UiMode::Dir(dir) => {
-                    let valid = crate::validate_existing_dir("--ui-dir", dir)?;
+                    let valid = crate::validate_existing_dir("--ui-dir", &dir)?;
                     let canonical = valid
                         .canonicalize()
                         .with_context(|| format!("resolving UI directory {}", dir.display()))?;
-                    (Some(canonical), false)
+                    UiMode::Dir(canonical)
                 }
+                UiMode::ApiOnly => UiMode::ApiOnly,
+                UiMode::Embedded => UiMode::Embedded,
             };
-            (Some(*addr), ui_dir, api_only, *expose)
+            ServerMode::Http { addr, ui, expose }
         }
     };
 
@@ -160,43 +167,53 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
     paths.create_dir()?;
 
     let socket_path = paths.socket();
-    let _ = fs::remove_file(&socket_path);
+    if let Err(err) = fs::remove_file(&socket_path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(err)
+            .with_context(|| format!("removing stale control socket {}", socket_path.display()));
+    }
     let uds_listener = ControlListener::bind(&socket_path)
         .with_context(|| format!("binding control endpoint {}", socket_path.display()))?;
 
-    let (tcp_listener, local_http_url, bound_port) = if let Some(addr) = http_addr {
-        let listener = TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("binding HTTP listener on {addr}"))?;
-        let bound = listener.local_addr()?;
-        let url = format!("http://{bound}");
-        (Some(listener), Some(url), Some(bound))
-    } else {
-        (None, None, None)
-    };
-
-    let (tailscale_child, advertised_url) = match (expose, bound_port) {
-        (ExposeMode::Tailscale, Some(bound)) => {
-            let (child, ts_url) = start_tailscale_serve(bound).await?;
-            (Some(child), Some(ts_url))
+    let (http, ui) = match mode {
+        ServerMode::UdsOnly => (None, UiMode::ApiOnly),
+        ServerMode::Http { addr, ui, expose } => {
+            let listener = TcpListener::bind(addr)
+                .await
+                .with_context(|| format!("binding HTTP listener on {addr}"))?;
+            let bound = listener.local_addr()?;
+            let local_url = format!("http://{bound}");
+            let (tailscale, advertised_url) = match expose {
+                ExposeMode::Tailscale => {
+                    let (child, ts_url) = start_tailscale_serve(bound).await?;
+                    (Some(child), ts_url)
+                }
+                ExposeMode::Local => (None, local_url.clone()),
+            };
+            (
+                Some(BoundHttp {
+                    listener,
+                    local_url,
+                    advertised_url,
+                    tailscale,
+                }),
+                ui,
+            )
         }
-        _ => (None, local_http_url.clone()),
     };
 
     crate::configure_rayon(crate::RayonMode::Daemon);
     tokio::spawn(delete_unused_daemon_dirs(paths.clone()));
 
     let binary_id = current_binary_id();
-    let shutdown = Arc::new(Notify::new());
     let state = Arc::new(
         DaemonState::new(
             canonical_root.clone(),
             binary_id,
             socket_path.clone(),
-            advertised_url.clone(),
-            ui_dir,
-            api_only,
-            Arc::clone(&shutdown),
+            http.as_ref().map(|http| http.advertised_url.clone()),
+            ui,
         )
         .with_named_workspaces(named_workspaces),
     );
@@ -207,47 +224,34 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
     serde_json::to_writer_pretty(&mut pending, &info)?;
     pending.persist(&info_path)?;
 
-    if let Some(local_url) = &local_http_url {
-        eprintln!("ael serve listening on {local_url}");
-        if expose == ExposeMode::Tailscale
-            && let Some(ts_url) = &advertised_url
-        {
-            eprintln!("  tailscale: {ts_url}");
+    if let Some(http) = &http {
+        eprintln!("ael serve listening on {}", http.local_url);
+        if http.tailscale.is_some() {
+            eprintln!("  tailscale: {}", http.advertised_url);
         }
         eprintln!("  socket:    {}", socket_path.display());
-        match &cfg.mode {
-            ServerMode::Http {
-                ui: UiMode::Dir(dir),
-                ..
-            } => {
-                eprintln!("  assets:    {}", dir.display());
-            }
-            ServerMode::Http {
-                ui: UiMode::ApiOnly,
-                ..
-            } => {
-                eprintln!("  mode:      api-only (point Vite dev proxy at {local_url})");
-            }
-            ServerMode::Http {
-                ui: UiMode::Embedded,
-                ..
-            } if !router::has_embedded_ui() => {
-                eprintln!("  mode:      api-only (point Vite dev proxy at {local_url})");
-            }
-            ServerMode::Http {
-                ui: UiMode::Embedded,
-                ..
-            } => {
+        match state.ui_mode() {
+            UiMode::Dir(dir) => eprintln!("  assets:    {}", dir.display()),
+            UiMode::Embedded if router::has_embedded_ui() => {
                 eprintln!("  assets:    embedded Workbench");
             }
-            ServerMode::UdsOnly => {}
+            UiMode::ApiOnly | UiMode::Embedded => {
+                eprintln!(
+                    "  mode:      api-only (point Vite dev proxy at {})",
+                    http.local_url
+                );
+            }
         }
     }
+
+    let (tcp_listener, tailscale_child) =
+        http.map_or((None, None), |h| (Some(h.listener), h.tailscale));
 
     // Monitor `tailscale serve` so unexpected exit triggers a clean shutdown, and normal shutdown
     // terminates it cleanly.
     let tailscale_task = tailscale_child.map(|mut child| {
-        let ts_shutdown = Arc::clone(&shutdown);
+        let ts_state = Arc::clone(&state);
+        let shutdown = state.shutdown_signal();
         tokio::spawn(async move {
             tokio::select! {
                 status = child.wait() => {
@@ -259,9 +263,9 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
                             "warning: failed waiting on `tailscale serve` ({err}); shutting down"
                         ),
                     }
-                    ts_shutdown.notify_waiters();
+                    ts_state.request_shutdown();
                 }
-                () = ts_shutdown.notified() => {
+                () = shutdown => {
                     let _ = child.start_kill();
                     let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                 }
@@ -271,7 +275,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
 
     // Unconditional watchdog: self-exit if the worktree/`.ael/` is deleted, another server
     // takes over `daemon.json`, or the idle timeout expires (when enabled).
-    {
+    let watchdog_task = {
         let watchdog_state = Arc::clone(&state);
         let paths = paths.clone();
         let my_pid = std::process::id();
@@ -291,49 +295,66 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
                     break;
                 }
             }
-        });
-    }
+        })
+    };
 
     // Signal watcher (Ctrl-C / SIGTERM, plus SIGHUP in foreground mode).
-    {
-        let sig_shutdown = Arc::clone(&shutdown);
+    let signal_task = {
+        let sig_state = Arc::clone(&state);
         let foreground = cfg.foreground;
         tokio::spawn(async move {
-            let _ = wait_for_signal(foreground).await;
-            sig_shutdown.notify_waiters();
-        });
-    }
+            if let Err(err) = wait_for_signal(foreground).await {
+                eprintln!("warning: signal listener failed ({err}); shutting down");
+            }
+            sig_state.request_shutdown();
+        })
+    };
 
     let uds_app = build_uds_router(Arc::clone(&state));
-    let uds_shutdown = Arc::clone(&shutdown);
+    let uds_state = Arc::clone(&state);
     let uds_task = tokio::spawn(async move {
-        let _ = axum::serve(uds_listener, uds_app)
-            .with_graceful_shutdown(async move {
-                uds_shutdown.notified().await;
-            })
-            .await;
+        let res = axum::serve(uds_listener, uds_app)
+            .with_graceful_shutdown(uds_state.shutdown_signal())
+            .await
+            .context("serving control endpoint");
+        if res.is_err() {
+            uds_state.request_shutdown();
+        }
+        res
     });
 
     let http_result = if let Some(tcp) = tcp_listener {
         let http_app = build_http_router(Arc::clone(&state));
-        let http_shutdown = Arc::clone(&shutdown);
         let res = axum::serve(tcp, http_app)
-            .with_graceful_shutdown(async move {
-                http_shutdown.notified().await;
-            })
+            .with_graceful_shutdown(state.shutdown_signal())
             .await
             .context("serving HTTP UI");
         if res.is_err() {
-            shutdown.notify_waiters();
+            state.request_shutdown();
         }
         res
     } else {
         Ok(())
     };
 
-    let _ = uds_task.await;
-    if let Some(task) = tailscale_task {
-        let _ = task.await;
+    let uds_result = match uds_task.await {
+        Ok(res) => res,
+        Err(err) => Err(anyhow::Error::new(err).context("control endpoint task failed")),
+    };
+
+    state.request_shutdown();
+    for (name, task) in [("watchdog", watchdog_task), ("signal", signal_task)] {
+        task.abort();
+        if let Err(err) = task.await
+            && !err.is_cancelled()
+        {
+            eprintln!("warning: {name} task failed: {err}");
+        }
+    }
+    if let Some(task) = tailscale_task
+        && let Err(err) = task.await
+    {
+        eprintln!("warning: tailscale monitor task failed: {err}");
     }
 
     // Metadata removal marks the end of socket cleanup. Leave the startup lock at its
@@ -346,7 +367,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         let _ = fs::remove_file(&info_path);
     }
 
-    http_result
+    http_result.and(uds_result)
 }
 
 async fn start_tailscale_serve(bound: SocketAddr) -> Result<(Child, String)> {

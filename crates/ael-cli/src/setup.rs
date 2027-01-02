@@ -253,7 +253,11 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         let mut skill_paths = Vec::new();
         apply_changes(&skills.changes)?;
         for change in &skills.changes {
-            let path = change.file.path.strip_prefix(&root).unwrap();
+            let path = change
+                .file
+                .path
+                .strip_prefix(&root)
+                .expect("planned skill paths are under workspace root");
             if change.next.is_some() {
                 skill_paths.push(path.display().to_string());
             }
@@ -892,7 +896,11 @@ fn confirm_planned_changes(
         .iter()
         .filter_map(|change| {
             let action = change.planned_action()?;
-            let path = change.file.path.strip_prefix(root).unwrap();
+            let path = change
+                .file
+                .path
+                .strip_prefix(root)
+                .expect("planned skill paths are under workspace root");
             Some((path.display().to_string(), action))
         })
         .collect();

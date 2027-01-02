@@ -140,7 +140,7 @@ fn build_check_sarif(report: &CheckReport) -> SarifLog<'_> {
 /// Source URIs are relative to the checkout root. Locations outside that root cannot be
 /// resolved from a check report alone and are omitted.
 #[must_use]
-pub fn render_check_sarif(report: &CheckReport) -> serde_json::Value {
+pub(crate) fn render_check_sarif(report: &CheckReport) -> serde_json::Value {
     serde_json::to_value(build_check_sarif(report)).expect("SARIF log is JSON-serializable")
 }
 
@@ -148,7 +148,10 @@ pub fn render_check_sarif(report: &CheckReport) -> serde_json::Value {
 ///
 /// # Errors
 /// Returns any error from the JSON serializer.
-pub fn render_check_sarif_string(report: &CheckReport, pretty: bool) -> serde_json::Result<String> {
+pub(crate) fn render_check_sarif_string(
+    report: &CheckReport,
+    pretty: bool,
+) -> serde_json::Result<String> {
     let sarif = build_check_sarif(report);
     if pretty {
         serde_json::to_string_pretty(&sarif)

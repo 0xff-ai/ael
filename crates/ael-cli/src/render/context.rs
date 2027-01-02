@@ -40,7 +40,7 @@ fn shared_claims(env: &BuiltContext) -> BTreeSet<&EntityKey> {
 }
 
 /// Expand only the requested rows. Relations include references omitted from semantic traversal.
-pub fn compact_context(env: &BuiltContext) -> String {
+pub(crate) fn compact_context(env: &BuiltContext) -> String {
     let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
     let roots = &env.roots;
     for edge in &env.root_edges {
@@ -104,7 +104,7 @@ struct Neighborhood<'a> {
 }
 
 /// Render all selected context as Markdown.
-pub fn context(env: &BuiltContext) -> String {
+pub(crate) fn context(env: &BuiltContext) -> String {
     render_context(env, None)
 }
 

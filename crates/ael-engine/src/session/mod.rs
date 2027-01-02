@@ -36,7 +36,7 @@ use crate::manifests::ManifestFacts;
 use crate::scan::{RepoScan, ScanOptions, render_scan_jsonl};
 pub use crate::session::cache::SharedEngineCache;
 use crate::session::cache::{CheckCacheKey, CheckInputs, GitRevCache, LiveCache, SourceInputs};
-use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
+use crate::spec_fs::SpecDir;
 use crate::spec_tree::SpecTree;
 use crate::vet::{VetOptions, VetReport};
 
@@ -165,34 +165,6 @@ pub(super) struct SpecLoadState {
 }
 
 impl Engine {
-    fn bound_live(&self) -> BoundWorkspace<'_> {
-        let ws = self.live.workspace().expect("workspace loaded");
-        let index = self.live.index().expect("live index loaded");
-        let config = self.live.index_config().expect("live index config loaded");
-        let bound = match self.live.ownership() {
-            Some(ownership) => BoundWorkspace::for_check(
-                &self.config.repo_root,
-                &ws.graph,
-                index,
-                ownership,
-                self.live.snapshot(),
-            ),
-            None => BoundWorkspace::for_worktree(
-                &self.config.repo_root,
-                &ws.graph,
-                index,
-                self.live.snapshot(),
-            ),
-        };
-        bound.with_path_ignore(&config.exclude)
-    }
-
-    fn load_strict(&mut self) -> EngineResult<()> {
-        self.live
-            .ensure_loaded(&self.config.repo_root, &self.ael_dir)
-            .map(|_| ())
-    }
-
     fn load_best_effort(&mut self, policy: SpecLoadPolicy) -> EngineResult<SpecLoadState> {
         self.live
             .load_best_effort(&self.config.repo_root, &self.ael_dir, policy)
@@ -203,7 +175,7 @@ impl Engine {
     /// # Errors
     /// Returns an error if `config.repo_root` cannot be canonicalized.
     pub fn new(config: EngineConfig) -> EngineResult<Self> {
-        Self::new_with_live(config, LiveCache::default())
+        Self::with_shared_cache(config, SharedEngineCache::new())
     }
 
     /// Construct a new lazily-loaded [`Engine`] sharing live workspace, symbol index, ownership,
@@ -215,10 +187,7 @@ impl Engine {
         config: EngineConfig,
         shared: SharedEngineCache,
     ) -> EngineResult<Self> {
-        Self::new_with_live(config, LiveCache::with_shared(shared))
-    }
-
-    fn new_with_live(mut config: EngineConfig, live: LiveCache) -> EngineResult<Self> {
+        let mut config = config;
         let raw_root = config.repo_root.clone();
         config.repo_root =
             config
@@ -229,7 +198,8 @@ impl Engine {
                     source,
                 })?;
         let ael_dir = config.repo_root.join(".ael");
-        let git_cache = GitRevCache::new(live.lowerings.clone());
+        let live = LiveCache::with_shared(shared, config.compile_cache);
+        let git_cache = GitRevCache::new(live.lowerings.clone(), config.compile_cache);
         Ok(Self {
             config,
             ael_dir,
@@ -524,17 +494,14 @@ impl Engine {
             return Ok(Vec::new());
         }
 
-        git_cache
+        let ws = git_cache
             .ensure_workspace(repo_root, pinned.as_str())
             .map_err(
                 |err| match err.downcast::<crate::git::RevisionCompileError>() {
                     Ok(compile) => EngineError::Compile(compile.0),
                     Err(err) => EngineError::Git(err),
                 },
-            )?;
-        let ws = git_cache
-            .workspace(pinned.as_str())
-            .expect("baseline workspace loaded")
+            )?
             .clone();
         let config = build_head_index_config(&ws)?;
         git_cache
@@ -615,12 +582,9 @@ impl Engine {
                         },
                     );
                 match res {
-                    BaseResolution::Resolved(oid) => {
-                        git_cache
-                            .ensure_workspace(repo_root, oid)
-                            .map_err(|err| relativize_message(&format!("{err:#}"), repo_root))?;
-                        Ok(git_cache.workspace(oid).expect("workspace just populated"))
-                    }
+                    BaseResolution::Resolved(oid) => git_cache
+                        .ensure_workspace(repo_root, oid)
+                        .map_err(|err| relativize_message(&format!("{err:#}"), repo_root)),
                     BaseResolution::Failed(err) => Err(err.clone()),
                 }
             } else {
@@ -789,40 +753,31 @@ impl Engine {
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.
     pub fn show(&mut self, query: &ShowQuery) -> EngineResult<ShowReport> {
+        let ws = self
+            .live
+            .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
         match query {
-            ShowQuery::ByKind(kind) => {
-                let ws = self
-                    .live
-                    .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
-                let entities = ws
+            ShowQuery::ByKind(kind) => Ok(ShowReport::ByKind {
+                kind: *kind,
+                entities: ws
                     .graph
                     .entities
                     .values()
                     .filter(|e| e.key.kind == *kind)
                     .cloned()
-                    .collect();
-                Ok(ShowReport::ByKind {
-                    kind: *kind,
-                    entities,
-                    compile_errors: ws.compile_error_messages(),
-                })
-            }
-            ShowQuery::All => {
-                let ws = self
-                    .live
-                    .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
-                let matches = ws
+                    .collect(),
+                compile_errors: ws.compile_error_messages(),
+            }),
+            ShowQuery::All => Ok(ShowReport::Query {
+                query: String::new(),
+                matches: ws
                     .graph
                     .entities
                     .values()
                     .map(|entity| ShowEntityDetail::from_graph(&ws.graph, entity))
-                    .collect();
-                Ok(ShowReport::Query {
-                    query: String::new(),
-                    matches,
-                    compile_errors: ws.compile_error_messages(),
-                })
-            }
+                    .collect(),
+                compile_errors: ws.compile_error_messages(),
+            }),
         }
     }
 
@@ -906,9 +861,9 @@ impl Engine {
             crate::map::CorpusStatus,
         ) -> crate::contract::EditContractBatch,
     ) -> EngineResult<crate::contract::EditContractBatch> {
-        self.load_strict()?;
-        let ws = self.live.workspace().unwrap();
-        let bound = self.bound_live();
+        let (ws, bound) = self
+            .live
+            .ensure_bound(&self.config.repo_root, &self.ael_dir)?;
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
@@ -966,9 +921,9 @@ impl Engine {
         queries: &[String],
         opts: &ContextOptions,
     ) -> EngineResult<BuiltContext> {
-        self.load_strict()?;
-        let ws = self.live.workspace().unwrap();
-        let bound = self.bound_live();
+        let (ws, bound) = self
+            .live
+            .ensure_bound(&self.config.repo_root, &self.ael_dir)?;
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
@@ -1008,13 +963,10 @@ impl Engine {
             DiffTarget::Worktree => None,
         };
 
-        self.git_cache
-            .ensure_workspace(&self.config.repo_root, &base_oid)
-            .map_err(EngineError::Git)?;
         let base_workspace = self
             .git_cache
-            .workspace(&base_oid)
-            .expect("base workspace loaded");
+            .ensure_workspace(&self.config.repo_root, &base_oid)
+            .map_err(EngineError::Git)?;
         if let Some(detail) = compile_error_detail(base_workspace) {
             return Err(EngineError::Compile(anyhow!(
                 "refusing to diff: base revision `{base}` has {detail}"
@@ -1027,15 +979,16 @@ impl Engine {
         }
         // A deleted spec is an empty diff target only. Never cache it as a loaded workspace.
         let empty = Workspace::default();
+        if let Some(oid) = head_oid.as_deref() {
+            self.git_cache
+                .ensure_workspace(&self.config.repo_root, oid)
+                .map_err(EngineError::Git)?;
+        }
         let target = match head_oid.as_deref() {
-            Some(oid) => {
-                self.git_cache
-                    .ensure_workspace(&self.config.repo_root, oid)
-                    .map_err(EngineError::Git)?;
-                self.git_cache
-                    .workspace(oid)
-                    .expect("head workspace loaded")
-            }
+            Some(oid) => self
+                .git_cache
+                .workspace(oid)
+                .expect("head workspace loaded"),
             None => self.live.workspace().unwrap_or(&empty),
         };
         if let Some(detail) = compile_error_detail(target) {
@@ -1182,18 +1135,16 @@ impl Engine {
         let repo = git.open_repo().map_err(EngineError::Git)?;
         let repo_prefix = git.repo_prefix(&repo);
         let base_oid = GitRepo::resolve_rev_in(&repo, base).map_err(revision_lookup_error)?;
-        let head_oid = match head {
+        let base_root_tree = resolve_commit_tree(&repo, &base_oid).map_err(EngineError::Git)?;
+        let head_rev = match head {
             DiffTarget::Revision(rev) => {
-                Some(GitRepo::resolve_rev_in(&repo, rev).map_err(revision_lookup_error)?)
+                let oid = GitRepo::resolve_rev_in(&repo, rev).map_err(revision_lookup_error)?;
+                let tree = resolve_commit_tree(&repo, &oid).map_err(EngineError::Git)?;
+                Some((oid, tree))
             }
             DiffTarget::Worktree => None,
         };
         let pinned_base = GitRev::from_resolved_oid(base_oid.clone());
-        let base_root_tree = resolve_commit_tree(&repo, &base_oid).map_err(EngineError::Git)?;
-        let head_root_tree = head_oid
-            .as_deref()
-            .map(|oid| resolve_commit_tree(&repo, oid).map_err(EngineError::Git))
-            .transpose()?;
         let mut degraded_notes = Vec::new();
 
         let before = self.load_impact_side(
@@ -1208,16 +1159,17 @@ impl Engine {
         let after = self.load_impact_side(
             &repo,
             &git,
-            match (head_oid.as_deref(), head_root_tree.as_ref()) {
-                (Some(oid), Some(tree)) => ImpactSideTarget::HeadRevision { oid, tree },
-                _ => ImpactSideTarget::HeadWorktree,
+            match head_rev.as_ref() {
+                Some((oid, tree)) => ImpactSideTarget::HeadRevision { oid, tree },
+                None => ImpactSideTarget::HeadWorktree,
             },
             &mut degraded_notes,
         )?;
 
         let before_bound = before.bind(&repo_root);
         let after_bound = after.bind(&repo_root);
-        let raw_target = match head_root_tree.as_ref() {
+        let head_tree = head_rev.as_ref().map(|(_, tree)| tree);
+        let raw_target = match head_tree {
             Some(tree) => crate::impact::RawChangeTarget::Revision(tree),
             None => crate::impact::RawChangeTarget::Worktree {
                 base: &pinned_base,
@@ -1234,11 +1186,7 @@ impl Engine {
         ));
         let before_side =
             before.as_impact_side(&before_bound, Some(&base_root_tree), repo_prefix.as_deref());
-        let after_side = after.as_impact_side(
-            &after_bound,
-            head_root_tree.as_ref(),
-            repo_prefix.as_deref(),
-        );
+        let after_side = after.as_impact_side(&after_bound, head_tree, repo_prefix.as_deref());
         Ok(crate::impact::build_diff_impact_report(
             crate::impact::DiffImpactInputs {
                 base,
@@ -1274,7 +1222,7 @@ impl Engine {
                 };
                 let mut load_errors = Vec::new();
                 let workspace = match self.git_cache.ensure_workspace(&repo_root, oid) {
-                    Ok(()) => self.git_cache.workspace(oid).cloned().unwrap_or_default(),
+                    Ok(ws) => ws.clone(),
                     Err(err) => {
                         let message = relativize_message(&format!("{err:#}"), &repo_root);
                         degraded_notes.push(format!("{label} workspace load failed: {message}"));
@@ -1478,7 +1426,7 @@ impl Engine {
             return VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts);
         }
         let ws = self.live.workspace().expect("workspace loaded");
-        let bound = self.bound_live();
+        let bound = self.live.bound(&self.config.repo_root);
         VetReport::build(
             ws,
             &bound,
@@ -1592,7 +1540,7 @@ impl Engine {
             self.cached_git_behavior(&production, git_window)
         };
         let repo_files = &self.live.snapshot().files;
-        let bound = loaded.then(|| self.bound_live());
+        let bound = loaded.then(|| self.live.bound(&self.config.repo_root));
         render(
             &self.config.repo_root,
             &index,
@@ -1661,9 +1609,9 @@ impl Engine {
             Some(&self.live.snapshot().files),
             &config.exclude,
         );
+        let bound = loaded.then(|| self.live.bound(&self.config.repo_root));
         if !opts.targets.is_empty() {
             let snapshot = self.live.snapshot();
-            let bound = loaded.then(|| self.bound_live());
             return Ok(crate::anchor_recipe::batch_report(
                 &index,
                 &snapshot.files,
@@ -1673,7 +1621,6 @@ impl Engine {
                 fidelity,
             ));
         }
-        let bound = loaded.then(|| self.bound_live());
         Ok(crate::anchor_recipe::scoped_report(
             &index,
             scoped_path,
@@ -1717,14 +1664,14 @@ impl Engine {
             PinMode::Preview => "preview",
             PinMode::Write | PinMode::Migrate => "update",
         };
-        self.load_strict()?;
-        let ws = self.live.workspace().unwrap();
+        let (ws, bound) = self
+            .live
+            .ensure_bound(&self.config.repo_root, &self.ael_dir)?;
         if let Some(msg) = ws.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
                 "refusing to {verb} `.ael/ael.pins` with incomplete spec:\n{msg}"
             )));
         }
-        let bound = self.bound_live();
         // Validate the candidate independently so plain pin can recover malformed JSON.
         let mut anchor_errors: Vec<String> = bound
             .verify_anchors()
@@ -1850,8 +1797,9 @@ impl Engine {
     /// Returns an error if `.ael/` is missing or fails to compile, or if `.ael/ael.pins` cannot
     /// be read or parsed.
     pub fn pins_are_current(&mut self) -> EngineResult<bool> {
-        self.load_strict()?;
-        let ws = self.live.workspace().unwrap();
+        let (ws, bound) = self
+            .live
+            .ensure_bound(&self.config.repo_root, &self.ael_dir)?;
         if let Some(msg) = ws.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
                 "cannot compare `.ael/ael.pins` with an incomplete spec:\n{msg}"
@@ -1863,7 +1811,6 @@ impl Engine {
         else {
             return Ok(false);
         };
-        let bound = self.bound_live();
         Ok(bound.live_pins(pin.scheme).matches(&pin))
     }
 
@@ -2186,7 +2133,7 @@ fn stale_pins(items: impl IntoIterator<Item = String>) -> EngineError {
 }
 
 fn pin_input_error(err: anyhow::Error, fallback: fn(anyhow::Error) -> EngineError) -> EngineError {
-    if err.is::<UnsupportedPinScheme>() {
+    if crate::spec_fs::is_unsupported_pin_scheme(&err) {
         EngineError::InvalidInput(format!("{err:#}"))
     } else {
         fallback(err)
@@ -2430,5 +2377,42 @@ ael.Operation("run") {
         assert_eq!(engine.live.check_cache_hits(), hits_before_staged);
         let _ = engine.check(&allowed).unwrap();
         assert_eq!(engine.live.check_cache_hits(), hits_before_staged + 1);
+    }
+
+    #[test]
+    fn without_compile_cache_compiles_without_writing_state_dir() {
+        let mut repo = ael_testkit::TestRepo::new();
+        let unique = repo
+            .root()
+            .file_name()
+            .expect("tempdir name")
+            .to_string_lossy()
+            .into_owned();
+        repo.with_kcl_mod("uncached", &[]).spec(
+            "system.k",
+            &format!(
+                "import ael\nael.Component(\"core\") {{ title = \"Core\", statement = \"Uncached {unique}.\" }}\n"
+            ),
+        );
+        repo.commit("baseline");
+
+        let compile_id = crate::spec_tree::SpecTree::read_worktree(repo.root())
+            .unwrap()
+            .compile_id()
+            .unwrap();
+        let cache_entry = crate::compile_cache::entry_path(compile_id).unwrap();
+        assert!(!cache_entry.exists());
+
+        let mut engine =
+            Engine::new(EngineConfig::new(repo.root()).without_compile_cache()).unwrap();
+        assert_eq!(engine.map().unwrap().total_entities, 1);
+        let _ = engine
+            .diff(&crate::GitRev::head(), &crate::DiffTarget::Worktree)
+            .unwrap();
+        assert!(
+            !cache_entry.exists(),
+            "compile cache must not be written when disabled: {}",
+            cache_entry.display()
+        );
     }
 }

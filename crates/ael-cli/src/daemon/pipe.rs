@@ -42,7 +42,16 @@ impl ControlListener {
             .first_pipe_instance(true)
             .reject_remote_clients(true)
             .create(&name)?;
-        let mut pending = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("control pipe path has no parent: {}", path.display()),
+                )
+            })?;
+        let mut pending = tempfile::NamedTempFile::new_in(parent)?;
         pending.write_all(&token)?;
         pending.persist_noclobber(path)?;
         Ok(Self { name, next })

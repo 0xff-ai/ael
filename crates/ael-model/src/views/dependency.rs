@@ -42,14 +42,14 @@ pub struct DependencyDto {
 
 impl DependencyDto {
     /// File contracts retain every declared edge but only calls made by local operations.
-    pub fn for_file<'a>(
+    pub(crate) fn for_file<'a>(
         graph: &Graph,
         owners: impl IntoIterator<Item = &'a EntityKey>,
         local: &BTreeSet<&EntityKey>,
     ) -> (Vec<String>, Vec<Self>) {
         let dependencies: Vec<_> = owners
             .into_iter()
-            .flat_map(|owner| Self::for_component(graph, owner, Some(local)).into_values())
+            .flat_map(|owner| Self::for_component(graph, owner, local).into_values())
             .collect();
         let targets = dependencies
             .iter()
@@ -64,10 +64,10 @@ impl DependencyDto {
     /// Attribute each direct call to the closest declared target that owns the callee.
     /// A target can own operations through a child component. No new `uses` edge is implied.
     #[must_use]
-    pub fn for_component(
+    fn for_component(
         graph: &Graph,
         owner: &EntityKey,
-        local: Option<&BTreeSet<&EntityKey>>,
+        local: &BTreeSet<&EntityKey>,
     ) -> BTreeMap<EntityKey, Self> {
         let Some(component) = graph
             .entities
@@ -96,7 +96,7 @@ impl DependencyDto {
             .incoming(owner)
             .iter()
             .filter(|edge| edge.rel == EdgeRel::Owner && edge.src.kind == EntityKind::Operation)
-            .filter(|edge| local.is_none_or(|keys| keys.contains(&edge.src)))
+            .filter(|edge| local.contains(&edge.src))
             .flat_map(|edge| graph.outgoing(&edge.src))
             .filter(|edge| edge.rel == EdgeRel::Calls && edge.dst.kind == EntityKind::Operation);
         for call in calls {
@@ -106,20 +106,18 @@ impl DependencyDto {
             if provider == *owner {
                 continue;
             }
-            let Some(target) = graph
-                .component_ancestors(&provider)
-                .into_iter()
-                .find(|key| edges.contains_key(key))
-            else {
-                continue;
-            };
-            let dependency = edges.get_mut(&target).expect("declared target");
-            let part = dependency
-                .usage
-                .parts
-                .entry(call.dst.to_string())
-                .or_default();
-            part.declared_callers.insert(call.src.to_string());
+            for ancestor in graph.component_ancestors(&provider) {
+                if let Some(dependency) = edges.get_mut(&ancestor) {
+                    dependency
+                        .usage
+                        .parts
+                        .entry(call.dst.to_string())
+                        .or_default()
+                        .declared_callers
+                        .insert(call.src.to_string());
+                    break;
+                }
+            }
         }
         edges
     }

@@ -8,12 +8,12 @@ use ael_ast::project_model::{
     manifest_parts,
 };
 
-pub const FOUNDRY_MODEL_ID: ProjectModelId = ProjectModelId::new("foundry");
+pub(crate) const FOUNDRY_MODEL_ID: ProjectModelId = ProjectModelId::new("foundry");
 
 #[derive(Clone, Default)]
-pub struct FoundryModel;
+pub(crate) struct FoundryModel;
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct FoundryData {
+pub(crate) struct FoundryData {
     pub(crate) projects: BTreeMap<String, FoundryManifest>,
     pub(crate) remappings: BTreeMap<String, Vec<SolidityRemapping>>,
 }

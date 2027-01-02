@@ -5,13 +5,13 @@ use ael_ast::core::{
 };
 use ael_ast::project_model::{ManifestFiles, ManifestPattern};
 
-pub const GOMOD_MODEL_ID: ProjectModelId = ProjectModelId::new("gomod");
+pub(crate) const GOMOD_MODEL_ID: ProjectModelId = ProjectModelId::new("gomod");
 
 #[derive(Clone, Default)]
-pub struct GoModModel;
+pub(crate) struct GoModModel;
 
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct GoData {
+pub(crate) struct GoData {
     name: Option<String>,
     pub(crate) go_modules: BTreeMap<String, GoManifest>,
     pub(crate) go_workspaces: BTreeMap<String, GoWork>,
@@ -325,7 +325,7 @@ fn go_mod_source(source: &str) -> Result<Cow<'_, str>, String> {
             }
         } else if line.contains("=>") && line.contains("//") {
             let (_, comment) = manifest_words(line)?;
-            cleaned.push_str(line.strip_suffix(comment).unwrap().trim_end());
+            cleaned.push_str(line.strip_suffix(comment).unwrap_or(line).trim_end());
         } else {
             cleaned.push_str(line);
         }

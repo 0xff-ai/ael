@@ -294,7 +294,7 @@ impl ProjectModel for NpmModel {
                     {
                         return None;
                     }
-                    name.get_or_insert_with(|| dir.rsplit('/').next().unwrap().into());
+                    name.get_or_insert_with(|| manifest_parts(dir).1.into());
                 }
                 Some(CoreBuildUnit {
                     root: RepoPath::new(dir),

@@ -37,7 +37,7 @@ const GIT_ORIGINAL: &str = "# ael-original-hook: ";
 const GIT_SCRIPT: &str = "# ael-original-script: ";
 
 #[derive(clap::Subcommand)]
-pub enum Manage {
+pub(crate) enum Manage {
     /// Install AEL hooks without replacing unrelated configuration.
     ///
     /// The `git-pre-commit` hook checks the staged snapshot. Protected spec changes need human review.
@@ -65,7 +65,7 @@ pub enum Manage {
 }
 
 #[derive(clap::Args)]
-pub struct Selection {
+pub(crate) struct Selection {
     #[arg(value_enum)]
     target: Target,
     /// Use global agent settings.
@@ -104,7 +104,7 @@ fn warn_if_ael_missing() {
 }
 
 impl Manage {
-    pub fn run(self, root: &Path, out: &mut impl Write) -> Result<()> {
+    pub(crate) fn run(self, root: &Path, out: &mut impl Write) -> Result<()> {
         let root = root
             .canonicalize()
             .with_context(|| format!("resolving {}", root.display()))?;
