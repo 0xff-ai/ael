@@ -72,8 +72,11 @@ test.describe('Workbench journeys', () => {
       expect(groupBy.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
     await pressed('By component');
     await expect(components).not.toHaveCount(0);
-    // What no component owns keeps its facet: intent opens the document.
-    await expect(doc.locator('section').first()).toHaveAttribute('id', 'sec-layer.intent');
+    // What no component owns keeps its facet: intent opens the ordered sections (after Context).
+    await expect(doc.locator('section[id^="sec-"]').first()).toHaveAttribute(
+      'id',
+      'sec-layer.intent',
+    );
 
     await groupBy.getByRole('button', { name: 'By facet' }).click();
     await expect.poll(() => searchParam(page, 'order')).toBe('layer');

@@ -53,8 +53,9 @@ export function useReading({
   const followed = useRef<string>(undefined);
   const asked = useRef<Asked>(undefined);
   useEffect(() => {
-    asked.current =
-      at === undefined || at === followed.current ? undefined : { key: at, reached: false };
+    const fromFollow = at !== undefined && at === followed.current;
+    followed.current = undefined;
+    asked.current = at === undefined || fromFollow ? undefined : { key: at, reached: false };
   }, [at]);
   useEffect(() => {
     const reach = () => {

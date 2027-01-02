@@ -6,10 +6,11 @@
 // a click on an entry or a reference shows that one. On a narrow page a click opens it in a sheet.
 // `at` is that entity: the document scrolls to it unless the reader is already there.
 import { XIcon } from '@phosphor-icons/react';
+import { useSuspenseQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useCheckReport, useGraph, useMapReport } from '../../ael/api';
+import { mapQuery, useCheckReport, useGraph } from '../../ael/api';
 import { keyOf } from '../../ael/keys';
 import type { ShowEntityDetail } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
@@ -20,7 +21,7 @@ import { Sheet } from '../../chrome/Sheet';
 import { itemId, JUMP_MARGIN } from '../../reading/DocItem';
 import { sectionId } from '../../reading/DocSection';
 import type { Section } from '../../reading/order';
-import { DEFAULT_ORDER, orderDocument } from '../../reading/order';
+import { DEFAULT_ORDER, entitiesOf, orderDocument } from '../../reading/order';
 import { ReadingDocument } from '../../reading/ReadingDocument';
 import { ContextView, hasMapContext } from '../../review';
 import { Document, useShellLayout } from '../document';
@@ -113,7 +114,7 @@ const MEASURE = 600;
 
 export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const graph = useGraph(ws);
-  const context = useMapReport(ws)?.context;
+  const context = useSuspenseQuery(mapQuery(ws)).data.context;
   const navigate = useNavigate();
   const order = search.order ?? DEFAULT_ORDER;
   const single = oneColumn(useShellLayout());
@@ -137,6 +138,11 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
     [opensOnContext, sections],
   );
 
+  const firstEntry = useMemo(() => {
+    const first = entitiesOf(sections)[0];
+    return first && keyOf(first.entity.key);
+  }, [sections]);
+
   /** The entity a narrow page's sheet shows. */
   const [sheet, setSheet] = useState<string>();
   const setPlacedHere = useReaderPlace(search.at);
@@ -145,7 +151,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const stop = useStop(bar, stops);
   useReading({
     at: search.at,
-    reading: stop === undefined ? undefined : entryOf(stop),
+    reading: stop === undefined ? undefined : (entryOf(stop) ?? firstEntry),
     follows: !single && search.spec !== false && search.pin !== true,
     onFollow: (key) => {
       setPlacedHere(key);

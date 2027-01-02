@@ -24,7 +24,11 @@ export function SystemSubject({ ws, search }: { ws: string; search: ShellSearch 
     return <>{custom.render({ ws, search })}</>;
   }
   return match(search.view)
-    .with('read', () => <Monograph ws={ws} search={search} />)
+    .with('read', () => (
+      <Suspense fallback={<DelayedReading />}>
+        <Monograph ws={ws} search={search} />
+      </Suspense>
+    ))
     .with('graph', () => <GraphView ws={ws} search={search} />)
     .with('spec', () => <SpecView ws={ws} search={search} />)
     .otherwise(() => (
