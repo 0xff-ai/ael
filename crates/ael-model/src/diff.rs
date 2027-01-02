@@ -437,15 +437,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Invariant],
-            fields: &["category"],
-            when: FieldCondition::AnyChange,
-        },
-        statement: "Recategorizing an invariant changes what kind of promise it makes.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Invariant],
             fields: &["scope"],
             when: FieldCondition::ItemsRemoved,
         },
@@ -1464,8 +1455,9 @@ mod change_rule_tests {
     /// Field edits are classified only through the `CHANGE_RULES` table, and the resulting diff
     /// splits review-required rewording from gating structural damage.
     #[rstest]
-    #[case::recategorized(
-        EntityKind::Invariant, "category", json!("safety"), json!("liveness"), DiffTier::Breaking
+    #[case::scope_narrowed(
+        EntityKind::Invariant, "scope", json!([{"kind": "component", "id": "core"}]), json!([]),
+        DiffTier::Breaking
     )]
     #[case::statement_edit(
         EntityKind::Invariant, "statement", json!("Old wording."), json!("New wording."),

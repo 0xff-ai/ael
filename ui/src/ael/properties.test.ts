@@ -182,7 +182,7 @@ function stubBody(kind: EntityKind): EntityBody {
     case 'requirement':
       return { Requirement: {} };
     case 'invariant':
-      return { Invariant: { category: 'safety' } };
+      return { Invariant: {} };
     case 'component':
       return { Component: {} };
     case 'extern':

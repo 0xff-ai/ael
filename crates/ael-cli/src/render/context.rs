@@ -257,11 +257,6 @@ fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) ->
     let mut invariants: Vec<EntitySectionItem> = inv_entities
         .into_iter()
         .map(|e| {
-            let category = e
-                .as_invariant()
-                .map(|i| i.category.as_ref())
-                .map(|c| format!(" [category: {c}]"))
-                .unwrap_or_default();
             let mut details: Vec<_> = holds_in_detail(e.holds_in()).into_iter().collect();
             details.extend(
                 e.description
@@ -277,7 +272,7 @@ fn render_context(env: &BuiltContext, neighborhood: Option<Neighborhood<'_>>) ->
                 )));
             }
             append_extra_fields(&e.extra, &[], &mut details);
-            row(e, &category, details)
+            row(e, "", details)
         })
         .collect();
 

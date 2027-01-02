@@ -12,9 +12,9 @@ use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as}
 use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 use crate::entity::{
     AnchorLocs, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Entity, EntityBody,
-    EntityKey, EntityKind, FileRef, Gap, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
-    MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege, SecurityBinding,
-    SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    EntityKey, EntityKind, FileRef, Gap, GlobRef, ImplBinding, InvariantRef, MergedImplBinding,
+    MergedSecurityBinding, PackId, PackageRef, Privilege, SecurityBinding, SymbolRef, TradeoffSpec,
+    VerifierAnchor, VerifierRef,
 };
 use crate::paths::{OwnerGlob, OwnerGlobSet};
 use crate::rule::Rule;
@@ -733,7 +733,7 @@ impl Graph {
                     rel: EdgeRel::Sanitizes,
                     dst: dst_key.clone(),
                 };
-                let Some(target_entity) = entity_map.get(&dst_key) else {
+                if !entity_map.contains_key(&dst_key) {
                     let mut diagnostic = finding(
                         Rule::SpecUnresolvedRef,
                         format!(
@@ -745,21 +745,6 @@ impl Graph {
                         diagnostic = diagnostic.with_loc(Some(loc.clone()));
                     }
                     diagnostics.push(diagnostic);
-                    continue;
-                };
-                let category = target_entity.as_invariant().map(|inv| &inv.category);
-                if !matches!(
-                    category,
-                    Some(InvariantCategory::Security | InvariantCategory::Safety)
-                ) {
-                    let cat_desc = category.map_or("unknown", AsRef::as_ref);
-                    diagnostics.push(finding(
-                        Rule::SpecInvalidBind,
-                        format!(
-                            "security.Bind on {} declares `sanitizes` targeting {dst_key} with category `{cat_desc}`; only `security` or `safety` invariants may be sanitized",
-                            bind.target
-                        ),
-                    ));
                     continue;
                 }
                 forward

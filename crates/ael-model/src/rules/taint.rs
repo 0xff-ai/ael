@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entity::{
-    Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey, FlowSpec, InvariantCategory,
-    OnErrorTarget, OperationSpec, Privilege, Step, StepTarget, TriggerSource, TypedRef,
+    Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey, FlowSpec, OnErrorTarget,
+    OperationSpec, Privilege, Step, StepTarget, TriggerSource, TypedRef,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -151,12 +151,8 @@ impl<'a> TaintSolver<'a> {
                 .entities
                 .get(&inv_key)
                 .and_then(Entity::as_invariant)
-                .is_some_and(|inv| {
-                    matches!(
-                        inv.category,
-                        InvariantCategory::Security | InvariantCategory::Safety
-                    ) && RuleRunner::enforcer_in_invariant_scope(self.graph, &inv_key, op_key)
-                })
+                .is_some()
+                && RuleRunner::enforcer_in_invariant_scope(self.graph, &inv_key, op_key)
         })
     }
 

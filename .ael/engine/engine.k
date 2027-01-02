@@ -58,7 +58,6 @@ ael.Operation("refresh_inputs") {
 
 ael.Invariant("protected_spec") {
     title = "Protected specification edits"
-    category = "security"
     statement = "When the base contains a specification, unaccepted changes to protected files block a successful check."
     description = "Protection starts when the base contains an authored .k file and excludes .ael/.gen. Acceptance clears only the read-only objection."
     scope = [ref.Component("ael_engine")]

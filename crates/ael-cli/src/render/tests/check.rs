@@ -38,7 +38,6 @@ fn check_reports_resolved_verifiers_and_actionable_guidance() {
                 //- .ael/system.k
                 ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
                 ael.Invariant("safe") {
-                    category = "safety"
                     title = "Fixture"
                     statement = "Safety invariant."
                     scope = [ref.Component("core")]

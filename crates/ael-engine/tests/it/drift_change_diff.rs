@@ -129,7 +129,7 @@ fn operation(component: &str, id: &str) -> Entity {
 /// A safety `Invariant` scoped to the single reference `kind`/`scope`.
 fn invariant(id: &str, kind: &str, scope: &str) -> Entity {
     let scoped = json!([{"kind": kind, "id": scope}]);
-    let raw = json!({"kind": "invariant", "id": id, "category": "safety",
+    let raw = json!({"kind": "invariant", "id": id, 
         "statement": "Invariant.", "scope": scoped});
     entity(raw)
 }
@@ -585,7 +585,6 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
             }
 
             ael.Invariant("positive_output") {
-                category = "safety"
                 title = "Fixture", statement = "Guard check must protect critical update."
                 scope = [ref.Component("core")]
                 binds = [impl.Bind {verifiers = [impl.Symbol("enforce_invariant")]}]
@@ -775,7 +774,6 @@ fn ambiguous_checks_symbol_fails_with_shortest_unique_suffix_suggestions() {
 const VERIFIER_SPEC: &str = r#"
 ael.Component("core") { title = "Fixture", statement = "Core component.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 ael.Invariant("inv_checked") {
-    category = "safety"
     title = "Fixture"
     statement = "Proved."
     scope = [ref.Component("core")]
@@ -1005,7 +1003,6 @@ fn deleting_last_indexed_source_file_still_flags_broken_anchors() {
             binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Symbol("run")]}]
         }
         ael.Invariant("check") {
-            category = "safety"
             title = "Fixture"
             statement = "Guarded."
             scope = [ref.Component("core")]
@@ -1032,7 +1029,6 @@ fn base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_remov
                 //- .ael/system.k
                 ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
                 ael.Invariant("durable") {
-                    category = "safety"
                     title = "Fixture", statement = "Committed state survives crash."
                     scope = [ref.Component("core")]
                     binds = [impl.Bind {verifiers = [impl.Symbol("test_durable")]}]
@@ -1104,7 +1100,6 @@ fn base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_remov
             //- .ael/system.k
             ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
             ael.Invariant("durable") {
-                category = "safety"
                 title = "Fixture", statement = "Committed state survives crash."
                 scope = [ref.Component("core")]
             }
@@ -1776,7 +1771,7 @@ ael.Operation("run") {
     binds = [impl.Bind {code = [impl.Symbol("run")]}]
 }
 ael.Invariant("safe") {
-    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
+    title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
     binds = [
         impl.Bind {
             verifiers = [impl.Symbol("tests::spec::run_is_safe"), impl.File("proofs/safe.tla")]
@@ -2335,7 +2330,7 @@ fn refused_pin_leaves_the_pinfile_unchanged() {
     let spec = r#"
         ael.Component("core") { title = "Fixture", statement = "Core." }
         ael.Invariant("safe") {
-            category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
+            title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
             binds = [impl.Bind {verifiers = [impl.File("proofs/safe.tla")]}]
         }
     "#;
@@ -2529,7 +2524,7 @@ fn verifier_file_hash_ignores_crlf_in_text_only() {
     let spec = r#"
         ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.Invariant("safe")] }
         ael.Invariant("safe") {
-            category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
+            title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
             binds = [impl.Bind {verifiers = [impl.File("proofs/safe.tla"), impl.File("proofs/safe.bin")]}]
         }
     "#;

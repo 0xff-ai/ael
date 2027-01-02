@@ -25,7 +25,6 @@ ael.Requirement("atomic_commands") {
 }
 
 ael.Invariant("single_threaded_keyspace") {
-    category = "safety"
     title = "Single threaded keyspace"
     statement = "All keyspace mutations run on the single main event-loop thread without per-key locks."
     scope = [ref.Component("keyspace"), ref.Component("command_table")]
@@ -37,21 +36,28 @@ ael.Invariant("single_threaded_keyspace") {
 }
 
 ael.Invariant("memory_bounded") {
-    category = "budget"
     title = "Memory bounded"
     statement = "Total memory usage respects maxmemory according to maxmemory_policy when configured."
     scope = [ref.Component("keyspace")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No eviction benchmark or test is bound to this claim, so a path that allocates past maxmemory would escape." }]
+        }
+    ]
 }
 
 ael.Invariant("no_gc_pauses") {
-    category = "liveness"
     title = "No GC pauses"
     statement = "Deterministic manual memory management via zmalloc; no stop-the-world garbage collector."
     scope = [ref.Component("event_loop"), ref.Component("keyspace")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No latency tail test is bound to this claim, so an unbounded stop-the-world pause would escape." }]
+        }
+    ]
 }
 
 ael.Invariant("no_expired_key_visible") {
-    category = "consistency"
     title = "No expired key visible"
     statement = "A client never observes a key whose TTL has elapsed (enforced lazily on access + actively in serverCron)."
     scope = [ref.State("keyspace"), ref.Component("expire")]
@@ -59,7 +65,6 @@ ael.Invariant("no_expired_key_visible") {
 }
 
 ael.Invariant("deterministic_propagation") {
-    category = "consistency"
     title = "Deterministic propagation"
     statement = "Mutations propagated to AOF and replicas replay to identical keyspace state (e.g. EXPIRE translated to PEXPIREAT)."
     scope = [ref.Component("aof"), ref.Component("replication")]
@@ -74,7 +79,6 @@ ael.Invariant("deterministic_propagation") {
 }
 
 ael.Invariant("io_threads_no_keyspace_access") {
-    category = "safety"
     title = "I/O threads no keyspace access"
     statement = "I/O threads only parse socket reads and flush reply buffers while the main thread is parked; they never access state.keyspace."
     scope = [ref.Component("networking"), ref.State("keyspace")]
@@ -82,7 +86,6 @@ ael.Invariant("io_threads_no_keyspace_access") {
 }
 
 ael.Invariant("watched_key_aborts_exec") {
-    category = "consistency"
     title = "Watched key aborts exec"
     statement = "If any WATCHed key is modified before EXEC, EXEC aborts and returns nil without running queued commands."
     scope = [ref.Component("multi"), ref.Operation("exec_cmd")]
@@ -90,7 +93,6 @@ ael.Invariant("watched_key_aborts_exec") {
 }
 
 ael.Invariant("aof_always_durable") {
-    category = "safety"
     title = "AOF always durable"
     statement = "Committed writes are fsynced to the AOF file before replying to the client."
     scope = [ref.Component("aof"), ref.State("aof_buf")]

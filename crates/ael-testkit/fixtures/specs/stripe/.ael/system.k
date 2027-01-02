@@ -29,7 +29,6 @@ ael.Requirement("bounded_confirm_latency") {
 }
 
 ael.Invariant("no_raw_pan_outside_vault") {
-    category = "security"
     title = "No raw PAN outside vault"
     statement = "No log, database table, or service outside card_vault may store or inspect raw card numbers."
     scope = [ref.Component("card_vault"), ref.Component("api_gateway"), ref.Component("payment_intents"), ref.Component("ledger")]
@@ -41,7 +40,6 @@ ael.Invariant("no_raw_pan_outside_vault") {
 }
 
 ael.Invariant("zero_sum_double_entry") {
-    category = "safety"
     title = "Zero sum double entry"
     statement = "For every committed ledger journal entry, the sum of debits equals the sum of credits per currency; entries are append-only."
     scope = [ref.Component("ledger"), ref.State("ledger_entries")]
@@ -49,7 +47,6 @@ ael.Invariant("zero_sum_double_entry") {
 }
 
 ael.Invariant("idempotent_retry_safety") {
-    category = "consistency"
     title = "Idempotent retry safety"
     statement = "Replaying a request with the same (merchant, Idempotency-Key) within TTL returns the exact prior outcome without re-executing side effects."
     scope = [ref.Component("api_gateway"), ref.State("idempotency_store"), ref.Operation("confirm_payment_intent"), ref.Operation("refund_payment")]
@@ -57,7 +54,6 @@ ael.Invariant("idempotent_retry_safety") {
 }
 
 ael.Invariant("pan_never_leaves_pci_zone") {
-    category = "security"
     title = "PAN never leaves PCI zone"
     statement = "Only components with privilege == privileged inside card_vault decrypt PANs; all other components exchange pm_* tokens."
     scope = [ref.Component("card_vault"), ref.State("tokenized_cards")]
@@ -65,7 +61,6 @@ ael.Invariant("pan_never_leaves_pci_zone") {
 }
 
 ael.Invariant("authenticated_payment_request") {
-    category = "security"
     title = "Authenticated payment request"
     statement = "Public payment requests authenticate the merchant API key and validate payload schema and pm_* tokens before mutating state."
     scope = [

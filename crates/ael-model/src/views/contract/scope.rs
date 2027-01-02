@@ -120,7 +120,6 @@ impl<'a> ScopedRules<'a> {
                     ScopedRuleDto {
                         entity: entity.key.to_string(),
                         title: entity.title.clone(),
-                        category: invariant.category.to_string(),
                         statement: entity.statement.clone(),
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),

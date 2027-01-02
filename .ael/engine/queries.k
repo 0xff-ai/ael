@@ -62,7 +62,6 @@ ael.Operation("edit_contracts") {
 
 ael.Invariant("context_projection_preserves_roots_and_invariants") {
     title = "Keep direct obligations"
-    category = "consistency"
     statement = "Both essential and full context retain resolved roots and the invariants directly scoped to those roots."
     scope = [ref.Component("ael_engine")]
     binds = [

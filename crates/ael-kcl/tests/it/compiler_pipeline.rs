@@ -644,8 +644,18 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         ael.Requirement("r1") { **_doc }
         ael.Invariant("i1") {
             **_doc
-            category = "safety"
             scope = [ref.Requirement("r1")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef]
+        }
+    "#
+)]
+#[case::invariant_rejects_removed_category(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Invariant("i1") {
+            **_doc
+            category = "safety" # error: spec/schema Cannot add member 'category' to schema 'Invariant'
+            scope = [ref.Component("c")]
         }
     "#
 )]
@@ -1458,7 +1468,6 @@ fn multi_bind_security_pack_and_init_workspace_e2e() {
             import packs.security as security
 
             ael.Invariant("valid_input") {
-                category = "security"
                 title = "Fixture", statement = "Validated before priv."
                 scope = [ref.Component("edge"), ref.Component("core")]
                 binds = [impl.Bind {verifiers = [impl.Symbol("test_valid")]}]
@@ -2018,10 +2027,11 @@ fn removed_measure_and_bound_names_fail_at_the_authored_line(#[case] fixture: &s
 /// Compile one invariant whose `holds_in` is the KCL expression `holds_in`.
 fn compile_regimes(ext: &str, holds_in: &str) -> ael_model::Graph {
     let system = format!(
-        "import ael\nimport ael.ref\nimport ext\n\n\
+        "import ael\nimport ael.impl\nimport ael.ref\nimport ext\n\n\
          ael.Component(\"wal\") {{ title = \"WAL\", statement = \"Append frames.\", preserves = [ref.Invariant(\"durable\")] }}\n\
-         ael.Invariant(\"durable\") {{\n    title = \"Durable\", statement = \"Commits survive.\", category = \"consistency\"\n    \
-         scope = [ref.Component(\"wal\")]\n    holds_in = {holds_in}\n}}\n"
+         ael.Invariant(\"durable\") {{\n    title = \"Durable\", statement = \"Commits survive.\"\n    \
+         scope = [ref.Component(\"wal\")]\n    holds_in = {holds_in}\n    \
+         binds = [impl.Bind {{ gaps = [impl.Gap {{ reason = \"Fixture.\" }}] }}]\n}}\n"
     );
     let repo = workspace(&[(".ael/ext/regime.k", ext), (".ael/system.k", &system)]);
     load_workspace(repo.root())
@@ -2713,7 +2723,7 @@ fn unrelated_regime_schema_and_private_regime_attrs_are_ignored() {
             import ext
             ael.Component("core") { title = "Core", statement = "Runs." }
             ael.Invariant("safe") {
-                title = "Safe", statement = "Stays safe.", category = "safety"
+                title = "Safe", statement = "Stays safe."
                 scope = [ref.Component("core")]
                 holds_in = [ext.Base { active = ["on"] }]
             }

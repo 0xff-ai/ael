@@ -122,7 +122,6 @@ fn context_scopes_uses_forbids_and_flow_steps_to_the_first_hop() {
             }
 
             ael.Invariant("rdb_internal_inv") {
-                category = "safety"
                 title = "Fixture", statement = "Internal RDB invariant."
                 scope = [ref.Component("rdb")]
             }
@@ -147,7 +146,6 @@ fn context_scopes_uses_forbids_and_flow_steps_to_the_first_hop() {
             }
 
             ael.Invariant("card_vault_inv") {
-                category = "security"
                 title = "Fixture", statement = "PANs never leave the PCI enclave."
                 scope = [ref.Component("card_vault")]
             }
@@ -276,7 +274,6 @@ fn context_renders_security_bindings_and_state_phases() {
             }
 
             ael.Invariant("no_raw_key_leak") {
-                category = "security"
                 title = "Fixture", statement = "Raw key bytes must never cross unencrypted boundaries."
                 scope = [ref.Component("vault")]
             }
@@ -347,7 +344,6 @@ fn context_test_file_checks_reverse_lookup_and_pinned_badges() {
             }
 
             ael.Invariant("wal_before_balance") {
-                category  = "safety"
                 title = "Fixture", statement = "WAL record must flush before balance update."
                 scope     = [ref.Component("ledger")]
                 binds = [
@@ -437,7 +433,6 @@ fn inspect_scopes_snippets_and_includes_related_anchors() {
                 binds = [impl.Bind {code = [impl.Symbol("hot_fn")]}]
             }
             ael.Invariant("no_blocking") {
-                category = "safety"
                 title = "Fixture", statement = "Hot path must never block."
                 scope = [ref.Component("core")]
                 binds = [impl.Bind {verifiers = [impl.Symbol("test_no_blocking")]}]
@@ -533,7 +528,6 @@ ael.Operation("append") {{
 }}
 
 ael.Invariant("wal_order") {{
-    category = "safety"
     title = "Fixture", statement = "WAL appends precede visibility."
     scope = [ref.Component("writer"), ref.Component("net")]
     binds = [impl.Bind {{verifiers = [{extra_verifiers}]}}]
@@ -1081,7 +1075,6 @@ fn transitive_footprints_show_writes_and_the_condition_of_a_guarantee() {
             }
             ael.Invariant("durability") {
                 title = "Durability", statement = "Ledger writes must flush before ack."
-                category = "safety"
                 scope = [ref.Operation("leaf")]
                 holds_in = [Regime {sync_mode = ["strict"]}]
             }
@@ -1167,7 +1160,6 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
             ael.Invariant("bounded_reads") {
                 title = "Bounded reads"
                 statement = "Reads finish within 50 ms on a cold start."
-                category = "budget"
                 scope = [ref.Component("api")]
             }
             ael.Tradeoff("cache_vs_freshness") {
@@ -1237,7 +1229,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
         &[],
     );
 
-    // Single-root Interface & Invariant: qualified mechanism/category tags, and labeled description.
+    // Single-root Interface & Invariant: qualified mechanism tag, and labeled description.
     let iface_env = inspect(&mut engine, &["interface.wire"], ContextOptions::default());
     assert_md(
         &render::compact_context(&iface_env),
@@ -1255,7 +1247,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
     assert_md(
         &render::compact_context(&inv_env),
         &[
-            "# Invariant `invariant.bounded_reads` [category: budget] — Bounded reads\n\nReads finish within 50 ms on a cold start.",
+            "# Invariant `invariant.bounded_reads` — Bounded reads\n\nReads finish within 50 ms on a cold start.",
         ],
         &[],
     );

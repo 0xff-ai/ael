@@ -175,7 +175,7 @@ fn invalid_phases_and_references_fail_at_the_authored_line() {
 fn a_phase_reference_is_not_an_entity_reference() {
     let workspace = compile(
         &[],
-        r#"ael.Invariant("sealed_once") { title = "Sealed once", statement = "Logs stay sealed.", category = "safety", scope = [ref.Phase("sealed")] }
+        r#"ael.Invariant("sealed_once") { title = "Sealed once", statement = "Logs stay sealed.", scope = [ref.Phase("sealed")] }
 "#,
     );
     let errors = schema_errors(&workspace);

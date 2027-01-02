@@ -4,9 +4,6 @@ Captures what is demanded of the system and the properties it maintains.
 Keep code paths out of the prose. Attach tests and proofs with `impl.Bind` in `binds`.
 """
 
-# Classification of an `Invariant` (`safety` and `security` require `verifiers` or `gaps`).
-type InvariantCategory = "safety" | "security" | "consistency" | "liveness" | "budget"
-
 schema Regime:
     """Set of conditions under which a guarantee holds. Empty here: each repository declares its dimensions by extending it in `.ael/ext/`.
 
@@ -67,7 +64,6 @@ schema Invariant[_id: str](Entity):
     """
     id = _id
     kind: "invariant" = "invariant"
-    category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verifiers` or `gaps`).
     scope: [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef] # Non-empty list of entities over which this invariant holds.
     holds_in?: [Regime] # Regimes in which this invariant holds; any one is enough. Omit it if the invariant always holds.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this guarantee depends on.

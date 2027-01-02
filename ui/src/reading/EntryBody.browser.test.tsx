@@ -18,7 +18,7 @@ const invariant: ShowEntityDetail = {
   entity: {
     ...decision.entity,
     key: { kind: 'invariant', id: 'write_order' },
-    body: { Invariant: { category: 'consistency' } },
+    body: { Invariant: {} },
   },
 };
 

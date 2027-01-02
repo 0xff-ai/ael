@@ -22,7 +22,6 @@ ael.Requirement("concurrent_readers_in_wal") {
 }
 
 ael.Invariant("no_daemon_process") {
-    category = "safety"
     title = "No daemon process"
     statement = "No background server process; multi-process coordination uses OS file locking and shared memory via VFS."
     scope = [ref.Component("pager"), ref.Component("wal"), ref.Extern("os_vfs")]
@@ -34,7 +33,6 @@ ael.Invariant("no_daemon_process") {
 }
 
 ael.Invariant("backward_compat_file_format") {
-    category = "safety"
     title = "Backward compat file format"
     statement = "SQLite3 database files remain readable and writable across releases without migration (stable through 2050)."
     scope = [ref.Interface("db_file_v3")]
@@ -46,7 +44,6 @@ ael.Invariant("backward_compat_file_format") {
 }
 
 ael.Invariant("atomic_commit_on_power_loss") {
-    category = "safety"
     title = "Atomic commit on power loss"
     statement = "After power loss or process crash, the database recovers either all pages of a committed transaction or none."
     scope = [ref.Component("pager"), ref.Component("wal"), ref.State("db_file"), ref.State("wal_file")]
@@ -67,7 +64,6 @@ ael.Invariant("atomic_commit_on_power_loss") {
 }
 
 ael.Invariant("wal_commit_durable") {
-    category = "safety"
     title = "WAL commit durable"
     statement = "A transaction whose commit returned to the caller survives power loss."
     scope = [ref.Component("wal"), ref.State("wal_file")]
@@ -77,7 +73,6 @@ ael.Invariant("wal_commit_durable") {
 }
 
 ael.Invariant("single_writer_serialization") {
-    category = "consistency"
     title = "Single writer serialization"
     statement = "At most one connection across all OS processes mutates the database file or WAL at any moment."
     scope = [ref.State("file_lock"), ref.Component("pager"), ref.Component("wal")]
@@ -93,7 +88,6 @@ ael.Invariant("single_writer_serialization") {
 }
 
 ael.Invariant("wal_snapshot_isolation") {
-    category = "consistency"
     title = "WAL snapshot isolation"
     statement = "A WAL reader sees a consistent point-in-time snapshot pinned at its read-mark frame; checkpoints never overwrite frames needed by active readers."
     scope = [ref.Component("wal"), ref.State("wal_file")]

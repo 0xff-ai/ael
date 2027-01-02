@@ -92,7 +92,6 @@ fn context_builds_transitive_footprints_snippets() {
             entity(json!({
                 "kind": "invariant",
                 "id": "durability",
-                "category": "safety",
                 "statement": "Ledger writes must flush before ack.",
                 "scope": [{"kind": "operation", "id": "leaf"}, {"kind": "state", "id": "ledger"}]
             })),
@@ -249,7 +248,6 @@ fn context_projection_preserves_roots_and_invariants() {
         entity(json!({
             "kind": "invariant",
             "id": "storage",
-            "category": "consistency",
             "statement": "Records stay on local storage.",
             "scope": [{ "kind": "component", "id": "root" }]
         })),
@@ -923,7 +921,7 @@ fn relocated_pinned_symbols_retain_pin_kind_badges_in_context() {
                 binds = [impl.Bind {code = [impl.Symbol("run_task")]}]
             }
             ael.Invariant("safe") {
-                category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("core")]
+                title = "Safe", statement = "Safe.", scope = [ref.Component("core")]
                 binds = [impl.Bind {verifiers = [impl.Symbol("verifies_run_task")]}]
             }
 
@@ -992,14 +990,12 @@ fn symbol_focused_contract_on_test_file_scopes_verifiers_to_focus() {
             //- .ael/system.k
             ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
             ael.Invariant("inv_a") {
-                category = "safety"
                 title = "A"
                 statement = "A."
                 scope = [ref.Component("core")]
                 binds = [impl.Bind {verifiers = [impl.Symbol("test_a")]}]
             }
             ael.Invariant("inv_b") {
-                category = "safety"
                 title = "B"
                 statement = "B."
                 scope = [ref.Component("core")]

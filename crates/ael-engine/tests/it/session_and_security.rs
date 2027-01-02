@@ -1067,7 +1067,7 @@ ael.Component("api") {
     uses = [ref.Component("core", purpose = "Delegates computations to the core.")]
 }
 ael.Invariant("pure_core") {
-    category = "safety", title = "Pure core"
+    title = "Pure core"
     statement = "The core computes results without calling the API."
     scope = [ref.Component("core")]
     binds = []
@@ -1657,12 +1657,12 @@ ael.Component("core") {
     binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
 ael.Invariant("proof_intact") {
-    category = "safety", title = "Proof", statement = "Proof file stays pinned."
+    title = "Proof", statement = "Proof file stays pinned."
     scope = [ref.Component("core")]
     binds = [impl.Bind {verifiers = [impl.File("proofs/invariant.txt")]}]
 }
 ael.Invariant("missing_doc") {
-    category = "safety", title = "Missing", statement = "Pre-existing missing verifier."
+    title = "Missing", statement = "Pre-existing missing verifier."
     scope = [ref.Component("core")]
 }
 "#;

@@ -44,7 +44,6 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
       case 'invariant':
         return [
           ...fact('holds_in', body.spec.holds_in?.map(regimeText).join(', or ')),
-          ...fact('category', body.spec.category, true),
           ...fact('scope', body.spec.scope),
         ];
       case 'component':

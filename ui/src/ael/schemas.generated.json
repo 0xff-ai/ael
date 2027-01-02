@@ -2762,11 +2762,6 @@
         "required": ["mechanism"],
         "type": "object"
       },
-      "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
-        "enum": ["safety", "security", "consistency", "liveness", "budget"],
-        "type": "string"
-      },
       "InvariantRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -2792,10 +2787,6 @@
             },
             "type": "array"
           },
-          "category": {
-            "$ref": "#/$defs/InvariantCategory",
-            "default": "safety"
-          },
           "holds_in": {
             "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
             "items": {
@@ -2811,7 +2802,6 @@
             "type": "array"
           }
         },
-        "required": ["category"],
         "type": "object"
       },
       "Mechanism": {
@@ -6730,9 +6720,6 @@
             },
             "type": "array"
           },
-          "category": {
-            "type": "string"
-          },
           "description": {
             "type": ["string", "null"]
           },
@@ -6763,7 +6750,7 @@
             "type": "string"
           }
         },
-        "required": ["entity", "title", "category", "statement", "scope", "via"],
+        "required": ["entity", "title", "statement", "scope", "via"],
         "type": "object"
       },
       "SymbolContractFocusDto": {
@@ -8637,9 +8624,6 @@
             },
             "type": "array"
           },
-          "category": {
-            "type": "string"
-          },
           "description": {
             "description": "A description can qualify the statement with runtime exceptions.",
             "type": ["string", "null"]
@@ -10153,11 +10137,6 @@
         "required": ["mechanism"],
         "type": "object"
       },
-      "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
-        "enum": ["safety", "security", "consistency", "liveness", "budget"],
-        "type": "string"
-      },
       "InvariantRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -10183,10 +10162,6 @@
             },
             "type": "array"
           },
-          "category": {
-            "$ref": "#/$defs/InvariantCategory",
-            "default": "safety"
-          },
           "holds_in": {
             "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
             "items": {
@@ -10202,7 +10177,6 @@
             "type": "array"
           }
         },
-        "required": ["category"],
         "type": "object"
       },
       "Mechanism": {
@@ -13994,11 +13968,6 @@
         "required": ["mechanism"],
         "type": "object"
       },
-      "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
-        "enum": ["safety", "security", "consistency", "liveness", "budget"],
-        "type": "string"
-      },
       "InvariantRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -14024,10 +13993,6 @@
             },
             "type": "array"
           },
-          "category": {
-            "$ref": "#/$defs/InvariantCategory",
-            "default": "safety"
-          },
           "holds_in": {
             "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
             "items": {
@@ -14043,7 +14008,6 @@
             "type": "array"
           }
         },
-        "required": ["category"],
         "type": "object"
       },
       "Mechanism": {

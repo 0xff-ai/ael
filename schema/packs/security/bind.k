@@ -47,7 +47,7 @@ schema Bind(ael.Bind):
     privilege?: Privilege # Execution privilege tier (`Component` or `Extern` only; defaults to `"internal"`).
     integrity?: DataIntegrity # Data trustworthiness (`Interface` or `State` only; `"untrusted"` marks a taint source). Unset means `"trusted"`. Only state bound here as `"validated"` or `"trusted"` is protected from untrusted writes.
     confidentiality?: Confidentiality # Data sensitivity (`Interface` or `State` only; `"secret"` blocks `"untrusted"` callers). Unset means `"internal"`.
-    sanitizes?: [ael.InvariantRef] # In-scope `"security"`/`"safety"` `Invariant`s enforced by an `Operation` to discharge taint. Only `sanitizes` clears taint; `preserves` does not.
+    sanitizes?: [ael.InvariantRef] # In-scope `Invariant`s enforced by an `Operation` to discharge taint. Only `sanitizes` clears taint; `preserves` does not.
 
     check:
         (privilege or integrity or confidentiality or (sanitizes and len(sanitizes) > 0)), "security.Bind must declare at least one of privilege, integrity, confidentiality, or non-empty sanitizes"

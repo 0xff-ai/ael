@@ -570,7 +570,6 @@ impl OperationContractDto {
 pub struct ScopedRuleDto {
     pub entity: String,
     pub title: String,
-    pub category: String,
     pub statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

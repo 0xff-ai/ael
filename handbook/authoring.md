@@ -61,7 +61,7 @@ Ask these questions of each claim, in order. The first yes decides.
 
 Neither who imposes a claim nor how long it must hold decides its kind. An auditor may demand balanced postings for ten years, but one write can still break them, so they are an `Invariant`. A claim that gets no yes may be a `Decision`.
 
-The kind decides what AEL checks. An `Invariant` needs a `scope` and an entity in that scope that `preserves` it, and in the `safety` or `security` category it also needs a verifier or an `impl.Gap`. A `Requirement` needs a component, operation or flow that `satisfies` it, which is also how it reaches `ael contract <file>`. It has no `scope`. Say in the `statement` who imposes it, because nothing else marks it as non-negotiable.
+The kind decides what AEL checks. An `Invariant` needs a `scope`, an entity in that scope that `preserves` it, and a verifier or an `impl.Gap`. A `Requirement` needs a component, operation or flow that `satisfies` it, which is also how it reaches `ael contract <file>`. It has no `scope`. Say in the `statement` who imposes it, because nothing else marks it as non-negotiable.
 
 An external fact often has a consequence for your code. Record that separately: "Loading the same settlement file twice posts it once" is an `Invariant`.
 
@@ -237,7 +237,6 @@ ael.Assumption("fsync_persists_to_media") {
 }
 
 ael.Invariant("balanced_double_entry") {
-    category = "safety"
     title = "Balanced double entry"
     statement = "Debits and credits balance in every entry the ledger accepts."
     scope = [ref.Component("ledger"), ref.Component("accounts")]
@@ -249,7 +248,6 @@ ael.Invariant("balanced_double_entry") {
 }
 
 ael.Invariant("durable_before_ack") {
-    category = "consistency"
     title = "Durable before ack"
     statement = "The ledger waits for fsync to succeed before acknowledging a posting."
     scope = [ref.Component("ledger")]

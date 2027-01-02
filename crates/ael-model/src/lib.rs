@@ -33,12 +33,11 @@ pub use entity::{
     ComponentSpec, ComponentUse, Confidentiality, DataIntegrity, DecisionMotivation, DecisionRef,
     DeprecateTarget, DerivedFromTarget, Entity, EntityBody, EntityId, EntityKey, EntityKind,
     ExternRef, ExternSpec, FileRef, FlowRef, ForbidRule, ForbidTarget, GlobRef, ImplBinding,
-    InterfaceRef, InvariantCategory, InvariantRef, Mechanism, MergedImplBinding,
-    MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase, PhaseRef, Privilege,
-    RecoveryTarget, Regime, RequirementRef, SecurityBinding, SourceAnchor, StateAccess,
-    StateGuarantees, StateRef, Step, StepTarget, SubjectRef, SymbolRef, TradeoffDirection,
-    TradeoffRef, TradeoffSide, Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef,
-    entity_key_map,
+    InterfaceRef, InvariantRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef,
+    PackId, PackageRef, Phase, PhaseRef, Privilege, RecoveryTarget, Regime, RequirementRef,
+    SecurityBinding, SourceAnchor, StateAccess, StateGuarantees, StateRef, Step, StepTarget,
+    SubjectRef, SymbolRef, TradeoffDirection, TradeoffRef, TradeoffSide, Transition, UseTarget,
+    VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
 };
 pub use graph::{
     AuthoredLocs, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff,

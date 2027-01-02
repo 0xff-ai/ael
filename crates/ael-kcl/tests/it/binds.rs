@@ -79,7 +79,7 @@ const KINDS: [(&str, &str); 11] = [
     ),
     (
         "invariant.once",
-        r#"ael.Invariant("once") {category = "safety", title = "Once", statement = "A job runs once.", scope = [ref.Component("core")]"#,
+        r#"ael.Invariant("once") {title = "Once", statement = "A job runs once.", scope = [ref.Component("core")]"#,
     ),
     (
         "decision.queue",

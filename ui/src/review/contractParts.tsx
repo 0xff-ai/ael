@@ -49,7 +49,6 @@ export function Rules({ label, rules }: { label: string; rules?: readonly Rule[]
           <li key={rule.entity} className="flex min-w-0 flex-col gap-1.5 wrap-anywhere">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <ContractRefs keys={[rule.entity]} />
-              {rule.category && <span className="t-label">{rule.category}</span>}
             </div>
             <Prose text={rule.statement} />
             <HoldsIn regimes={rule.holds_in} />

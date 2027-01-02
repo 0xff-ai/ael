@@ -87,8 +87,6 @@ pub struct MapComponent {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MapRule {
     pub entity: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub category: String,
     /// The statement on one line.
     pub statement: String,
     /// Component IDs, and qualified keys of other kinds. Empty when the rule covers the system.
@@ -222,7 +220,6 @@ impl MapReport {
                     } else {
                         map.invariants.push(MapRule::from_entity(
                             entity,
-                            spec.category.as_ref(),
                             compact_scope(&spec.scope, &roots),
                         ));
                     }
@@ -263,10 +260,9 @@ impl MapComponent {
 }
 
 impl MapRule {
-    fn from_entity(entity: &Entity, category: &str, scope: &[crate::SubjectRef]) -> Self {
+    fn from_entity(entity: &Entity, scope: &[crate::SubjectRef]) -> Self {
         Self {
             entity: entity.key.to_string(),
-            category: category.to_owned(),
             statement: one_line(&entity.statement),
             description: entity.description.as_deref().map(one_line),
             holds_in: entity.holds_in().clone(),

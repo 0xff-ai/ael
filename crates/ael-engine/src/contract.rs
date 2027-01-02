@@ -917,7 +917,6 @@ fn collect_requirements<'a>(
         requirements.push(ScopedRuleDto {
             entity: key.to_string(),
             title: entity.title.clone(),
-            category: "requirement".to_owned(),
             statement: entity.statement.clone(),
             description: entity.description.clone(),
             rationale: entity.rationale.clone(),

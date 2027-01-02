@@ -5,7 +5,6 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::entity::ModelParseError;
-use crate::rules::RuleRunner;
 use crate::rules::taint::{FlowState, Taint, TaintSolver};
 use crate::*;
 
@@ -218,8 +217,8 @@ impl Scn {
     fn flow_with(self, id: &str, raw: Value) -> Self {
         self.merge(K::Flow, id, json!({}), raw)
     }
-    fn inv(self, id: &str, category: &str, scope: &[&str]) -> Self {
-        let mut obj = json!({ "category": category, "statement": format!("{id} invariant") });
+    fn inv(self, id: &str, scope: &[&str]) -> Self {
+        let mut obj = json!({ "statement": format!("{id} invariant") });
         if !scope.is_empty() {
             obj["scope"] = Value::Array(scope.iter().map(|c| rc(c)).collect());
         }
@@ -380,7 +379,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "custom_tier": "gold"
         })),
         (K::Invariant, "inv_wal", json!({
-            "category": "safety", "statement": "WAL flushed before ack", "scope": [rc("storage")],
+            "statement": "WAL flushed before ack", "scope": [rc("storage")],
             "holds_in": [{ "mode": ["safe"] }],
             "assumes": [rasm("asm_fsync")]
         })),
@@ -865,7 +864,7 @@ fn tradeoffs_and_graph_queries() {
         .cmp_with("worker", json!({ "parent": rc("engine") }))
         .ext("postgres")
         .req("low_latency", json!({ "statement": "Fast responses" }))
-        .inv("strict_durability", "consistency", &["engine"])
+        .inv("strict_durability", &["engine"])
         .tradeoff("lat_vs_dur", json!({
             "statement": "Batch fsync", "rationale": "Group commit", "via": [rc("engine")],
             "sides": [
@@ -916,7 +915,7 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         .iface("ext_in", "wire")
         .op_with("bad", "priv", json!({ "exposed_on": ri("ext_in") }))
         .flow_with("fast_path", json!({ "steps": [step(ro("bad"))] }))
-        .inv("scoped_inv", "security", &["priv"])
+        .inv("scoped_inv", &["priv"])
         .decision(
             "priv_dec",
             json!({
@@ -1117,7 +1116,7 @@ fn arch_forbids_and_invariant_coverage_cases() {
     let g_inv = Scn::new()
         .cmp("storage")
         .op("save", "storage")
-        .inv("sec_inv", "security", &["storage"])
+        .inv("sec_inv", &["storage"])
         .flow_with(
             "flow_inv",
             json!({ "preserves": [rinv("sec_inv")], "steps": [step(ro("save"))] }),
@@ -1143,8 +1142,8 @@ fn security_taint_cases() {
         .op("priv_op", "priv")
         .state("secure_st", "priv")
         .op_with("priv_write", "priv", json!({ "writes": [rs("secure_st")] }))
-        .inv("sec_inv", "security", &["storage"])
-        .inv("mid_inv", "security", &["mid"])
+        .inv("sec_inv", &["storage"])
+        .inv("mid_inv", &["mid"])
         .priv_of("edge", Priv::Untrusted)
         .priv_of("priv", Priv::Privileged)
         .integrity_of(K::Interface, "ext_in", Int::Untrusted)
@@ -1165,7 +1164,7 @@ fn security_taint_cases() {
         .cmp("edge")
         .cmp("vault")
         .state_with("raw_secret", "vault", json!({ "access": "shared_read" }))
-        .inv("redact_secrets", "security", &["edge"])
+        .inv("redact_secrets", &["edge"])
         .op_with(
             "read_secret",
             "edge",
@@ -1238,7 +1237,7 @@ fn security_taint_cases() {
                 .op_with("direct_call", "edge", json!({ "calls": [ro("sign")] }))
                 .op("handle", "edge")
                 .op("verify", "mid")
-                .inv("verify_edge", "security", &["mid"])
+                .inv("verify_edge", &["mid"])
                 .flow("refined_flow", &[step(ro("handle")), step(ro("sign"))])
                 .flow("sanitized_flow", &[step(ro("handle")), step(ro("verify")), step(ro("sign"))])
                 .priv_of("edge", Priv::Untrusted)
@@ -1259,7 +1258,7 @@ fn security_taint_cases() {
                 .op_with("fetch_sanitized", "mid", json!({ "calls": [ro("fetch_raw")] }))
                 .op_with("pull_raw", "priv", json!({ "calls": [ro("fetch_raw")] }))
                 .op_with("pull_clean", "priv", json!({ "calls": [ro("fetch_sanitized")] }))
-                .inv("clean_input", "security", &["mid"])
+                .inv("clean_input", &["mid"])
                 .priv_of("priv", Priv::Privileged)
                 .integrity_of(K::Interface, "ext_in", Int::Untrusted)
                 .sanitizes("fetch_sanitized", &["clean_input"]),
@@ -1275,7 +1274,7 @@ fn security_taint_cases() {
                 .iface("ext_in", "wire")
                 .state("auth_table", "app")
                 .state("scratch_log", "app")
-                .inv("validate_writes", "safety", &["app"])
+                .inv("validate_writes", &["app"])
                 .op_with("write_auth", "app", json!({ "writes": [rs("auth_table")] }))
                 .op_with("write_scratch", "app", json!({ "writes": [rs("scratch_log")] }))
                 .op_with("sanitized_write", "app", json!({ "calls": [ro("write_auth")] }))
@@ -1303,7 +1302,7 @@ fn security_taint_cases() {
                 .cmp("mid")
                 .iface("kms_rpc", "wire")
                 .state("api_keys", "mid")
-                .inv("redact_out", "security", &["mid"])
+                .inv("redact_out", &["mid"])
                 .op_with("direct_kms", "edge", json!({ "exposed_on": ri("kms_rpc") }))
                 .op_with("load_keys", "mid", json!({ "reads": [rs("api_keys")] }))
                 .op_with("call_kms", "mid", json!({ "exposed_on": ri("kms_rpc") }))
@@ -1326,7 +1325,7 @@ fn security_taint_cases() {
                 .cmp("app")
                 .cmp("priv")
                 .iface("ext_in", "wire")
-                .inv("guard_trigger", "security", &["app"])
+                .inv("guard_trigger", &["app"])
                 .op_with("on_webhook", "app", json!({ "exposed_on": ri("ext_in") }))
                 .op("verify", "app")
                 .op("execute", "priv")
@@ -1658,7 +1657,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
         .cmp("core")
         .iface("api", "wire")
         .op("run", "core")
-        .inv("safe_inv", "security", &[])
+        .inv("safe_inv", &[])
         .impl_bind(ibind(
             K::Invariant,
             "safe_inv",
@@ -1753,54 +1752,30 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     assert!(g_unres.incoming(&missing_inv).is_empty());
     assert!(!g_unres.security_bindings.contains_key(&auth_op));
 
-    // `sanitizes` only accepts security/safety invariants: rejecting one must neither bind it nor
-    // mark the invariant covered, even if a `Sanitizes` edge is injected manually.
-    let mut g_m8 = Scn::new()
+    // `sanitizes` accepts any in-scope invariant and satisfies `arch/invariant-coverage`.
+    let g_san = Scn::new()
         .sec_packs()
         .cmp("core")
-        .op("bad_san", "core")
-        .op("ok_san", "core")
-        .inv("eventual_sync", "consistency", &["core"])
-        .inv("no_corruption", "safety", &["core"])
-        .sanitizes("bad_san", &["eventual_sync"])
-        .sanitizes("ok_san", &["no_corruption"])
+        .cmp("other")
+        .op("in_scope_san", "core")
+        .op("out_of_scope_san", "other")
+        .inv("eventual_sync", &["core"])
+        .inv("no_corruption", &["core"])
+        .sanitizes("in_scope_san", &["eventual_sync"])
+        .sanitizes("out_of_scope_san", &["no_corruption"])
         .build();
-    let bad_op = key(K::Operation, "bad_san");
-    let ok_op = key(K::Operation, "ok_san");
-    let cons_inv = key(K::Invariant, "eventual_sync");
+    let in_scope_op = key(K::Operation, "in_scope_san");
+    let sync_inv = key(K::Invariant, "eventual_sync");
+    assert!(g_san.entities_with(Rule::SpecInvalidBind).is_empty());
+    assert!(g_san.has_sanitizes(&in_scope_op, &sync_inv));
     assert_eq!(
-        g_m8.entities_with(Rule::SpecInvalidBind),
-        vec!["operation.bad_san"]
+        g_san.entities_with(Rule::ArchInvariantCoverage),
+        vec!["invariant.no_corruption"]
     );
-    assert!(g_m8.msgs_with(Rule::SpecInvalidBind)[0].contains("consistency"));
-    assert!(!g_m8.security_bindings.contains_key(&bad_op));
-    assert!(!g_m8.has_sanitizes(&bad_op, &cons_inv));
-    assert_eq!(g_m8.sanitizes(&ok_op).len(), 1);
+    // Every invariant without `verifiers` or `gaps` triggers `lint/unverified-invariant`.
     assert_eq!(
-        g_m8.entities_with(Rule::ArchInvariantCoverage),
-        vec!["invariant.eventual_sync"]
-    );
-
-    let fake_edge = Edge {
-        src: bad_op.clone(),
-        rel: EdgeRel::Sanitizes,
-        dst: cons_inv.clone(),
-    };
-    g_m8.forward
-        .entry(bad_op)
-        .or_default()
-        .push(fake_edge.clone());
-    g_m8.reverse
-        .entry(cons_inv.clone())
-        .or_default()
-        .push(fake_edge);
-    let mut manual_diags = Vec::new();
-    RuleRunner::new(&g_m8, &mut manual_diags).run_all();
-    assert!(
-        manual_diags
-            .iter()
-            .any(|d| d.rule == Rule::ArchInvariantCoverage && d.entity.as_ref() == Some(&cons_inv)),
-        "{manual_diags:#?}"
+        g_san.entities_with(Rule::LintUnverifiedInvariant),
+        vec!["invariant.eventual_sync", "invariant.no_corruption"]
     );
 }
 
@@ -2432,7 +2407,7 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
         .cmp("ledger")
         .cmp_child("ledger_writer", "ledger")
         .op("append_entry", "ledger_writer")
-        .inv("wal_before_balance", "safety", &["ledger"])
+        .inv("wal_before_balance", &["ledger"])
         .req(
             "durable_ledger",
             json!({ "statement": "Committed ledger entries survive crash." }),
@@ -2525,7 +2500,7 @@ fn diff_self_is_empty_and_taint_is_insertion_order_independent() {
         .sec_packs()
         .cmp_with("edge", json!({ "uses": [rc("core")] }))
         .cmp("core")
-        .inv("authz", "security", &["edge", "core"])
+        .inv("authz", &["edge", "core"])
         .op_with("recv", "edge", json!({ "calls": [ro("exec")] }))
         .op_with("exec", "core", json!({ "preserves": [rinv("authz")] }))
         .flow("req", &[step(ro("recv")), step(ro("exec"))])
@@ -2641,7 +2616,7 @@ fn pin_rules_have_fixed_severity_and_waivability() {
 fn statement_edits_route_to_contract_text_changes_while_structural_weakening_breaks() {
     let base = Scn::new()
         .cmp("ledger")
-        .inv("wal_flush", "safety", &["ledger"])
+        .inv("wal_flush", &["ledger"])
         .build();
     let reworded = Scn::new()
         .cmp("ledger")
@@ -2649,7 +2624,6 @@ fn statement_edits_route_to_contract_text_changes_while_structural_weakening_bre
             K::Invariant,
             "wal_flush",
             json!({
-                "category": "safety",
                 "statement": "WAL segment is fsynced before acknowledging any write.",
                 "scope": [rc("ledger")]
             }),
@@ -2671,14 +2645,13 @@ fn statement_edits_route_to_contract_text_changes_while_structural_weakening_bre
         diff_copy.contract_text_changes[0].after
     );
 
-    // Narrowing scope or changing category remains a structural breaking change.
+    // Narrowing scope remains a structural breaking change.
     let weakened = Scn::new()
         .cmp("ledger")
         .entity(
             K::Invariant,
             "wal_flush",
             json!({
-                "category": "liveness",
                 "statement": "WAL segment is fsynced before acknowledging any write.",
                 "scope": []
             }),
@@ -2686,7 +2659,6 @@ fn statement_edits_route_to_contract_text_changes_while_structural_weakening_bre
         .build();
     let diff_weak = base.diff(&weakened, &[]);
     let breaking = breaking_field_set(&diff_weak);
-    assert!(breaking.contains(&("invariant.wal_flush".to_string(), "category".to_string())));
     assert!(breaking.contains(&("invariant.wal_flush".to_string(), "scope".to_string())));
     assert_eq!(diff_weak.contract_text_changes.len(), 1);
 }
@@ -2864,7 +2836,7 @@ fn declared_gap_silences_the_lint_without_counting_as_a_verifier() {
             K::Invariant,
             "latency",
             json!({
-                "category":"safety", "scope":[rc("api")]
+                "scope":[rc("api")]
             }),
         )
         .impl_bind(binding)

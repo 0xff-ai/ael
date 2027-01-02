@@ -881,15 +881,6 @@ export type EffectiveForbid = z.infer<typeof EffectiveForbid>;
 export const RequirementSpec = z.strictObject({});
 export type RequirementSpec = z.infer<typeof RequirementSpec>;
 
-export const InvariantCategory = z.enum([
-  'safety',
-  'security',
-  'consistency',
-  'liveness',
-  'budget',
-]);
-export type InvariantCategory = z.infer<typeof InvariantCategory>;
-
 export const Regime = safeRecord(z.array(z.string()).refine(uniqueItems, 'Expected unique items'));
 export type Regime = z.infer<typeof Regime>;
 
@@ -908,7 +899,6 @@ export type SubjectRef = z.infer<typeof SubjectRef>;
 
 export const InvariantSpec = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
-  category: InvariantCategory,
   holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
   scope: z.array(SubjectRef).optional(),
 });
@@ -1794,7 +1784,6 @@ export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
   assumes: z.array(z.string()).optional(),
-  category: z.string(),
   description: z.string().nullable().optional(),
   entity: z.string(),
   holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
@@ -2477,7 +2466,6 @@ export type WorkspaceContext = z.infer<typeof WorkspaceContext>;
 
 export const MapRule = z.strictObject({
   assumes: z.array(z.string()).optional(),
-  category: z.string().optional(),
   description: z.string().nullable().optional(),
   entity: z.string(),
   holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),

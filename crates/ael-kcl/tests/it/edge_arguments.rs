@@ -10,7 +10,7 @@ import ael.ref
 import ael.impl
 
 ael.Requirement("offline") { title = "Offline", statement = "Commands run without a network." }
-ael.Invariant("layered") { category = "consistency", title = "Layered", statement = "Core never imports edge.", scope = [ref.Component("core")] }
+ael.Invariant("layered") { title = "Layered", statement = "Core never imports edge.", scope = [ref.Component("core")] }
 ael.Decision("log_first") {
     title = "Log first", statement = "Writes reach the log before the API."
     rationale = "Recovery replays the log.", affects = [ref.Component("core")]
