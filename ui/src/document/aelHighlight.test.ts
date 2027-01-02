@@ -132,7 +132,7 @@ describe('analyzeAelLines', () => {
   });
 
   it('links the owner of a state and the state itself', () => {
-    const line = '    owner = ref.Component("log"), derived_from = ref.State("journal")';
+    const line = '    owner = ref.Component("log"), derived_from = [ref.State("journal")]';
     const [meta] = analyzeAelLines([line]);
     expect(meta?.links).toEqual(
       new Map([

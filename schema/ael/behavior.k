@@ -32,13 +32,13 @@ schema Step:
     --------
     ```kcl
     ael.Step {
-        run = ref.Component("card_vault")
+        run = ref.Operation("authorize_card")
         action = "Detokenizes PAN inside PCI enclave and authorizes via card_network."
         on_error = ref.Operation("void_auth")
     }
     ```
     """
-    run?: OperationRef | FlowRef | ComponentRef | ExternRef # What this step runs.
+    run?: OperationRef | FlowRef | ExternRef # What this step runs.
     action?: str # Concise present-tense description of what happens at this step. Required without `run`.
     on_error?: OperationRef | FlowRef # Fallback `Operation` or recovery `Flow` invoked on failure.
 
@@ -51,7 +51,7 @@ schema Flow[_id: str](Entity):
     id = _id
     kind: "flow" = "flow"
     triggered_by?: [OperationRef | StateRef | ExternRef] # What starts this flow: an `Operation` that runs, a `State` that changes or an `Extern` that acts. Any one is enough. Set `condition` when it starts the flow only sometimes. Describe a timer or a person in `statement`.
-    recovers?: [Ref] # Entities that this flow restores to a safe state.
+    recovers?: [StateRef | ComponentRef] # Entities that this flow restores to a safe state.
     steps: [Step] # Non-empty ordered steps.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.

@@ -992,6 +992,21 @@
         ],
         "type": "object"
       },
+      "AssumptionRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["assumption"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "Change": {
         "additionalProperties": false,
         "description": "Active multi-PR migration envelope loaded from `.ael/changes/<id>.k`.",
@@ -1003,7 +1018,7 @@
           "deprecates": {
             "default": [],
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/DeprecateTarget"
             },
             "type": "array"
           },
@@ -1016,7 +1031,7 @@
           "motivated_by": {
             "default": [],
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/ChangeMotivation"
             },
             "type": "array"
           },
@@ -1050,6 +1065,26 @@
           "waivers"
         ],
         "type": "object"
+      },
+      "ChangeMotivation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RequirementRef"
+          },
+          {
+            "$ref": "#/$defs/InvariantRef"
+          },
+          {
+            "$ref": "#/$defs/DecisionRef"
+          },
+          {
+            "$ref": "#/$defs/TradeoffRef"
+          },
+          {
+            "$ref": "#/$defs/AssumptionRef"
+          }
+        ],
+        "description": "Entity motivating an active `Change` (`RequirementRef | InvariantRef | DecisionRef | TradeoffRef | AssumptionRef`)."
       },
       "CheckPhases": {
         "additionalProperties": false,
@@ -1117,6 +1152,21 @@
         ],
         "type": "object"
       },
+      "ComponentRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "CoverageSummary": {
         "additionalProperties": false,
         "description": "Coverage of public declarations in the indexed production source.",
@@ -1136,6 +1186,41 @@
         },
         "required": ["modeled_public_symbols", "total_public_symbols"],
         "type": "object"
+      },
+      "DecisionRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["decision"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "DeprecateTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          }
+        ],
+        "description": "Entity phased out by an active `Change` (`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef`)."
       },
       "Diagnostic": {
         "additionalProperties": false,
@@ -1291,6 +1376,21 @@
         ],
         "type": "string"
       },
+      "ExternRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["extern"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "GoverningDecision": {
         "additionalProperties": false,
         "description": "Summary of an active `Decision` governing an entity or its owning component hierarchy.",
@@ -1315,6 +1415,36 @@
           }
         },
         "required": ["key", "title", "statement", "rationale"],
+        "type": "object"
+      },
+      "InterfaceRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["interface"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "InvariantRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["invariant"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "InvariantTrigger": {
@@ -1361,6 +1491,21 @@
         "required": ["errors", "warnings", "spec_errors"],
         "type": "object"
       },
+      "OperationRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["operation"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "PhaseState": {
         "description": "Execution state before baseline diagnostics are subtracted. Ran says nothing about success.",
         "enum": ["ran", "inapplicable", "blocked"],
@@ -1384,6 +1529,21 @@
           }
         },
         "required": ["file", "line", "origin"],
+        "type": "object"
+      },
+      "RequirementRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["requirement"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "ReviewedGap": {
@@ -1470,6 +1630,36 @@
           }
         },
         "required": ["file", "line"],
+        "type": "object"
+      },
+      "StateRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["state"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "TradeoffRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["tradeoff"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "UnusedWaiver": {
@@ -2088,6 +2278,20 @@
           }
         ]
       },
+      "DecisionMotivation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RequirementRef"
+          },
+          {
+            "$ref": "#/$defs/InvariantRef"
+          },
+          {
+            "$ref": "#/$defs/TradeoffRef"
+          }
+        ],
+        "description": "Commitment or tension motivating a `Decision` (`RequirementRef | InvariantRef | TradeoffRef`)."
+      },
       "DecisionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -2109,7 +2313,7 @@
         "properties": {
           "affects": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           },
@@ -2121,7 +2325,7 @@
           },
           "motivated_by": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/DecisionMotivation"
             },
             "type": "array"
           },
@@ -2133,6 +2337,17 @@
           }
         },
         "type": "object"
+      },
+      "DerivedFromTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          }
+        ],
+        "description": "Upstream source of a derived `State` (`StateRef | ExternRef`, matching `schema/ael/arch.k`)."
       },
       "EffectiveForbid": {
         "additionalProperties": false,
@@ -2417,7 +2632,7 @@
           },
           "recovers": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/RecoveryTarget"
             },
             "type": "array"
           },
@@ -2591,7 +2806,7 @@
           },
           "scope": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -2842,7 +3057,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -2875,6 +3090,17 @@
         },
         "required": ["name"],
         "type": "object"
+      },
+      "RecoveryTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/ComponentRef"
+          }
+        ],
+        "description": "Entity restored by a recovery `Flow` (`StateRef | ComponentRef`, matching `schema/ael/behavior.k`)."
       },
       "Regime": {
         "additionalProperties": {
@@ -3076,19 +3302,10 @@
             "default": "owner_only"
           },
           "derived_from": {
-            "additionalProperties": false,
-            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/EntityId"
-              },
-              "kind": {
-                "enum": ["state"],
-                "type": "string"
-              }
+            "items": {
+              "$ref": "#/$defs/DerivedFromTarget"
             },
-            "required": ["kind", "id"],
-            "type": "object"
+            "type": "array"
           },
           "guarantees": {
             "$ref": "#/$defs/StateGuarantees"
@@ -3145,16 +3362,36 @@
                 "$ref": "#/$defs/FlowRef"
               },
               {
-                "$ref": "#/$defs/ComponentRef"
-              },
-              {
                 "$ref": "#/$defs/ExternRef"
               }
             ],
-            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef | ExternRef`)."
+            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ExternRef`)."
           }
         },
         "type": "object"
+      },
+      "SubjectRef": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          },
+          {
+            "$ref": "#/$defs/FlowRef"
+          }
+        ],
+        "description": "Architecture or behavior entity that an `Invariant`, `Decision`, or `Tradeoff` applies to\n(`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef`)."
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
@@ -3171,6 +3408,21 @@
           }
         ],
         "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
+      },
+      "TradeoffRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["tradeoff"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -3207,7 +3459,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -4348,6 +4600,21 @@
   },
   "DiffReport": {
     "$defs": {
+      "AssumptionRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["assumption"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "BreakingChange": {
         "description": "Typed breaking semantic or code-drift change classification.",
         "oneOf": [
@@ -4465,7 +4732,7 @@
           "deprecates": {
             "default": [],
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/DeprecateTarget"
             },
             "type": "array"
           },
@@ -4478,7 +4745,7 @@
           "motivated_by": {
             "default": [],
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/ChangeMotivation"
             },
             "type": "array"
           },
@@ -4513,6 +4780,41 @@
         ],
         "type": "object"
       },
+      "ChangeMotivation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RequirementRef"
+          },
+          {
+            "$ref": "#/$defs/InvariantRef"
+          },
+          {
+            "$ref": "#/$defs/DecisionRef"
+          },
+          {
+            "$ref": "#/$defs/TradeoffRef"
+          },
+          {
+            "$ref": "#/$defs/AssumptionRef"
+          }
+        ],
+        "description": "Entity motivating an active `Change` (`RequirementRef | InvariantRef | DecisionRef | TradeoffRef | AssumptionRef`)."
+      },
+      "ComponentRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
@@ -4538,6 +4840,41 @@
         },
         "required": ["key", "title", "field", "before", "after"],
         "type": "object"
+      },
+      "DecisionRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["decision"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "DeprecateTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          }
+        ],
+        "description": "Entity phased out by an active `Change` (`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef`)."
       },
       "Diagnostic": {
         "additionalProperties": false,
@@ -4861,6 +5198,21 @@
         ],
         "type": "string"
       },
+      "ExternRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["extern"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "FieldChange": {
         "additionalProperties": false,
         "description": "Single field-level mutation between two versions of an entity.",
@@ -4902,6 +5254,36 @@
         "description": "Validated non-empty Git revision identifier (never starts with `-`).",
         "type": "string"
       },
+      "InterfaceRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["interface"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "InvariantRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["invariant"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "InvariantTrigger": {
         "additionalProperties": false,
         "description": "Changed file and triggering concrete symbols for an invariant.",
@@ -4917,6 +5299,21 @@
           }
         },
         "required": ["file"],
+        "type": "object"
+      },
+      "OperationRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["operation"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "PinnedChange": {
@@ -4994,6 +5391,21 @@
           }
         },
         "required": ["file", "line", "origin"],
+        "type": "object"
+      },
+      "RequirementRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["requirement"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "ReviewEntity": {
@@ -5099,6 +5511,36 @@
           }
         },
         "required": ["file", "line"],
+        "type": "object"
+      },
+      "StateRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["state"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "TradeoffRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["tradeoff"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "UnusedWaiver": {
@@ -6594,6 +7036,21 @@
         "enum": ["deprecated", "motivated_by", "waived"],
         "type": "string"
       },
+      "ComponentRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "EntityId": {
         "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
@@ -6628,6 +7085,36 @@
           "assumption"
         ],
         "type": "string"
+      },
+      "ExternRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["extern"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "FlowRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["flow"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "GoverningDecision": {
         "additionalProperties": false,
@@ -6895,6 +7382,21 @@
         "required": ["entity", "title", "git"],
         "type": "object"
       },
+      "InterfaceRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["interface"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "InvariantRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -6935,6 +7437,21 @@
         ],
         "type": "string"
       },
+      "OperationRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["operation"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "ParsedTradeoff": {
         "additionalProperties": false,
         "description": "Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.",
@@ -6971,7 +7488,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -7051,6 +7568,44 @@
         "required": ["kind", "id"],
         "type": "object"
       },
+      "StateRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["state"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "SubjectRef": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          },
+          {
+            "$ref": "#/$defs/FlowRef"
+          }
+        ],
+        "description": "Architecture or behavior entity that an `Invariant`, `Decision`, or `Tradeoff` applies to\n(`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef`)."
+      },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
@@ -7122,6 +7677,21 @@
         "enum": ["deprecated", "motivated_by", "waived"],
         "type": "string"
       },
+      "ComponentRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "EntityId": {
         "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
@@ -7156,6 +7726,36 @@
           "assumption"
         ],
         "type": "string"
+      },
+      "ExternRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["extern"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "FlowRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["flow"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "GoverningDecision": {
         "additionalProperties": false,
@@ -7280,6 +7880,21 @@
           }
         ]
       },
+      "InterfaceRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["interface"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "InvariantRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -7289,6 +7904,21 @@
           },
           "kind": {
             "enum": ["invariant"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "OperationRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["operation"],
             "type": "string"
           }
         },
@@ -7331,7 +7961,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -7410,6 +8040,44 @@
         },
         "required": ["kind", "id"],
         "type": "object"
+      },
+      "StateRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["state"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "SubjectRef": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          },
+          {
+            "$ref": "#/$defs/FlowRef"
+          }
+        ],
+        "description": "Architecture or behavior entity that an `Invariant`, `Decision`, or `Tradeoff` applies to\n(`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef`)."
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
@@ -9001,6 +9669,20 @@
           }
         ]
       },
+      "DecisionMotivation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RequirementRef"
+          },
+          {
+            "$ref": "#/$defs/InvariantRef"
+          },
+          {
+            "$ref": "#/$defs/TradeoffRef"
+          }
+        ],
+        "description": "Commitment or tension motivating a `Decision` (`RequirementRef | InvariantRef | TradeoffRef`)."
+      },
       "DecisionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -9022,7 +9704,7 @@
         "properties": {
           "affects": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           },
@@ -9034,7 +9716,7 @@
           },
           "motivated_by": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/DecisionMotivation"
             },
             "type": "array"
           },
@@ -9046,6 +9728,17 @@
           }
         },
         "type": "object"
+      },
+      "DerivedFromTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          }
+        ],
+        "description": "Upstream source of a derived `State` (`StateRef | ExternRef`, matching `schema/ael/arch.k`)."
       },
       "EffectiveForbid": {
         "additionalProperties": false,
@@ -9330,7 +10023,7 @@
           },
           "recovers": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/RecoveryTarget"
             },
             "type": "array"
           },
@@ -9504,7 +10197,7 @@
           },
           "scope": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -9755,7 +10448,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -9788,6 +10481,17 @@
         },
         "required": ["name"],
         "type": "object"
+      },
+      "RecoveryTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/ComponentRef"
+          }
+        ],
+        "description": "Entity restored by a recovery `Flow` (`StateRef | ComponentRef`, matching `schema/ael/behavior.k`)."
       },
       "Regime": {
         "additionalProperties": {
@@ -9989,19 +10693,10 @@
             "default": "owner_only"
           },
           "derived_from": {
-            "additionalProperties": false,
-            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/EntityId"
-              },
-              "kind": {
-                "enum": ["state"],
-                "type": "string"
-              }
+            "items": {
+              "$ref": "#/$defs/DerivedFromTarget"
             },
-            "required": ["kind", "id"],
-            "type": "object"
+            "type": "array"
           },
           "guarantees": {
             "$ref": "#/$defs/StateGuarantees"
@@ -10058,16 +10753,36 @@
                 "$ref": "#/$defs/FlowRef"
               },
               {
-                "$ref": "#/$defs/ComponentRef"
-              },
-              {
                 "$ref": "#/$defs/ExternRef"
               }
             ],
-            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef | ExternRef`)."
+            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ExternRef`)."
           }
         },
         "type": "object"
+      },
+      "SubjectRef": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          },
+          {
+            "$ref": "#/$defs/FlowRef"
+          }
+        ],
+        "description": "Architecture or behavior entity that an `Invariant`, `Decision`, or `Tradeoff` applies to\n(`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef`)."
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
@@ -10084,6 +10799,21 @@
           }
         ],
         "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
+      },
+      "TradeoffRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["tradeoff"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -10120,7 +10850,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -10186,6 +10916,21 @@
   },
   "RenderedDiff": {
     "$defs": {
+      "AssumptionRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["assumption"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "BreakingChange": {
         "description": "Typed breaking semantic or code-drift change classification.",
         "oneOf": [
@@ -10303,7 +11048,7 @@
           "deprecates": {
             "default": [],
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/DeprecateTarget"
             },
             "type": "array"
           },
@@ -10316,7 +11061,7 @@
           "motivated_by": {
             "default": [],
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/ChangeMotivation"
             },
             "type": "array"
           },
@@ -10351,6 +11096,41 @@
         ],
         "type": "object"
       },
+      "ChangeMotivation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RequirementRef"
+          },
+          {
+            "$ref": "#/$defs/InvariantRef"
+          },
+          {
+            "$ref": "#/$defs/DecisionRef"
+          },
+          {
+            "$ref": "#/$defs/TradeoffRef"
+          },
+          {
+            "$ref": "#/$defs/AssumptionRef"
+          }
+        ],
+        "description": "Entity motivating an active `Change` (`RequirementRef | InvariantRef | DecisionRef | TradeoffRef | AssumptionRef`)."
+      },
+      "ComponentRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
@@ -10376,6 +11156,41 @@
         },
         "required": ["key", "title", "field", "before", "after"],
         "type": "object"
+      },
+      "DecisionRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["decision"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "DeprecateTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          }
+        ],
+        "description": "Entity phased out by an active `Change` (`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef`)."
       },
       "Diagnostic": {
         "additionalProperties": false,
@@ -10804,6 +11619,21 @@
         ],
         "type": "string"
       },
+      "ExternRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["extern"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "FieldChange": {
         "additionalProperties": false,
         "description": "Single field-level mutation between two versions of an entity.",
@@ -10845,6 +11675,36 @@
         "description": "Validated non-empty Git revision identifier (never starts with `-`).",
         "type": "string"
       },
+      "InterfaceRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["interface"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "InvariantRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["invariant"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "InvariantTrigger": {
         "additionalProperties": false,
         "description": "Changed file and triggering concrete symbols for an invariant.",
@@ -10860,6 +11720,21 @@
           }
         },
         "required": ["file"],
+        "type": "object"
+      },
+      "OperationRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["operation"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "PinnedChange": {
@@ -10937,6 +11812,21 @@
           }
         },
         "required": ["file", "line", "origin"],
+        "type": "object"
+      },
+      "RequirementRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["requirement"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "ReviewEntity": {
@@ -11042,6 +11932,36 @@
           }
         },
         "required": ["file", "line"],
+        "type": "object"
+      },
+      "StateRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["state"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "TradeoffRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["tradeoff"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "UnusedWaiver": {
@@ -12564,6 +13484,20 @@
         ],
         "description": "`Component.uses` entry: a `ComponentRef`, `ExternRef` or `InterfaceRef` with the argument that\ndescribes the dependency (`schema/ael/base.k`).\n\nOnly a component or extern target permits calls and imports. An interface target records the\ncontract the component depends on and permits nothing into the component that implements it.\n\nAn unset `purpose` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `purpose`."
       },
+      "DecisionMotivation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RequirementRef"
+          },
+          {
+            "$ref": "#/$defs/InvariantRef"
+          },
+          {
+            "$ref": "#/$defs/TradeoffRef"
+          }
+        ],
+        "description": "Commitment or tension motivating a `Decision` (`RequirementRef | InvariantRef | TradeoffRef`)."
+      },
       "DecisionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -12585,7 +13519,7 @@
         "properties": {
           "affects": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           },
@@ -12597,7 +13531,7 @@
           },
           "motivated_by": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/DecisionMotivation"
             },
             "type": "array"
           },
@@ -12609,6 +13543,17 @@
           }
         },
         "type": "object"
+      },
+      "DerivedFromTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          }
+        ],
+        "description": "Upstream source of a derived `State` (`StateRef | ExternRef`, matching `schema/ael/arch.k`)."
       },
       "Edge": {
         "additionalProperties": false,
@@ -12919,7 +13864,7 @@
           },
           "recovers": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/RecoveryTarget"
             },
             "type": "array"
           },
@@ -13093,7 +14038,7 @@
           },
           "scope": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -13231,7 +14176,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }
@@ -13264,6 +14209,17 @@
         },
         "required": ["name"],
         "type": "object"
+      },
+      "RecoveryTarget": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/ComponentRef"
+          }
+        ],
+        "description": "Entity restored by a recovery `Flow` (`StateRef | ComponentRef`, matching `schema/ael/behavior.k`)."
       },
       "Regime": {
         "additionalProperties": {
@@ -13492,19 +14448,10 @@
             "default": "owner_only"
           },
           "derived_from": {
-            "additionalProperties": false,
-            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/EntityId"
-              },
-              "kind": {
-                "enum": ["state"],
-                "type": "string"
-              }
+            "items": {
+              "$ref": "#/$defs/DerivedFromTarget"
             },
-            "required": ["kind", "id"],
-            "type": "object"
+            "type": "array"
           },
           "guarantees": {
             "$ref": "#/$defs/StateGuarantees"
@@ -13561,16 +14508,36 @@
                 "$ref": "#/$defs/FlowRef"
               },
               {
-                "$ref": "#/$defs/ComponentRef"
-              },
-              {
                 "$ref": "#/$defs/ExternRef"
               }
             ],
-            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef | ExternRef`)."
+            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ExternRef`)."
           }
         },
         "type": "object"
+      },
+      "SubjectRef": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ComponentRef"
+          },
+          {
+            "$ref": "#/$defs/ExternRef"
+          },
+          {
+            "$ref": "#/$defs/InterfaceRef"
+          },
+          {
+            "$ref": "#/$defs/StateRef"
+          },
+          {
+            "$ref": "#/$defs/OperationRef"
+          },
+          {
+            "$ref": "#/$defs/FlowRef"
+          }
+        ],
+        "description": "Architecture or behavior entity that an `Invariant`, `Decision`, or `Tradeoff` applies to\n(`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef`)."
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
@@ -13587,6 +14554,21 @@
           }
         ],
         "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
+      },
+      "TradeoffRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["tradeoff"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -13623,7 +14605,7 @@
           },
           "via": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/SubjectRef"
             },
             "type": "array"
           }

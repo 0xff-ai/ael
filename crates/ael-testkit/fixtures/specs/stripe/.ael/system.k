@@ -262,6 +262,15 @@ ext.PaymentEndpoint("refund_payment") {
     ]
 }
 
+ael.Operation("authorize_card") {
+    owner = ref.Component("card_vault")
+    title = "Authorize card"
+    statement = "Detokenize a PAN inside the PCI enclave and authorize the charge with card_network."
+    reads = [ref.State("tokenized_cards")]
+    preserves = [ref.Invariant("pan_never_leaves_pci_zone")]
+    binds = [impl.Bind {code = [impl.Symbol("card_vault::authorize")]}]
+}
+
 ael.Operation("post_ledger_journal") {
     owner = ref.Component("ledger")
     title = "Post ledger journal"
@@ -284,13 +293,12 @@ ael.Flow("charge_with_recovery_points") {
     steps = [
         ael.Step {run = ref.Operation("confirm_payment_intent")}
         ael.Step {
-            run = ref.Component("card_vault")
+            run = ref.Operation("authorize_card")
             action = "Detokenizes PAN inside PCI enclave and authorizes via external card_network."
         }
         ael.Step {run = ref.Operation("post_ledger_journal")}
         ael.Step {
-            run = ref.Component("api_gateway")
-            action = "Persists cached idempotency response and enqueues merchant webhook."
+            action = "api_gateway persists cached idempotency response and enqueues merchant webhook."
         }
     ]
     preserves = [ref.Invariant("idempotent_retry_safety"), ref.Invariant("zero_sum_double_entry"), ref.Invariant("pan_never_leaves_pci_zone")]

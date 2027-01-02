@@ -157,10 +157,15 @@ fn context_scopes_uses_forbids_and_flow_steps_to_the_first_hop() {
                 forbids = [ref.Component("card_vault", per = ref.Requirement("pci_isolation"), reason = "Billing works on opaque tokens only.")]
             }
 
+            ael.Operation("detokenize") {
+                owner = ref.Component("card_vault")
+                title = "Fixture", statement = "Detokenize PAN inside PCI enclave."
+            }
+
             ael.Flow("charge_flow") {
                 title = "Fixture", statement = "Authorize payment."
                 steps = [
-                    ael.Step { run = ref.Component("card_vault"), action = "Detokenizes PAN inside PCI enclave." },
+                    ael.Step { run = ref.Operation("detokenize"), action = "Detokenizes PAN inside PCI enclave." },
                     ael.Step {action = "Persists audit record."}
                 ]
             }
@@ -1118,7 +1123,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
                 owner = ref.Component("store")
                 title = "Entry cache"
                 statement = "Caches hot records in memory."
-                derived_from = ref.State("records")
+                derived_from = [ref.State("records")]
                 guarantees = {
                     durability = "Lost on restart and read from disk again."
                     isolation = "Readers see complete records."

@@ -394,7 +394,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "preserves": [rinv("inv_wal")] })),
         (K::State, "wal_log", json!({
-            "owner": rc("storage"), "access": "owner_only", "derived_from": rs("memtable"),
+            "owner": rc("storage"), "access": "owner_only", "derived_from": [rs("memtable"), re("postgres")],
             "guarantees": {
                 "durability": "Synced entries survive power loss.",
                 "isolation": "Readers see complete entries.",
@@ -412,7 +412,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Flow, "write_path", json!({
             "triggered_by": [ro("append"), rs("wal_log")], "recovers": [rs("wal_log")],
-            "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step_text("emit metrics")],
+            "steps": [step_err(ro("append"), ro("seal")), step(re("postgres")), step_text("emit metrics")],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
         (K::Decision, "use_wal", json!({
@@ -516,7 +516,7 @@ fn entity_wire_shape_preserves_keys_and_tagged_bodies() {
         flow["body"]["Flow"]["steps"],
         json!([
             { "run": ro("append"), "on_error": ro("seal") },
-            { "run": rc("storage") },
+            { "run": re("postgres") },
             { "action": "emit metrics" },
         ])
     );
@@ -607,11 +607,15 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         ),
         (
             "Step action must be non-empty",
-            decode_error::<Step>(json!({ "run": rc("card_vault"), "action": "  " })),
+            decode_error::<Step>(json!({ "run": re("card_network"), "action": "  " })),
         ),
         (
-            "Step.run must be operation, flow, component or extern",
+            "Step.run must be operation, flow or extern",
             decode_error::<Step>(json!({ "run": rs("wal") })),
+        ),
+        (
+            "Step.run must be operation, flow or extern",
+            decode_error::<Step>(json!({ "run": rc("card_vault") })),
         ),
     ] {
         assert!(err.contains(needle), "missing `{needle}` in {err}");
@@ -620,7 +624,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
     for step in [
         json!({ "run": ro("scan") }),
         json!({ "action": "Flush WAL buffer.", "on_error": rf("recover") }),
-        json!({ "run": rc("card_vault"), "action": "Detokenize PAN." }),
+        json!({ "run": re("card_network"), "action": "Authorizes via card_network." }),
     ] {
         assert_eq!(round_trip::<Step>(step.clone()), step);
     }
@@ -1112,10 +1116,11 @@ fn arch_forbids_and_invariant_coverage_cases() {
 
     let g_inv = Scn::new()
         .cmp("storage")
+        .op("save", "storage")
         .inv("sec_inv", "security", &["storage"])
         .flow_with(
             "flow_inv",
-            json!({ "preserves": [rinv("sec_inv")], "steps": [step(rc("storage"))] }),
+            json!({ "preserves": [rinv("sec_inv")], "steps": [step(ro("save"))] }),
         )
         .build();
     assert!(g_inv.entities_with(Rule::ArchInvariantCoverage).is_empty());
@@ -1130,6 +1135,8 @@ fn security_taint_cases() {
         .cmp("priv")
         .cmp("storage")
         .iface("ext_in", "wire")
+        .op("edge_op", "edge")
+        .op("mid_op", "mid")
         .op_with("ingest", "storage", json!({ "exposed_on": ri("ext_in") }))
         .op("clean", "storage")
         .op("sanitize", "mid")
@@ -1170,37 +1177,37 @@ fn security_taint_cases() {
     let cases: Vec<(&str, Scn, &[&str], &[&str])> = vec![
         ("pack_disabled_suppresses_taint", pack_gate.clone().without_packs(), &[], &[]),
         ("pack_enabled_fires_taint", pack_gate, &["operation.sink"], &[]),
-        ("flow_untrusted_op_to_priv_cmp", base_flow.clone().flow("f", &[step(ro("ingest")), step(rc("priv"))]), &["flow.f"], &[]),
-        ("flow_untrusted_cmp_to_priv_cmp", base_flow.clone().flow("f", &[step(rc("edge")), step(rc("priv"))]), &["flow.f"], &[]),
-        ("flow_untrusted_via_mid_to_priv_write", base_flow.clone().flow("f", &[step(ro("ingest")), step(rc("mid")), step(ro("priv_write"))]), &["flow.f"], &[]),
-        ("flow_sanitized_before_priv_clean", base_flow.clone().flow("f", &[step(ro("ingest")), step(ro("clean")), step(rc("priv"))]), &[], &[]),
-        ("pipeline_priv_before_untrusted_clean", base_flow.clone().flow("f", &[step(rc("priv")), step(rc("edge"))]), &[], &[]),
+        ("flow_untrusted_op_to_priv_op", base_flow.clone().flow("f", &[step(ro("ingest")), step(ro("priv_op"))]), &["flow.f"], &[]),
+        ("flow_untrusted_edge_op_to_priv_op", base_flow.clone().flow("f", &[step(ro("edge_op")), step(ro("priv_op"))]), &["flow.f"], &[]),
+        ("flow_untrusted_via_mid_to_priv_write", base_flow.clone().flow("f", &[step(ro("ingest")), step(ro("mid_op")), step(ro("priv_write"))]), &["flow.f"], &[]),
+        ("flow_sanitized_before_priv_clean", base_flow.clone().flow("f", &[step(ro("ingest")), step(ro("clean")), step(ro("priv_op"))]), &[], &[]),
+        ("pipeline_priv_before_untrusted_clean", base_flow.clone().flow("f", &[step(ro("priv_op")), step(ro("edge_op"))]), &[], &[]),
         (
             "pipeline_repeated_subflow_after_untrusted",
-            base_flow.clone().flow("sub_priv", &[step(rc("priv"))]).flow("pipe_repeat", &[step(rf("sub_priv")), step(rc("edge")), step(rf("sub_priv"))]),
+            base_flow.clone().flow("sub_priv", &[step(ro("priv_op"))]).flow("pipe_repeat", &[step(rf("sub_priv")), step(ro("edge_op")), step(rf("sub_priv"))]),
             &["flow.pipe_repeat"],
             &[],
         ),
-        ("pipeline_untrusted_with_priv_on_error", base_flow.clone().flow("pipe_err", &[step_err(rc("edge"), ro("priv_op"))]), &["flow.pipe_err"], &[]),
+        ("pipeline_untrusted_with_priv_on_error", base_flow.clone().flow("pipe_err", &[step_err(ro("edge_op"), ro("priv_op"))]), &["flow.pipe_err"], &[]),
         (
             "pipeline_on_error_subflow_via_identity_to_priv",
             base_flow
                 .clone()
-                .flow("id_sub", &[step(rc("mid"))])
-                .flow("rec_handler", &[step(rf("id_sub")), step(rc("priv"))])
-                .flow("caller_rec", &[step_err(rc("edge"), rf("rec_handler"))]),
+                .flow("id_sub", &[step(ro("mid_op"))])
+                .flow("rec_handler", &[step(rf("id_sub")), step(ro("priv_op"))])
+                .flow("caller_rec", &[step_err(ro("edge_op"), rf("rec_handler"))]),
             &["flow.caller_rec"],
             &[],
         ),
-        ("recursive_priv_edge_self", base_flow.clone().flow("rec", &[step(rc("priv")), step(rc("edge")), step(rf("rec"))]), &["flow.rec"], &[]),
-        ("recursive_self_edge_priv", base_flow.clone().flow("rec", &[step(rf("rec")), step(rc("edge")), step(rc("priv"))]), &["flow.rec"], &[]),
-        ("recursive_edge_self_priv", base_flow.clone().flow("rec", &[step(rc("edge")), step(rf("rec")), step(rc("priv"))]), &["flow.rec"], &[]),
+        ("recursive_priv_edge_self", base_flow.clone().flow("rec", &[step(ro("priv_op")), step(ro("edge_op")), step(rf("rec"))]), &["flow.rec"], &[]),
+        ("recursive_self_edge_priv", base_flow.clone().flow("rec", &[step(rf("rec")), step(ro("edge_op")), step(ro("priv_op"))]), &["flow.rec"], &[]),
+        ("recursive_edge_self_priv", base_flow.clone().flow("rec", &[step(ro("edge_op")), step(rf("rec")), step(ro("priv_op"))]), &["flow.rec"], &[]),
         (
             "on_error_retry_over_sanitizer_clean",
             base_flow
                 .clone()
                 .flow("retry_san", &[step_err(ro("sanitize"), rf("retry_san"))])
-                .flow("retry_outer", &[step(rc("edge")), step(rf("retry_san")), step(rc("priv"))]),
+                .flow("retry_outer", &[step(ro("edge_op")), step(rf("retry_san")), step(ro("priv_op"))]),
             &[],
             &[],
         ),
@@ -1232,8 +1239,8 @@ fn security_taint_cases() {
                 .op("handle", "edge")
                 .op("verify", "mid")
                 .inv("verify_edge", "security", &["mid"])
-                .flow("refined_flow", &[step(ro("handle")), step(rc("priv"))])
-                .flow("sanitized_flow", &[step(ro("handle")), step(ro("verify")), step(rc("priv"))])
+                .flow("refined_flow", &[step(ro("handle")), step(ro("sign"))])
+                .flow("sanitized_flow", &[step(ro("handle")), step(ro("verify")), step(ro("sign"))])
                 .priv_of("edge", Priv::Untrusted)
                 .priv_of("priv", Priv::Privileged)
                 .sanitizes("verify", &["verify_edge"]),
@@ -1352,7 +1359,8 @@ fn flow_taint_memoization_bounds_for_acyclic_and_cyclic_diamonds() {
     let mut acyclic = Scn::new()
         .sec_packs()
         .cmp("leaf")
-        .flow("lvl_0", &[step(rc("leaf"))]);
+        .op("leaf_op", "leaf")
+        .flow("lvl_0", &[step(ro("leaf_op"))]);
     for lvl in 1..=levels {
         let child = format!("lvl_{}", lvl - 1);
         acyclic = acyclic.flow(&format!("lvl_{lvl}"), &[step(rf(&child)), step(rf(&child))]);
@@ -1371,20 +1379,23 @@ fn flow_taint_memoization_bounds_for_acyclic_and_cyclic_diamonds() {
     let cyc_levels = 32usize;
     let top_name = format!("cyc_{cyc_levels}");
     let build_cyclic = |taint_leaf: bool| {
-        let leaf = if taint_leaf { "edge" } else { "mid" };
+        let leaf = if taint_leaf { "edge_op" } else { "mid_op" };
         let mut s = Scn::new()
             .sec_packs()
             .cmp("edge")
             .cmp("mid")
             .cmp("priv")
+            .op("edge_op", "edge")
+            .op("mid_op", "mid")
+            .op("priv_op", "priv")
             .priv_of("edge", Priv::Untrusted)
             .priv_of("priv", Priv::Privileged)
-            .flow("cyc_0", &[step(rc(leaf)), step(rf(&top_name))]);
+            .flow("cyc_0", &[step(ro(leaf)), step(rf(&top_name))]);
         for lvl in 1..=cyc_levels {
             let child = format!("cyc_{}", lvl - 1);
             let mut steps = vec![step(rf(&child)), step(rf(&child))];
             if taint_leaf && lvl == cyc_levels {
-                steps.push(step(rc("priv")));
+                steps.push(step(ro("priv_op")));
             }
             s = s.flow(&format!("cyc_{lvl}"), &steps);
         }
@@ -1827,7 +1838,9 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     assert!(field_diffs.iter().any(|fc| fc.field == "implements"));
 
     let mut dep = make_change("change.deprecate_legacy");
-    dep.deprecates.push(key(K::Component, "legacy"));
+    dep.deprecates.push(DeprecateTarget::Component(
+        ComponentRef::new("legacy").unwrap(),
+    ));
     let dep_diags = dep.evaluate_deprecations(&after, &before);
     assert_eq!(dep_diags.len(), 1);
     assert_eq!(dep_diags[0].rule, Rule::ArchDeprecatedCaller);
@@ -2434,15 +2447,6 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
                 "affects": [rc("ledger")]
             }),
         )
-        // Directly affecting the invariant MUST appear.
-        .decision(
-            "wal_direct_govern",
-            json!({
-                "statement": "Enforce WAL checksum verification before balance updates.",
-                "rationale": "Prevents torn WAL records from mutating balances.",
-                "affects": [rinv("wal_before_balance")]
-            }),
-        )
         // Motivated by the invariant MUST appear even though it affects `component.ledger`.
         .decision(
             "wal_fsync_policy",
@@ -2474,10 +2478,7 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
     let inv_decs = deciding(K::Invariant, "wal_before_balance");
     assert_eq!(
         inv_decs,
-        vec![
-            key(K::Decision, "wal_direct_govern"),
-            key(K::Decision, "wal_fsync_policy"),
-        ],
+        vec![key(K::Decision, "wal_fsync_policy")],
         "unrelated component.ledger decisions must not leak onto {inv_key}"
     );
     assert_eq!(
@@ -2558,7 +2559,10 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
         .build();
 
     let mut chg = make_change("change.retire_legacy");
-    chg.deprecates = vec![key(K::Component, "legacy"), key(K::Operation, "sign")];
+    chg.deprecates = vec![
+        DeprecateTarget::Component(ComponentRef::new("legacy").unwrap()),
+        DeprecateTarget::Operation(OperationRef::new("sign").unwrap()),
+    ];
 
     // Adding `forbids` and an affecting `Decision` targeting the deprecated component must not
     // trigger `arch/deprecated-caller`.
@@ -2699,7 +2703,7 @@ fn reworded_state_guarantees_need_review_while_access_and_owner_changes_break() 
     };
     let copy = |durability: &str, freshness: &str| {
         json!({
-            "derived_from": rs("journal"),
+            "derived_from": [rs("journal")],
             "guarantees": {
                 "durability": durability, "isolation": "Whole updates.", "freshness": freshness
             }

@@ -45,14 +45,15 @@ describe('highlightOf', () => {
     expect(aof.keys).toContain('component.aof');
     expect(aof.keys).toContain('flow.before_sleep');
     expect(aof.steps.size).toBe(0);
-    // A step that is a component is numbered on that component.
+    // Operation steps roll up and number their owning components.
     const stripe = highlightOf(
       fixtureGraph('stripe'),
       system('stripe'),
       'flow.charge_with_recovery_points',
     );
+    expect(stripe.steps.get('component.payment_intents')).toEqual([1]);
     expect(stripe.steps.get('component.card_vault')).toEqual([2]);
-    expect(stripe.steps.get('component.api_gateway')).toEqual([4]);
+    expect(stripe.steps.get('component.ledger')).toEqual([3]);
   });
 
   it('lights a drawn node’s own edges, their other ends and the rail entries bearing on it', () => {

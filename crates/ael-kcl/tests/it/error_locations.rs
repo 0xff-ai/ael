@@ -130,7 +130,7 @@ fn errors_in_a_change_are_reported_at_their_own_lines() {
                 motivated_by = [ref.Decision("missing")] # error: spec/unresolved-ref decision.missing in `motivated_by`
                 deprecates = [
                     ref.Component("core")
-                    ref.Decision("missing") # error: spec/unresolved-ref decision.missing in `deprecates`
+                    ref.Operation("missing") # error: spec/unresolved-ref operation.missing in `deprecates`
                 ]
                 waivers = [
                     change.Waiver {

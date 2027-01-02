@@ -88,6 +88,7 @@ const shortTextGen = gs
 const opRefGen = shortWordGen.map((id) => ({ kind: 'operation' as const, id }));
 const stateRefGen = shortWordGen.map((id) => ({ kind: 'state' as const, id }));
 const compRefGen = shortWordGen.map((id) => ({ kind: 'component' as const, id }));
+const externRefGen = shortWordGen.map((id) => ({ kind: 'extern' as const, id }));
 const invRefGen = shortWordGen.map((id) => ({ kind: 'invariant' as const, id }));
 const reqRefGen = shortWordGen.map((id) => ({ kind: 'requirement' as const, id }));
 const flowRefGen = shortWordGen.map((id) => ({ kind: 'flow' as const, id }));
@@ -121,14 +122,14 @@ function drawStateTransitions(
 
 /**
  * The run target of a flow step, drawn by `runKind`: 0 for none, 1 an operation, 2 a flow, and
- * any other value a component.
+ * any other value an extern.
  */
 function drawRun(tc: hegel.TestCase, runKind: number): FlowStep['run'] {
   return match(runKind)
     .with(0, () => undefined)
     .with(1, () => tc.draw(opRefGen))
     .with(2, () => tc.draw(flowRefGen))
-    .otherwise(() => tc.draw(compRefGen));
+    .otherwise(() => tc.draw(externRefGen));
 }
 
 describe('Hegel properties: diagram layouts', () => {
@@ -201,7 +202,14 @@ describe('Hegel properties: diagram layouts', () => {
               tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
             ),
         }),
-        ...(hasRecovers && { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }),
+        ...(hasRecovers && {
+          recovers: tc.draw(
+            gs.arrays(
+              gs.oneOf<{ kind: 'state' | 'component'; id: string }>(stateRefGen, compRefGen),
+              { minSize: 1, maxSize: 2 },
+            ),
+          ),
+        }),
         ...(hasPreserves && {
           preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })),
         }),

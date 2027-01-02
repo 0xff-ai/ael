@@ -158,7 +158,8 @@ fn routed_import_repairs_match_for_one_or_many_callers() {
             ael.Decision("isolation") {
                 title = "Isolation", statement = "Keep services separate."
                 rationale = "Avoid coupling."
-                affects = [ref.Requirement("standalone")]
+                motivated_by = [ref.Requirement("standalone")]
+                affects = [ref.Component("caller")]
             }
         "#,
     );

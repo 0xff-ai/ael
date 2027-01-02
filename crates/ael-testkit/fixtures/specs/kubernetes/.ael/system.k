@@ -213,7 +213,7 @@ ext.K8sResource("pods") {
 ael.State("informer_cache") {
     owner = ref.Component("controller_manager")
     access = "shared_read"
-    derived_from = ref.State("pods")
+    derived_from = [ref.State("pods")]
     title = "Informer cache"
     statement = "Local in-memory Reflector/DeltaFIFO cache populated by List-Watch so controllers avoid hammering apiserver."
     description = "A watch keeps it up to date. It relists after 410 Gone and on a periodic resync."
@@ -227,7 +227,7 @@ ael.State("informer_cache") {
 
 ael.State("node_containers") {
     owner = ref.Component("kubelet")
-    derived_from = ref.State("pods")
+    derived_from = [ref.State("pods")]
     title = "Node containers"
     statement = "Actual OS containers and sandboxes observed on a node via CRI."
     guarantees = {

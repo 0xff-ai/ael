@@ -65,6 +65,16 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** Seven reference fields narrow from bare `[Ref]` to exact reference unions:
+  `Invariant.scope`, `Decision.affects`, and `Tradeoff.via` accept only architecture and
+  behavior references (`ComponentRef`, `ExternRef`, `InterfaceRef`, `StateRef`,
+  `OperationRef`, `FlowRef`); `Decision.motivated_by` accepts `RequirementRef`,
+  `InvariantRef`, and `TradeoffRef`; `Flow.recovers` accepts `StateRef` and `ComponentRef`;
+  `Change.motivated_by` accepts `RequirementRef`, `InvariantRef`, `DecisionRef`,
+  `TradeoffRef`, and `AssumptionRef`; `Change.deprecates` accepts `ComponentRef`,
+  `ExternRef`, `InterfaceRef`, `StateRef`, and `OperationRef`. `Step.run` drops
+  `ComponentRef` and accepts `OperationRef`, `FlowRef`, or `ExternRef`. `State.derived_from`
+  now takes a non-empty list `[StateRef | ExternRef]` instead of a single `StateRef`.
 - **Breaking:** `ael.Extern` now has its own entity kind `extern` with keys `extern.<id>`,
   instead of sharing `component.<id>` with `ael.Component`. `Component` drops the `external`
   field, and `Component` and `Extern` keep independent per-kind IDs. JSON reports emit

@@ -306,7 +306,7 @@ ael.State("journal") {
 ael.State("balance_cache") {
     owner = ref.Component("accounts")
     access = "owner_only"
-    derived_from = ref.State("journal")
+    derived_from = [ref.State("journal")]
     guarantees = {
         durability = "None. Rebuilt from the journal on boot."
         isolation = "A reader sees every leg of a posting or none of them."

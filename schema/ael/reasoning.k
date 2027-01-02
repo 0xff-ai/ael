@@ -12,8 +12,8 @@ schema Decision[_id: str](Entity):
     id = _id
     kind: "decision" = "decision"
     rejected_alternatives?: {str: str} # Options a future engineer might propose again, keyed by ID. Each value names the concrete cost or failure that ruled the option out.
-    motivated_by?: [Ref] # `Requirement`, `Invariant`, or `Tradeoff` refs driving this choice.
-    affects: [Ref] # Non-empty list of entities shaped or constrained by this decision.
+    motivated_by?: [RequirementRef | InvariantRef | TradeoffRef] # `Requirement`, `Invariant`, or `Tradeoff` refs driving this choice.
+    affects: [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef] # Non-empty list of entities shaped or constrained by this decision.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this decision depends on.
 
     check:
@@ -47,7 +47,7 @@ schema Tradeoff[_id: str](Entity):
     """
     id = _id
     kind: "tradeoff" = "tradeoff"
-    via?: [Ref] # Components, operations, or states mediating this tension.
+    via?: [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef] # Architecture or behavior entities mediating this tension.
     sides: [TradeoffSide] # At least two distinct commitments with at least one `improves` and one `degrades`.
     assumes?: [AssumptionRef] # Unverified `Assumption`s under which this tradeoff holds.
 

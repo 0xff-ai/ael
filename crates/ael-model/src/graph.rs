@@ -1186,7 +1186,10 @@ impl Graph {
                 EntityBody::Invariant(inv) => inv.scope.as_slice(),
                 _ => &[],
             };
-            if declared_scope.iter().any(|target| scope.contains(target)) {
+            if declared_scope
+                .iter()
+                .any(|target| scope.iter().any(|key| target == key))
+            {
                 return true;
             }
         }
@@ -1308,11 +1311,13 @@ impl Graph {
         }
         if let Some(dec) = self.entities.get(key).and_then(Entity::as_decision) {
             for target in &dec.motivated_by {
-                if target.kind == EntityKind::Tradeoff
-                    && !tradeoffs.iter().any(|t| t.key == *target)
-                    && let Some(trd) = self.tradeoff(target)
-                {
-                    tradeoffs.push(trd);
+                if let crate::entity::DecisionMotivation::Tradeoff(trd_ref) = target {
+                    let trd_key = trd_ref.key();
+                    if !tradeoffs.iter().any(|t| t.key == trd_key)
+                        && let Some(trd) = self.tradeoff(&trd_key)
+                    {
+                        tradeoffs.push(trd);
+                    }
                 }
             }
         }

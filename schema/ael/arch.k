@@ -146,7 +146,7 @@ schema State[_id: str](Entity):
         owner = ref.Component("store")
         title = "Balances"
         statement = "Current balance per account."
-        derived_from = ref.State("log")
+        derived_from = [ref.State("log")]
         guarantees = {
             durability = "Lost on a crash and rebuilt from the log."
             isolation = "Readers see only complete updates."
@@ -159,7 +159,7 @@ schema State[_id: str](Entity):
     kind: "state" = "state"
     owner: ComponentRef # `Component` that holds the data. `access` does not restrict its own operations.
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
-    derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.
+    derived_from?: [StateRef | ExternRef] # Authoritative upstream `State`s or `Extern`s this copy, cache, index or projection derives from. Non-empty when set; requires `guarantees.freshness`.
     guarantees: _StateGuarantees # What a reader can count on, one sentence or two per field.
     phases?: [Phase] # Ordered state-machine phases with unique names (required when `transitions` is declared).
     transitions?: [Transition] # Legal transitions. Their `from` and `to` name an entry of `phases` with `ref.Phase`.
@@ -168,6 +168,7 @@ schema State[_id: str](Entity):
     check:
         len((guarantees?.durability or "").strip()) > 0, "State must answer `guarantees.durability`: what survives when something fails?"
         len((guarantees?.isolation or "").strip()) > 0, "State must answer `guarantees.isolation`: what can a reader see while someone else accesses the data?"
+        len(derived_from) > 0 if derived_from is not Undefined and derived_from is not None, "State derived_from must be non-empty when set"
         len((guarantees?.freshness or "").strip()) > 0 if derived_from, "State with `derived_from` must answer `guarantees.freshness`: how far behind its source can it be?"
-        isnullish(guarantees?.freshness) if not derived_from, "`guarantees.freshness` is only for a copy: set `derived_from` to the source `State`, or remove `freshness`"
+        isnullish(guarantees?.freshness) if not derived_from, "`guarantees.freshness` is only for a copy: set `derived_from` to the source `State` or `Extern`, or remove `freshness`"
         (phases and len(phases) > 0) if transitions, "States declaring transitions must declare phases"

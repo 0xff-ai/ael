@@ -489,7 +489,22 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
     r#"
         //- .ael/system.k
         ael.Component("c") { **_doc }
-        ael.State("copy") { owner = ref.Component("c"), **_doc, derived_from = ref.State("copy"), guarantees = { durability = "Lost.", isolation = "Whole." } } # error: spec/schema State with `derived_from` must answer `guarantees.freshness`
+        ael.State("copy") { owner = ref.Component("c"), **_doc, derived_from = [ref.State("copy")], guarantees = { durability = "Lost.", isolation = "Whole." } } # error: spec/schema State with `derived_from` must answer `guarantees.freshness`
+    "#
+)]
+#[case::state_empty_derived_from(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, derived_from = [], guarantees = { durability = "Lost.", isolation = "Whole.", freshness = "Current." } } # error: spec/schema State derived_from must be non-empty when set
+    "#
+)]
+#[case::state_scalar_derived_from(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("src") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Disk.", isolation = "Whole." } }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, derived_from = ref.State("src"), guarantees = { durability = "Lost.", isolation = "Whole.", freshness = "Current." } } # error: spec/schema expected [StateRef | ExternRef]
     "#
 )]
 #[case::state_freshness_without_source(
@@ -606,15 +621,154 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
 #[case::step_blank_action(
     r#"
         //- .ael/system.k
-        ael.Component("edge") { **_doc }
+        ael.Extern("edge") { **_doc }
         ael.Flow("bad_flow") {
             title = "Fixture", statement = "Bad flow."
-            steps = [ael.Step { run = ref.Component("edge"), action = "   " }] # error: spec/schema Step action must be non-empty when set
+            steps = [ael.Step { run = ref.Extern("edge"), action = "   " }] # error: spec/schema Step action must be non-empty when set
+        }
+    "#
+)]
+#[case::step_rejects_component_run(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Flow("bad_flow") {
+            **_doc
+            steps = [ael.Step { run = ref.Component("edge") }] # error: spec/schema expected OperationRef | FlowRef | ExternRef
+        }
+    "#
+)]
+#[case::invariant_scope_rejects_requirement(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Invariant("i1") {
+            **_doc
+            category = "safety"
+            scope = [ref.Requirement("r1")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef]
+        }
+    "#
+)]
+#[case::flow_recovers_rejects_operation(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Operation("op") { owner = ref.Component("c"), **_doc }
+        ael.Flow("f") {
+            **_doc
+            recovers = [ref.Operation("op")] # error: spec/schema expected [StateRef | ComponentRef]
+            steps = [ael.Step { action = "Recovers." }]
+        }
+    "#
+)]
+#[case::decision_motivated_by_rejects_component(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Decision("d") {
+            **_doc
+            rationale = "Why."
+            motivated_by = [ref.Component("c")] # error: spec/schema expected [RequirementRef | InvariantRef | TradeoffRef]
+        }
+    "#
+)]
+#[case::decision_affects_rejects_requirement(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Decision("d") {
+            **_doc
+            rationale = "Why."
+            affects = [ref.Requirement("r1")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef]
+        }
+    "#
+)]
+#[case::tradeoff_via_rejects_requirement(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Requirement("r2") { **_doc }
+        ael.Tradeoff("t") {
+            **_doc
+            rationale = "Why."
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
+                ael.TradeoffSide { item = ref.Requirement("r2"), direction = "degrades", explanation = "worse" }
+            ]
+            via = [ref.Requirement("r1")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef]
+        }
+    "#
+)]
+#[case::change_motivated_by_rejects_component(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        //- .ael/changes/mig.k
+        change.Change("mig") {
+            **_doc
+            rationale = "Why."
+            motivated_by = [ref.Component("c")] # error: spec/schema expected [RequirementRef | InvariantRef | DecisionRef | TradeoffRef | AssumptionRef]
+        }
+    "#
+)]
+#[case::change_deprecates_rejects_decision(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Decision("d") { **_doc, rationale = "Why.", affects = [ref.Component("c")] }
+        //- .ael/changes/mig.k
+        change.Change("mig") {
+            **_doc
+            rationale = "Why."
+            deprecates = [ref.Decision("d")] # error: spec/schema expected [ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef]
         }
     "#
 )]
 fn ontology_kcl_checks_reject_invalid_declarations(#[case] fixture: &str) {
     check(fixture);
+}
+
+#[test]
+fn state_derived_from_accepts_multiple_state_and_extern_sources() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("cache_svc") { **_doc }
+            ael.Extern("upstream_api") { **_doc }
+            ael.State("primary") {
+                owner = ref.Component("cache_svc")
+                **_doc
+                guarantees = { durability = "Disk.", isolation = "Serializable." }
+            }
+            ael.State("materialized") {
+                owner = ref.Component("cache_svc")
+                **_doc
+                derived_from = [ref.State("primary"), ref.Extern("upstream_api")]
+                guarantees = {
+                    durability = "Lost on restart."
+                    isolation = "Whole snapshots."
+                    freshness = "At most 5 seconds behind primary and upstream_api."
+                }
+            }
+        "#,
+    );
+    let ws = load_workspace(repo.root()).expect("compile derived_from list");
+    assert!(!ws.graph.has_errors(), "{:#?}", ws.graph.diagnostics);
+    let state = ws
+        .graph
+        .entities
+        .get(&EntityKey::new(EntityKind::State, "materialized"))
+        .and_then(ael_model::Entity::as_state)
+        .expect("materialized state");
+    assert_eq!(
+        state.derived_from,
+        vec![
+            ael_model::DerivedFromTarget::State(ael_model::StateRef::new("primary").unwrap()),
+            ael_model::DerivedFromTarget::Extern(
+                ael_model::ExternRef::new("upstream_api").unwrap()
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -630,7 +784,7 @@ fn a_step_that_is_not_an_ael_step_is_reported_at_its_own_line() {
                     ael.Step {action = "Reads the request."}
                     "Checks the size." # error: spec/schema write `ael.Step {action = "..."}` around the text
                     ref.Operation("save") # error: spec/schema write `ael.Step {run = ref.Operation("save")}`
-                    ael.Step(ref.Component("edge")) { # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Component("edge")}`
+                    ael.Step(ref.Operation("save")) { # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Operation("save")}`
                         action = "Replies."
                     }
                 ]
@@ -876,7 +1030,9 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
     assert_eq!(chg.base, "origin/main");
     assert_eq!(
         chg.deprecates,
-        vec![EntityKey::new(EntityKind::Component, "worker")]
+        vec![ael_model::DeprecateTarget::Component(
+            ael_model::ComponentRef::new("worker").unwrap()
+        )]
     );
     assert_eq!(chg.waivers.len(), 2);
     assert_eq!(
@@ -1548,6 +1704,10 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
                 ]
             }
 
+            ael.Extern("edge_gateway") {
+                title = "Fixture", statement = "External HTTP edge gateway."
+            }
+
             ael.Operation("apply") {
                 owner = ref.Component("core")
                 title = "Fixture", statement = "Apply domain command."
@@ -1557,7 +1717,7 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
                 title = "Fixture", statement = "End-to-end request flow."
                 steps = [
                     ael.Step {
-                        run = ref.Component("edge")
+                        run = ref.Extern("edge_gateway")
                         action = "Parses HTTP payload and authenticates caller."
                     }
                     ael.Step {run = ref.Operation("apply")}

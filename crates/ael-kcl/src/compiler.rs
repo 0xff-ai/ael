@@ -1201,10 +1201,20 @@ fn change_locs(
             scope: locate(&waiver.scope, "scope", start, until),
         }
     });
+    let motivated_keys: Vec<_> = change
+        .motivated_by
+        .iter()
+        .map(ael_model::ChangeMotivation::key)
+        .collect();
+    let deprecated_keys: Vec<_> = change
+        .deprecates
+        .iter()
+        .map(ael_model::DeprecateTarget::key)
+        .collect();
     ChangeLocs {
         declaration: Some(declaration.clone()),
-        motivated_by: locate(&change.motivated_by, "motivated_by", declaration.line, None),
-        deprecates: locate(&change.deprecates, "deprecates", declaration.line, None),
+        motivated_by: locate(&motivated_keys, "motivated_by", declaration.line, None),
+        deprecates: locate(&deprecated_keys, "deprecates", declaration.line, None),
         waivers: waivers.collect(),
     }
 }

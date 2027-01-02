@@ -843,12 +843,71 @@ pub struct Transition {
 }
 
 define_ref_union! {
-    /// What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef | ExternRef`).
-    pub enum StepTarget ("Step.run must be operation, flow, component or extern") {
+    /// What a [`Step`] runs (`OperationRef | FlowRef | ExternRef`).
+    pub enum StepTarget ("Step.run must be operation, flow or extern") {
         Operation(OperationRef),
         Flow(FlowRef),
+        Extern(ExternRef),
+    }
+}
+
+define_ref_union! {
+    /// Architecture or behavior entity that an `Invariant`, `Decision`, or `Tradeoff` applies to
+    /// (`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef | FlowRef`).
+    pub enum SubjectRef ("must reference a component, extern, interface, state, operation or flow") {
         Component(ComponentRef),
         Extern(ExternRef),
+        Interface(InterfaceRef),
+        State(StateRef),
+        Operation(OperationRef),
+        Flow(FlowRef),
+    }
+}
+
+define_ref_union! {
+    /// Upstream source of a derived `State` (`StateRef | ExternRef`, matching `schema/ael/arch.k`).
+    pub enum DerivedFromTarget ("State.derived_from must reference a state or extern") {
+        State(StateRef),
+        Extern(ExternRef),
+    }
+}
+
+define_ref_union! {
+    /// Entity restored by a recovery `Flow` (`StateRef | ComponentRef`, matching `schema/ael/behavior.k`).
+    pub enum RecoveryTarget ("Flow.recovers must reference a state or component") {
+        State(StateRef),
+        Component(ComponentRef),
+    }
+}
+
+define_ref_union! {
+    /// Commitment or tension motivating a `Decision` (`RequirementRef | InvariantRef | TradeoffRef`).
+    pub enum DecisionMotivation ("Decision.motivated_by must reference a requirement, invariant or tradeoff") {
+        Requirement(RequirementRef),
+        Invariant(InvariantRef),
+        Tradeoff(TradeoffRef),
+    }
+}
+
+define_ref_union! {
+    /// Entity motivating an active `Change` (`RequirementRef | InvariantRef | DecisionRef | TradeoffRef | AssumptionRef`).
+    pub enum ChangeMotivation ("Change.motivated_by must reference a requirement, invariant, decision, tradeoff or assumption") {
+        Requirement(RequirementRef),
+        Invariant(InvariantRef),
+        Decision(DecisionRef),
+        Tradeoff(TradeoffRef),
+        Assumption(AssumptionRef),
+    }
+}
+
+define_ref_union! {
+    /// Entity phased out by an active `Change` (`ComponentRef | ExternRef | InterfaceRef | StateRef | OperationRef`).
+    pub enum DeprecateTarget ("Change.deprecates must reference a component, extern, interface, state or operation") {
+        Component(ComponentRef),
+        Extern(ExternRef),
+        Interface(InterfaceRef),
+        State(StateRef),
+        Operation(OperationRef),
     }
 }
 
@@ -1023,7 +1082,7 @@ pub struct InvariantSpec {
     pub category: InvariantCategory,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub scope: Vec<EntityKey>,
+    pub scope: Vec<SubjectRef>,
     /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -1309,9 +1368,9 @@ pub struct StateSpec {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub access: StateAccess,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub derived_from: Option<StateRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub derived_from: Vec<DerivedFromTarget>,
     pub guarantees: StateGuarantees,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -1369,7 +1428,7 @@ pub struct FlowSpec {
     pub triggered_by: Vec<FlowTrigger>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub recovers: Vec<EntityKey>,
+    pub recovers: Vec<RecoveryTarget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub steps: Vec<Step>,
@@ -1391,10 +1450,10 @@ pub struct DecisionSpec {
     pub rejected_alternatives: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub motivated_by: Vec<EntityKey>,
+    pub motivated_by: Vec<DecisionMotivation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub affects: Vec<EntityKey>,
+    pub affects: Vec<SubjectRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub assumes: Vec<AssumptionRef>,
@@ -1407,7 +1466,7 @@ pub struct DecisionSpec {
 pub struct TradeoffSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub via: Vec<EntityKey>,
+    pub via: Vec<SubjectRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub sides: Vec<TradeoffSide>,
@@ -1815,11 +1874,15 @@ impl Entity {
         use crate::graph::EdgeRel;
 
         let mut refs = Vec::new();
-        let push_keys = |refs: &mut Vec<(EdgeRel, EntityKey)>, rel: EdgeRel, keys: &[EntityKey]| {
-            for k in keys {
-                refs.push((rel.clone(), k.clone()));
+        fn push_keys<T: Clone + Into<EntityKey>>(
+            refs: &mut Vec<(EdgeRel, EntityKey)>,
+            rel: EdgeRel,
+            items: &[T],
+        ) {
+            for item in items {
+                refs.push((rel.clone(), item.clone().into()));
             }
-        };
+        }
         fn push_typed<K: RefKind>(
             refs: &mut Vec<(EdgeRel, EntityKey)>,
             rel: EdgeRel,
@@ -1859,9 +1922,7 @@ impl Entity {
             }
             EntityBody::State(s) => {
                 refs.push((EdgeRel::Owner, s.owner.key()));
-                if let Some(derived) = &s.derived_from {
-                    refs.push((EdgeRel::DerivedFrom, derived.key()));
-                }
+                push_keys(&mut refs, EdgeRel::DerivedFrom, &s.derived_from);
                 for t in &s.transitions {
                     push_typed(&mut refs, EdgeRel::Transitions, &t.via);
                 }

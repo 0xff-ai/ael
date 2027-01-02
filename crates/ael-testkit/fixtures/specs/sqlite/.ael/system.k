@@ -200,7 +200,7 @@ ael.State("vdbe_bytecode") {
 ael.State("page_cache") {
     owner = ref.Component("pager")
     access = "shared_write"
-    derived_from = ref.State("db_file")
+    derived_from = [ref.State("db_file")]
     title = "Page cache"
     statement = "Per-connection in-memory cache of clean and dirty database pages."
     description = "A connection drops its cached pages when the change counter in the file shows that another connection has committed."
