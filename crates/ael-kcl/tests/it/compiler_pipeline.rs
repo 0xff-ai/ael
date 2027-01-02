@@ -751,6 +751,174 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         }
     "#
 )]
+#[case::blank_documented_title(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { title = "   ", statement = "Runs." } # error: spec/schema title must be non-empty
+    "#
+)]
+#[case::blank_documented_statement(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { title = "C", statement = " \t " } # error: spec/schema statement must be non-empty
+    "#
+)]
+#[case::blank_documented_description(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc, description = "   " } # error: spec/schema description must be non-empty when set
+    "#
+)]
+#[case::blank_documented_rationale(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc, rationale = "   " } # error: spec/schema rationale must be non-empty when set
+    "#
+)]
+#[case::blank_entity_id(
+    r#"
+        //- .ael/system.k
+        ael.Component("   ") { **_doc } # error: spec/schema Entity id must be non-empty
+    "#
+)]
+#[case::blank_entity_subtype(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc, subtype = "   " } # error: spec/schema Entity subtype must be non-empty when set
+    "#
+)]
+#[case::blank_ref_id(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            uses = [ael.ComponentRef { id = "   " }] # error: spec/schema reference id must be non-empty
+        }
+    "#
+)]
+#[case::blank_interface_compatibility(
+    r#"
+        //- .ael/system.k
+        ael.Interface("api") { **_doc, mechanism = "api", compatibility = "   " } # error: spec/schema Interface compatibility must be non-empty when set
+    "#
+)]
+#[case::blank_transition_condition(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Operation("seal") { owner = ref.Component("c"), **_doc, writes = [ref.State("log")] }
+        ael.State("log") {
+            owner = ref.Component("c")
+            **_doc
+            guarantees = { durability = "Disk.", isolation = "Whole." }
+            phases = [ael.Phase("open"), ael.Phase("sealed")]
+            transitions = [ael.Transition { from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Operation("seal")], condition = "  " }] # error: spec/schema Transition condition must be non-empty when set
+        }
+    "#
+)]
+#[case::blank_operation_pre(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Operation("op") { owner = ref.Component("c"), **_doc, pre = ["   "] } # error: spec/schema Operation pre entries must be non-empty
+    "#
+)]
+#[case::blank_operation_post(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Operation("op") { owner = ref.Component("c"), **_doc, post = [""] } # error: spec/schema Operation post entries must be non-empty
+    "#
+)]
+#[case::blank_operation_error_description(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Operation("op") { owner = ref.Component("c"), **_doc, errors = { bad = "   " } } # error: spec/schema Operation errors keys and descriptions must be non-empty
+    "#
+)]
+#[case::blank_operation_error_key(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Operation("op") { owner = ref.Component("c"), **_doc, errors = { "  " = "Fails." } } # error: spec/schema Operation errors keys and descriptions must be non-empty
+    "#
+)]
+#[case::blank_decision_rejected_alternative_value(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Decision("d") { **_doc, rationale = "Why.", affects = [ref.Component("c")], rejected_alternatives = { alt = "  " } } # error: spec/schema Decision rejected_alternatives keys and explanations must be non-empty
+    "#
+)]
+#[case::blank_decision_rejected_alternative_key(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.Decision("d") { **_doc, rationale = "Why.", affects = [ref.Component("c")], rejected_alternatives = { " " = "Slow." } } # error: spec/schema Decision rejected_alternatives keys and explanations must be non-empty
+    "#
+)]
+#[case::blank_tradeoff_side_explanation(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Requirement("r2") { **_doc }
+        ael.Tradeoff("t") {
+            **_doc
+            rationale = "Why."
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "  " } # error: spec/schema TradeoffSide explanation must be non-empty
+                ael.TradeoffSide { item = ref.Requirement("r2"), direction = "degrades", explanation = "worse" }
+            ]
+        }
+    "#
+)]
+#[case::blank_assumption_if_broken(
+    r#"
+        //- .ael/system.k
+        ael.Assumption("a") { **_doc, if_broken = "   " } # error: spec/schema Assumption if_broken must be non-empty
+    "#
+)]
+#[case::blank_waiver_reason(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        //- .ael/changes/mig.k
+        change.Change("mig") {
+            **_doc
+            rationale = "Why."
+            waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("c")], reason = "   " }] # error: spec/schema Waiver reason must be non-empty
+        }
+    "#
+)]
+#[case::blank_change_base(
+    r#"
+        //- .ael/changes/mig.k
+        change.Change("mig") { # error: spec/schema Change base must be non-empty
+            **_doc
+            base = "   "
+            rationale = "Why."
+        }
+    "#
+)]
+#[case::blank_impl_purpose(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            binds = [impl.Bind { code = [impl.Glob("src/**") { purpose = "   " }] }] # error: spec/schema Glob purpose must be non-empty when specified
+        }
+    "#
+)]
+#[case::blank_impl_symbol_name(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {
+            **_doc
+            binds = [impl.Bind { code = [impl.Symbol("   ")] }] # error: spec/schema Symbol name must be non-empty
+        }
+    "#
+)]
 fn ontology_kcl_checks_reject_invalid_declarations(#[case] fixture: &str) {
     check(fixture);
 }

@@ -25,6 +25,11 @@ schema Operation[_id: str](Entity):
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this operation.
 
+    check:
+        all p in pre { len(p.strip()) > 0 } if not isnullish(pre), "Operation pre entries must be non-empty"
+        all p in post { len(p.strip()) > 0 } if not isnullish(post), "Operation post entries must be non-empty"
+        all k, v in errors { len(k.strip()) > 0 and len(v.strip()) > 0 } if not isnullish(errors), "Operation errors keys and descriptions must be non-empty"
+
 schema Step:
     """One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.
 

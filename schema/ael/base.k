@@ -15,7 +15,7 @@ schema Ref:
     id: str # ID of the referenced entity, as its declaration names it.
 
     check:
-        len(id) > 0, "reference id must be non-empty"
+        len(id.strip()) > 0, "reference id must be non-empty"
 
 schema RequirementRef(Ref):
     """Ref to `Requirement` (`ref.Requirement`)."""
@@ -96,8 +96,10 @@ schema Documented:
     rationale?: str # Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).
 
     check:
-        len(title) > 0, "title must be non-empty"
-        len(statement) > 0, "statement must be non-empty"
+        len(title.strip()) > 0, "title must be non-empty"
+        len(statement.strip()) > 0, "statement must be non-empty"
+        len(description.strip()) > 0 if not isnullish(description), "description must be non-empty when set"
+        len(rationale.strip()) > 0 if not isnullish(rationale), "rationale must be non-empty when set"
 
 schema Bind:
     """What one pack records about the entity that lists it in `binds`. Write the `Bind` of a pack, such as `impl.Bind`.
@@ -135,4 +137,5 @@ schema Entity(Documented):
     binds?: [Bind] # At most one `Bind` per pack: `impl.Bind` for code anchors, verifiers and gaps, `security.Bind` for security classification. Write it last.
 
     check:
-        len(id) > 0, "Entity id must be non-empty"
+        len(id.strip()) > 0, "Entity id must be non-empty"
+        len(subtype.strip()) > 0 if not isnullish(subtype), "Entity subtype must be non-empty when set"
